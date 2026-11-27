@@ -4,14 +4,12 @@ use crate::fixtures::{
     ChunkProjection, chunk_projection_database, file_database, global_memory_database,
     memory_database,
 };
-#[cfg(feature = "dirty-tracking")]
 use crate::fixtures::{User, users_and_posts};
 use tideorm::prelude::*;
 
 #[path = "transactions/savepoints.rs"]
 mod savepoints;
 
-#[cfg(feature = "dirty-tracking")]
 #[tokio::test]
 async fn rollback_does_not_undo_an_independent_commit() {
     let outer = users_and_posts("outer", 20).await;
@@ -36,7 +34,7 @@ async fn rollback_does_not_undo_an_independent_commit() {
                     Ok(())
                 })
                 .await?;
-            Err::<(), _>(tideorm::Error::query("roll back outer"))
+            Err::<(), _>(Error::query("roll back outer"))
         })
         .await;
     assert!(outcome.is_err());
@@ -69,7 +67,7 @@ async fn rollback_does_not_undo_an_independent_commit() {
                     Ok(())
                 })
                 .await?;
-            Err::<(), _>(tideorm::Error::query("roll back parent"))
+            Err::<(), _>(Error::query("roll back parent"))
         })
         .await;
     assert!(outcome.is_err());
@@ -79,7 +77,6 @@ async fn rollback_does_not_undo_an_independent_commit() {
     );
 }
 
-#[cfg(feature = "dirty-tracking")]
 #[tokio::test]
 async fn bulk_rollback_restores_dirty_tracking_baselines() {
     #[tideorm::model(table = "review_bulk_snapshots")]
@@ -109,7 +106,7 @@ async fn bulk_rollback_restores_dirty_tracking_baselines() {
                     Ok(())
                 })
                 .await?;
-            Err::<(), _>(tideorm::Error::query("rollback bulk delete"))
+            Err::<(), _>(Error::query("rollback bulk delete"))
         })
         .await;
     assert!(result.is_err());
@@ -168,10 +165,7 @@ async fn sqlite_aborted_transactions_block_writes_and_recover_the_pool() {
                 // A transaction error saying why, as the refused commit is; it
                 // used to be an internal one.
                 let refused = handle.exec_raw(&set_rank(4, 7)).await.unwrap_err();
-                assert!(
-                    matches!(refused, tideorm::Error::Transaction { .. }),
-                    "{refused:?}"
-                );
+                assert!(matches!(refused, Error::Transaction { .. }), "{refused:?}");
                 assert!(
                     refused
                         .to_string()
@@ -238,7 +232,7 @@ async fn outer_database_handle_joins_its_transaction_inside_another_database() {
                     Ok(())
                 })
                 .await?;
-            Err(tideorm::Error::query("roll A back"))
+            Err(Error::query("roll A back"))
         })
         .await;
     assert!(result.is_err());
@@ -250,7 +244,6 @@ async fn outer_database_handle_joins_its_transaction_inside_another_database() {
     drop((a, b));
 }
 
-#[cfg(feature = "dirty-tracking")]
 #[tokio::test]
 async fn batch_snapshots_are_undone_when_commit_fails() {
     #[tideorm::model(table = "failed_batch_snapshots")]
@@ -304,7 +297,6 @@ async fn batch_snapshots_are_undone_when_commit_fails() {
     );
 }
 
-#[cfg(feature = "dirty-tracking")]
 #[tokio::test]
 async fn batch_snapshots_are_undone_before_the_enclosing_transaction_commits() {
     #[tideorm::model(table = "nested_batch_snapshots")]
@@ -364,7 +356,7 @@ async fn a_leaked_handle_is_reported_even_when_the_closure_fails() {
     let error = db
         .transaction(async move |_| {
             *keep.lock().unwrap() = Some(tideorm::database::__current_db()?);
-            Err::<(), _>(tideorm::Error::query("rollback with a leaked handle"))
+            Err::<(), _>(Error::query("rollback with a leaked handle"))
         })
         .await
         .unwrap_err()
@@ -457,8 +449,8 @@ async fn a_failing_default_only_batch_leaves_no_rows_and_keeps_its_error() {
 /// `Database::atomically` commits or rolls back a future borrowing locals.
 #[tokio::test]
 async fn scope_and_atomically_run_handle_less_calls_on_their_database() {
-    let tenant = crate::fixtures::users_and_posts("tenant", 10).await;
-    let other = crate::fixtures::users_and_posts("other", 20).await;
+    let tenant = users_and_posts("tenant", 10).await;
+    let other = users_and_posts("other", 20).await;
     let name = String::from("borrowed");
     let user = |id| crate::fixtures::User {
         id,
@@ -480,7 +472,7 @@ async fn scope_and_atomically_run_handle_less_calls_on_their_database() {
     let failed: tideorm::Result<()> = tenant
         .atomically(async {
             User::create(user(3)).await?;
-            Err(tideorm::Error::query("stop after the insert"))
+            Err(Error::query("stop after the insert"))
         })
         .await;
     assert!(failed.is_err());
@@ -496,7 +488,6 @@ async fn scope_and_atomically_run_handle_less_calls_on_their_database() {
 
 /// `is_dirty` and `is_field_dirty` compare with the row as loaded, and know
 /// nothing of a model built by hand.
-#[cfg(feature = "dirty-tracking")]
 #[tokio::test]
 async fn is_dirty_compares_with_the_loaded_row() {
     let db = users_and_posts("tenant", 10).await;

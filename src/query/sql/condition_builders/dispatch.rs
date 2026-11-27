@@ -35,8 +35,7 @@ impl<M: Model> QueryBuilder<M> {
                 let json_column = is_json_type(column_type.as_ref());
                 match operator {
                     ComparisonOperator::Eq | ComparisonOperator::NotEq
-                        if crate::query::is_sql_null(value)
-                            || (!json_column && crate::query::is_json_null(value)) =>
+                        if is_sql_null(value) || (!json_column && is_json_null(value)) =>
                     {
                         // Any column but a JSON one holds no JSON document: a
                         // JSON null is SQL NULL there.

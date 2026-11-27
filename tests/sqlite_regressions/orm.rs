@@ -171,7 +171,7 @@ mod cake {
 
 /// Three cakes.
 async fn bakery() -> DatabaseConnection {
-    let db = tideorm::orm::Database::connect("sqlite::memory:")
+    let db = Database::connect("sqlite::memory:")
         .await
         .expect("open in-memory SQLite");
     db.execute_unprepared(

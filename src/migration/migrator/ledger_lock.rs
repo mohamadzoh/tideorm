@@ -128,7 +128,7 @@ impl LedgerLock {
         let pool = db.current_inner()?;
         let Some(file) = pool.sqlite_file.clone() else {
             let sqlite = pool.conn.get_sqlite_connection_pool().ok_or_else(|| {
-                crate::Error::connection("a SQLite migration lock needs a SQLite connection")
+                Error::connection("a SQLite migration lock needs a SQLite connection")
             })?;
             let mut name = sqlite
                 .connect_options()
@@ -294,8 +294,8 @@ async fn sqlite_file_lock(path: std::path::PathBuf) -> Result<std::fs::File> {
 /// future, and held inline in the caller's own it overflows a debug build's stack.
 pub(in crate::migration) fn with_migration_lock<'a, T: 'a>(
     db: &'a Database,
-    work: impl std::future::Future<Output = Result<T>> + 'a,
-) -> impl std::future::Future<Output = Result<T>> + 'a {
+    work: impl Future<Output = Result<T>> + 'a,
+) -> impl Future<Output = Result<T>> + 'a {
     Box::pin(retained_lock(db, LockKind::Migration, work))
 }
 
@@ -304,8 +304,8 @@ pub(in crate::migration) fn with_migration_lock<'a, T: 'a>(
 /// operation holds this lock before reading or changing its ledger.
 pub(crate) fn with_seed_lock<'a, T: 'a>(
     db: &'a Database,
-    work: impl std::future::Future<Output = Result<T>> + 'a,
-) -> impl std::future::Future<Output = Result<T>> + 'a {
+    work: impl Future<Output = Result<T>> + 'a,
+) -> impl Future<Output = Result<T>> + 'a {
     Box::pin(retained_lock(db, LockKind::Seed, work))
 }
 
@@ -316,7 +316,7 @@ pub(crate) fn with_seed_lock<'a, T: 'a>(
 async fn retained_lock<T>(
     db: &Database,
     kind: LockKind,
-    work: impl std::future::Future<Output = Result<T>>,
+    work: impl Future<Output = Result<T>>,
 ) -> Result<T> {
     let record = db.__get_connection()?.record().cloned();
     if let Some(record) = record {

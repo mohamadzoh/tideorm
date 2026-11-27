@@ -116,8 +116,8 @@ impl<M: Model> BatchUpdateBuilder<M> {
                 return Ok(Expr::val(Self::column_value(column, kind, value, db_type)?));
             }
             UpdateValue::UnsafeRaw(expression) => return Ok(Expr::cust(expression.clone())),
-            UpdateValue::Increment(by) => Self::stepped(column, kind, &col, db_type, "+", *by),
-            UpdateValue::Decrement(by) => Self::stepped(column, kind, &col, db_type, "-", *by),
+            UpdateValue::Increment(by) => Self::stepped(column, kind, &col, db_type, "+", by)?,
+            UpdateValue::Decrement(by) => Self::stepped(column, kind, &col, db_type, "-", by)?,
             UpdateValue::Multiply(by) => Self::scaled(column, kind, &col, db_type, *by, false)?,
             UpdateValue::Divide(by) => Self::scaled(column, kind, &col, db_type, *by, true)?,
             UpdateValue::ArrayAppend(value) => {
@@ -125,7 +125,7 @@ impl<M: Model> BatchUpdateBuilder<M> {
                 db_type.dialect().array_append(&col, element)
             }
             UpdateValue::ArrayRemove(value) => {
-                let source = format!("{}.{col}", db_sql::quote_ident(db_type, M::table_name()));
+                let source = format!("{}.{col}", quote_ident(db_type, M::table_name()));
                 let element = Self::array_element(value, kind, db_type);
                 db_type.dialect().array_remove(&col, &source, element)
             }
@@ -232,7 +232,7 @@ impl<M: Model> BatchUpdateBuilder<M> {
 
     /// The steps of a `json_set` path, which names at least one.
     fn json_set_path(path: &str) -> Result<Vec<crate::orm::sql_builder::JsonPathStep>> {
-        crate::query::db_sql::parse_json_path(path)
+        db_sql::parse_json_path(path)
             .filter(|steps| !steps.is_empty())
             .ok_or_else(|| {
                 Error::query(format!(

@@ -14,7 +14,7 @@ enum DeriveValueType {
 }
 
 struct DeriveValueTypeStruct {
-    name: syn::Ident,
+    name: Ident,
     ty: Type,
     column_type: TokenStream,
     column_kind: TokenStream,
@@ -46,7 +46,7 @@ impl TryFrom<ValueTypeAttrs> for DeriveValueTypeStructAttrs {
 }
 
 struct DeriveValueTypeString {
-    name: syn::Ident,
+    name: Ident,
     from_str: Option<TokenStream>,
     to_str: Option<TokenStream>,
     column_type: Option<TokenStream>,
@@ -216,7 +216,7 @@ impl DeriveValueTypeStruct {
         let value_type = value_type_impl(
             name,
             &value,
-            quote!(<#field_type as ::tideorm::orm::sql_builder::ValueType>::try_from(#value).map(|v| #name(v))),
+            &quote!(<#field_type as ::tideorm::orm::sql_builder::ValueType>::try_from(#value).map(|v| #name(v))),
             array_type,
             column_type,
             &self.column_kind,
@@ -291,7 +291,7 @@ impl DeriveValueTypeString {
         let value_type = value_type_impl(
             name,
             &value,
-            quote!(
+            &quote!(
                 let #string = <String as ::tideorm::orm::sql_builder::ValueType>::try_from(#value)?;
                 #from_str(&#string).map_err(|_| ::tideorm::orm::sql_builder::ValueTypeErr)
             ),
@@ -342,7 +342,7 @@ impl DeriveValueTypeString {
 fn value_type_impl(
     name: &Ident,
     value: &Ident,
-    try_from: TokenStream,
+    try_from: &TokenStream,
     array_type: &TokenStream,
     column_type: &TokenStream,
     column_kind: &TokenStream,

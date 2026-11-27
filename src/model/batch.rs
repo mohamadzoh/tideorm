@@ -39,7 +39,7 @@ pub struct BatchUpdateBuilder<M: Model> {
     include_trashed: Option<bool>,
     /// The query an update started from, whose filters, scope and database
     /// it keeps.
-    base: Option<crate::query::QueryBuilder<M>>,
+    base: Option<QueryBuilder<M>>,
     /// Why the update cannot run, recorded by a setter given a value SQL
     /// cannot hold and reported when the update runs.
     invalid_reason: Option<String>,
@@ -67,10 +67,12 @@ pub enum UpdateValue {
     /// user-controlled input. Written by
     /// [`set_trusted_raw`](BatchUpdateBuilder::set_trusted_raw).
     UnsafeRaw(String),
-    /// Add to the column's current value (`col = col + n`).
-    Increment(i64),
-    /// Subtract from the column's current value (`col = col - n`).
-    Decrement(i64),
+    /// Add to the column's current value (`col = col + n`): an integer, a
+    /// float or a `Decimal`.
+    Increment(crate::DbValue),
+    /// Subtract from the column's current value (`col = col - n`): an
+    /// integer, a float or a `Decimal`.
+    Decrement(crate::DbValue),
     /// Multiply the column's current value (`col = col * n`).
     Multiply(f64),
     /// Divide the column's current value (`col = col / n`).

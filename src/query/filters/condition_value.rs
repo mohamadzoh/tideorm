@@ -141,7 +141,7 @@ impl ConditionValue {
 /// Whether `value` is SQL NULL, of whatever type. A JSON `null` document is
 /// a value.
 pub(crate) fn is_sql_null(value: &Value) -> bool {
-    *value == value.as_null()
+    !value.is_some()
 }
 
 /// Whether `value` is the JSON `null` document.

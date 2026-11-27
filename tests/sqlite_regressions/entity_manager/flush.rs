@@ -19,7 +19,7 @@ static PAUSE: Pause = Pause::new();
 /// Held by each test here, since they share [`PAUSE`].
 static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-impl tideorm::callbacks::Callbacks for Row {
+impl Callbacks for Row {
     fn before_save(&mut self) -> tideorm::Result<()> {
         PAUSE.wait();
         Ok(())

@@ -36,7 +36,7 @@ impl QueryAnalyzer {
 
         if tokens.windows(2).any(|pair| {
             pair[0].is_word(&["like"])
-                && pair[1].kind == crate::internal::sql_lexer::Kind::Literal
+                && pair[1].kind == Kind::Literal
                 && pair[1].text.starts_with("'%")
         }) {
             suggestions.push(QuerySuggestion::new(

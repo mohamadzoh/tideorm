@@ -17,7 +17,7 @@ struct Note {
 /// silently matched nothing instead of failing.
 #[tokio::test]
 async fn searching_an_encrypted_column_is_refused() {
-    tideorm::tokenization::TokenConfig::set_encryption_key("fulltext-regression-key");
+    TokenConfig::set_encryption_key("fulltext-regression-key");
     let db = global_memory_database(
         "CREATE TABLE encrypted_notes(id INTEGER PRIMARY KEY, title TEXT, body TEXT)",
     )

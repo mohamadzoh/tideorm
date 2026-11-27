@@ -97,6 +97,13 @@ fn applied(col: &str, operator: &str, operand: Value) -> BoundSql {
     applied
 }
 
+/// A whole `increment`/`decrement` amount, bound as a 64-bit integer.
+fn whole_step(by: i128) -> Result<Value> {
+    i64::try_from(by)
+        .map(|by| Value::BigInt(Some(by)))
+        .map_err(|_| Error::query("increment and decrement take at most a 64-bit amount"))
+}
+
 fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -133,6 +140,54 @@ fn sqlite_f32_round(expression: BoundSql) -> BoundSql {
 }
 
 impl<M: Model> BatchUpdateBuilder<M> {
+    /// The amount `increment`/`decrement` add or subtract, as a column of
+    /// type `kind` takes it: a whole number as an integer, and a fraction,
+    /// which an integer column refuses, as an exact decimal on a decimal
+    /// column (an `f64` on SQLite, which has no decimal arithmetic) or as an
+    /// `f64` on a float one.
+    pub(super) fn step(
+        kind: Option<&ColumnType>,
+        db_type: DatabaseType,
+        by: &Value,
+    ) -> Result<Value> {
+        use rust_decimal::prelude::ToPrimitive;
+
+        if let Some(by) = crate::internal::integer_value(by) {
+            return whole_step(by);
+        }
+        let (exact, float) = match *by {
+            Value::Float(Some(by)) => (exact_decimal(by.into()), f64::from(by)),
+            Value::Double(Some(by)) => (exact_decimal(by), by),
+            Value::Decimal(Some(by)) => (Some(by), by.to_f64().unwrap_or(f64::NAN)),
+            _ => {
+                return Err(Error::query(
+                    "increment and decrement take an integer, a float or a Decimal",
+                ));
+            }
+        };
+        if !float.is_finite() {
+            return Err(Error::query("increment and decrement take a finite amount"));
+        }
+        if let Some(whole) = exact
+            .filter(|exact| exact.fract().is_zero())
+            .and_then(|exact| exact.to_i64())
+        {
+            return Ok(Value::BigInt(Some(whole)));
+        }
+        if kind.is_some_and(crate::internal::is_integer) {
+            return Err(Error::query(
+                "an integer column is incremented and decremented by a whole amount within 64 bits",
+            ));
+        }
+        let decimal = matches!(kind, Some(ColumnType::Decimal(_) | ColumnType::Money(_)));
+        Ok(match exact {
+            Some(exact) if decimal && db_type != DatabaseType::SQLite => {
+                Value::Decimal(Some(exact))
+            }
+            _ => Value::Double(Some(float)),
+        })
+    }
+
     /// The field's integer range within a signed 64-bit one: SQLite has one
     /// integer storage width, and PostgreSQL's columns are wider than some
     /// fields. `kind` is the column's type.
@@ -273,30 +328,31 @@ impl<M: Model> BatchUpdateBuilder<M> {
     /// to stay readable by the model: within its float range, as
     /// [`sqlite_float_arithmetic`](Self::sqlite_float_arithmetic) keeps it,
     /// or an integer within its integer range, which PostgreSQL checks too.
-    /// `kind` is the column's type.
+    /// `kind` is the column's type, and `by` is taken as [`step`](Self::step)
+    /// reads it.
     pub(super) fn stepped(
         column: &str,
         kind: Option<&ColumnType>,
         col: &str,
         db_type: DatabaseType,
         operator: &str,
-        by: i64,
-    ) -> BoundSql {
-        let operand = Value::BigInt(Some(by));
+        by: &Value,
+    ) -> Result<BoundSql> {
+        let operand = Self::step(kind, db_type, by)?;
         if db_type == DatabaseType::SQLite
             && let Some(expression) =
                 Self::sqlite_float_arithmetic(kind, col, operator, operand.clone())
         {
-            return expression;
+            return Ok(expression);
         }
         let expression = applied(col, operator, operand);
-        match db_type {
+        Ok(match db_type {
             DatabaseType::SQLite if kind.is_some_and(crate::internal::is_integer) => {
                 Self::sqlite_integer_checked(column, kind, expression)
             }
             DatabaseType::Postgres => Self::postgres_integer_checked(column, kind, expression),
             _ => expression,
-        }
+        })
     }
 
     /// On PostgreSQL, which stores `i8`/`u8` in a SMALLINT, `u16` in an

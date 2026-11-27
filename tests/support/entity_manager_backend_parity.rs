@@ -333,7 +333,7 @@ async fn seed_user_with_posts(
 /// Run `work` with the global profiler counting, and return its output with
 /// the number of statements it sent.
 async fn count_queries<T>(
-    work: impl std::future::Future<Output = tideorm::Result<T>>,
+    work: impl Future<Output = tideorm::Result<T>>,
 ) -> tideorm::Result<(T, u64)> {
     GlobalProfiler::enable();
     GlobalProfiler::reset();
@@ -1949,7 +1949,7 @@ async fn a_lookup_finishing_second_keeps_the_edits_of_the_first() -> tideorm::Re
                 .await?
                 .expect("the row is there");
             managed.edit(|user| user.name = "edited".to_string());
-            Ok::<_, tideorm::Error>(managed)
+            Ok::<_, Error>(managed)
         },
         entity_manager.find_managed::<EntityManagerUser>(saved.id),
     );

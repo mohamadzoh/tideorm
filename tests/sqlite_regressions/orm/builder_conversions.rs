@@ -83,11 +83,11 @@ impl ConnectionTrait for NoExecution {
 }
 
 #[test]
-fn invalid_binary_defaults_return_json_errors() {
-    assert!(matches!(
-        InvalidModel::from_json(serde_json::json!({})),
-        Err(DbErr::Json(_))
-    ));
+fn binary_defaults_that_are_not_text_still_convert() {
+    // The default bytes `[255]` are not UTF-8; JSON holds bytes as an array of numbers.
+    let model = InvalidModel::from_json(serde_json::json!({ "id": 7 })).unwrap();
+    assert_eq!(model.get(row::Column::Id), Set(Value::from(7)));
+    assert!(model.is_not_set(row::Column::Bytes));
 }
 
 #[tokio::test]

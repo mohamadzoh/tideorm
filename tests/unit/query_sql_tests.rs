@@ -779,8 +779,8 @@ async fn aggregates_run_through_the_logged_statement_path() {
 #[tokio::test]
 async fn a_query_renders_for_the_transaction_it_runs_in() {
     let _guard = crate::test_support::global_db_lock().lock().await;
-    crate::Database::reset_global();
-    let db = crate::Database::connect("sqlite::memory:")
+    Database::reset_global();
+    let db = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite should connect");
 
@@ -789,5 +789,5 @@ async fn a_query_renders_for_the_transaction_it_runs_in() {
         .await
         .expect("transaction should run");
 
-    assert_eq!(rendered, crate::config::DatabaseType::SQLite);
+    assert_eq!(rendered, DatabaseType::SQLite);
 }

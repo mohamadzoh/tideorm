@@ -11,7 +11,7 @@ const INVALIDATION_HISTORY_LIMIT: usize = 1024;
 #[derive(Debug)]
 pub(super) struct CacheEntry {
     /// Cached data as serialized JSON bytes.
-    pub(super) data: std::sync::Arc<[u8]>,
+    pub(super) data: Arc<[u8]>,
     /// Absolute expiration time for efficient TTL eviction.
     expires_at: Instant,
     /// Every table this entry reads, used for targeted invalidation.
@@ -20,7 +20,7 @@ pub(super) struct CacheEntry {
     /// — records all of those tables here, so a write to any one of them evicts
     /// the entry and not only a write to the primary model.
     tables: HashSet<String>,
-    pub(super) database: Option<std::sync::Arc<str>>,
+    pub(super) database: Option<Arc<str>>,
     /// Monotonic insertion sequence used by FIFO/TTL eviction indexes.
     insert_order: u64,
     /// Monotonic access sequence used by the LRU eviction index, moved on by
@@ -110,7 +110,7 @@ pub(super) struct CacheStore {
     invalidation_seq: u64,
     /// The `invalidation_seq` at which each table was last invalidated.
     invalidated_at: HashMap<String, u64>,
-    invalidated_databases: HashMap<std::sync::Arc<str>, u64>,
+    invalidated_databases: HashMap<Arc<str>, u64>,
     unscoped_invalidated_at: u64,
     /// Last global fill barrier: a clear, or compaction of invalidation history.
     cleared_at: u64,
@@ -201,7 +201,7 @@ impl CacheStore {
             .insert(table.to_string(), self.invalidation_seq);
     }
 
-    pub(super) fn note_database_invalidated(&mut self, database: std::sync::Arc<str>) {
+    pub(super) fn note_database_invalidated(&mut self, database: Arc<str>) {
         self.invalidation_seq += 1;
         self.unscoped_invalidated_at = self.invalidation_seq;
         // Short-lived databases must not leave an unbounded history behind.

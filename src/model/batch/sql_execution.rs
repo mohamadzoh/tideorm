@@ -12,9 +12,7 @@ mod arithmetic;
 mod assignments;
 
 impl<M: Model> BatchUpdateBuilder<M> {
-    pub(crate) fn ensure_backend_supports_returning(
-        db_type: crate::config::DatabaseType,
-    ) -> Result<()> {
+    pub(crate) fn ensure_backend_supports_returning(db_type: DatabaseType) -> Result<()> {
         if !db_type.supports_returning() {
             return Err(Error::backend_not_supported(
                 format!(

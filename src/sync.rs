@@ -23,9 +23,8 @@
 //!
 //! - Creates missing tables
 //! - Adds missing columns to existing tables. A `NOT NULL` column without a
-//!   default can be added only to an empty table (and not on SQLite, which
-//!   adds it as nullable); with rows in the table, sync fails and names the
-//!   column, since its rows would hold `NULL`
+//!   default can be added only to an empty table; with rows in the table,
+//!   sync fails and names the column, since its rows would hold `NULL`
 //! - Reports columns the model no longer declares
 //! - **Does NOT drop existing tables or columns**
 //!

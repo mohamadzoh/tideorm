@@ -118,8 +118,7 @@ impl HighlightConfig {
     /// assert_eq!(marked, "a &lt;script&gt; about the <mark>fox</mark>");
     /// ```
     pub fn highlight(&self, text: &str, query: &str) -> String {
-        self.mark(text, super::index_helpers::term_pattern(query).as_ref())
-            .0
+        self.mark(text, term_pattern(query).as_ref()).0
     }
 
     /// `text` with each match of `pattern` marked, and the number marked: the

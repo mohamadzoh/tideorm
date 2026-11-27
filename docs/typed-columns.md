@@ -35,7 +35,7 @@ The derive generates each column twice:
 
 Both are the same `Column<T>`, where `T` is the field's Rust type: `User::AGE` is a `Column<Option<i32>>`. The `columns` struct keeps the names apart from the model's own associated items and lists every column in your editor's completion. A field mapped with `#[tideorm(column = "..")]` keeps its field name here; the constant carries the column name.
 
-Each relation field gets a constant holding its name too, for eager loading: `User::POSTS` is `"posts"`.
+Each relation field gets a constant holding its name too, for eager loading: `User::POSTS` is `"posts"`. `User::relations.posts` is the same relation typed, which `with()` takes only on a `User` query; see [Eager Loading](relations.md#eager-loading).
 
 ## Where They Work
 

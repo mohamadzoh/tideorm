@@ -23,11 +23,11 @@ const AGGREGATE_SUBQUERY_ALIAS: &str = "tideorm_aggregate_subquery";
 /// result that does not decode as it is is retried as `retry`: the same value
 /// with its numeric text read as the numbers it spells.
 fn decode_aggregate<T: serde::de::DeserializeOwned>(
-    value: serde_json::Value,
+    value: &serde_json::Value,
     retry: Option<serde_json::Value>,
     what: &str,
 ) -> Result<T> {
-    let error = match serde_json::from_value::<T>(value.clone()) {
+    let error = match T::deserialize(value) {
         Ok(decoded) => return Ok(decoded),
         Err(error) => error,
     };
@@ -162,7 +162,7 @@ impl Aggregate {
         AggregateCondition {
             aggregate: self,
             operator,
-            value: crate::query::comparable_value(value),
+            value: comparable_value(value),
         }
     }
 

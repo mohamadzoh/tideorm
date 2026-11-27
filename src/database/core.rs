@@ -109,7 +109,7 @@ impl Database {
         inner.cache_scope = pool.cache_scope.clone();
         #[cfg(feature = "sqlite")]
         {
-            inner.sqlite_file = pool.sqlite_file.clone();
+            inner.sqlite_file.clone_from(&pool.sqlite_file);
         }
         Ok(Self::from_internal_connection(inner))
     }
@@ -191,7 +191,6 @@ impl Database {
     /// Set an existing database connection as the global connection
     pub fn set_global(db: Self) -> Result<&'static Self> {
         set_global_connection(Some(db.current_inner()?));
-        #[cfg(feature = "dirty-tracking")]
         crate::model::clear_dirty_snapshots();
         Ok(global_db_handle())
     }
@@ -199,7 +198,6 @@ impl Database {
     /// Clear the global database connection.
     pub fn reset_global() {
         set_global_connection(None);
-        #[cfg(feature = "dirty-tracking")]
         crate::model::clear_dirty_snapshots();
     }
 

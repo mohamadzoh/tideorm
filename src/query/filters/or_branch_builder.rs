@@ -17,7 +17,7 @@ pub struct OrBranchBuilder<M: Model> {
 
 impl<M: Model> crate::columns::ConditionOwner for OrBranchBuilder<M> {
     fn own_table() -> Option<(&'static str, Option<&'static str>)> {
-        crate::columns::model_table::<M>()
+        Some(crate::columns::model_table::<M>())
     }
 }
 

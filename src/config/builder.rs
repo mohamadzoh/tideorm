@@ -309,8 +309,9 @@ impl TideConfig {
     /// Replace how tokens are encoded, with a function of the serialized
     /// primary key and the model name; it may capture what it needs.
     ///
-    /// Pair it with a matching [`token_decoder`](TideConfig::token_decoder);
-    /// setting only one of the two produces tokens that cannot be read back.
+    /// Pair it with a matching [`token_decoder`](TideConfig::token_decoder),
+    /// or have it write what the default decoder reads: `to_token()` reads
+    /// each token back and fails when the key does not come back.
     #[must_use]
     pub fn token_encoder(
         mut self,
@@ -324,8 +325,8 @@ impl TideConfig {
     /// model name.
     ///
     /// Must accept whatever [`token_encoder`](TideConfig::token_encoder)
-    /// produces. A token it rejects surfaces as `Ok(None)`, not an error, so a
-    /// mismatched pair fails silently.
+    /// produces: `to_token()` reads each token back through it and fails when
+    /// the key does not come back, so it should have no side effects.
     #[must_use]
     pub fn token_decoder(
         mut self,

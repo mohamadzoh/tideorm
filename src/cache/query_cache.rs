@@ -15,12 +15,11 @@ mod store;
 
 pub use config::{CacheConfig, CacheStrategy};
 pub use hook::CacheInvalidation;
-#[cfg(any(feature = "entity-manager", feature = "dirty-tracking"))]
-pub(crate) use pending::undo_on_rollback;
 pub(crate) use pending::{
     PendingInvalidations, Record, install as install_pending_invalidations,
     replace as replace_pending_invalidations,
 };
+pub(crate) use pending::{in_transaction, undo_on_rollback};
 pub use store::CacheStats;
 use store::{CacheEntry, CacheStore};
 
@@ -105,12 +104,9 @@ impl QueryCache {
 
     /// The key of `table`'s entry named by `digest`.
     pub(crate) fn key_for(&self, table: &str, digest: &str) -> String {
-        let prefix = self.config.read().key_prefix.clone().unwrap_or_default();
-
-        if prefix.is_empty() {
-            format!("{table}:{digest}")
-        } else {
-            format!("{prefix}:{table}:{digest}")
+        match self.config.read().key_prefix.as_deref() {
+            Some(prefix) if !prefix.is_empty() => format!("{prefix}:{table}:{digest}"),
+            _ => format!("{table}:{digest}"),
         }
     }
 
@@ -382,8 +378,8 @@ impl QueryCache {
     /// Invalidate every table in this database, including trigger/cascade
     /// effects. Manually inserted entries have no database, so remain
     /// conservative and are invalidated by any database's write.
-    pub(crate) fn invalidate_database(&self, database: std::sync::Arc<str>) {
-        self.drop_database(database.clone());
+    pub(crate) fn invalidate_database(&self, database: &std::sync::Arc<str>) {
+        self.drop_database(std::sync::Arc::clone(database));
         self.invalidation_hook
             .notify(|| CacheInvalidation::Database(database.to_string()));
     }

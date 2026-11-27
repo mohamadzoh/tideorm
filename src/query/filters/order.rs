@@ -45,10 +45,7 @@ impl std::str::FromStr for Order {
 }
 
 impl serde::Serialize for Order {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(match self {
             Order::Asc => "asc",
             Order::Desc => "desc",
@@ -57,9 +54,7 @@ impl serde::Serialize for Order {
 }
 
 impl<'de> serde::Deserialize<'de> for Order {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let order = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
         order.parse().map_err(serde::de::Error::custom)
     }

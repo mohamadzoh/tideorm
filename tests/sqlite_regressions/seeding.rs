@@ -104,7 +104,7 @@ async fn outer_transactions_hold_seed_locks_until_commit_rollback_or_cancellatio
                         entered.notify_one();
                         release.notified().await;
                         if outcome == "rollback" {
-                            return Err(tideorm::Error::query("rollback outer"));
+                            return Err(Error::query("rollback outer"));
                         }
                         Ok(())
                     })
@@ -158,7 +158,7 @@ async fn seed_locks_survive_committed_and_rolled_back_savepoints() {
                             .transaction(async move |_| {
                                 nested_seeder.run().await?;
                                 if rollback {
-                                    return Err(tideorm::Error::query("rollback savepoint"));
+                                    return Err(Error::query("rollback savepoint"));
                                 }
                                 Ok(())
                             })
@@ -348,7 +348,7 @@ async fn seed_lock_wait_cancellation_and_failed_callback_allow_retry() {
         async fn run(&self, db: &Database) -> tideorm::Result<()> {
             db.exec_raw("INSERT INTO seed_effects VALUES(1)").await?;
             if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
-                return Err(tideorm::Error::query("intentional failure"));
+                return Err(Error::query("intentional failure"));
             }
             Ok(())
         }
@@ -401,27 +401,25 @@ async fn seed_lock_wait_cancellation_and_failed_callback_allow_retry() {
 async fn migration_callbacks_can_use_the_separate_seed_lock() {
     struct SeedsInMigration;
     #[async_trait]
-    impl tideorm::migration::Migration for SeedsInMigration {
+    impl Migration for SeedsInMigration {
         fn version(&self) -> &str {
             "01"
         }
         fn name(&self) -> &str {
             "seeds"
         }
-        async fn up(&self, _: &mut tideorm::migration::Schema) -> tideorm::Result<()> {
+        async fn up(&self, _: &mut Schema) -> tideorm::Result<()> {
             Seeder::new().run().await?;
             Ok(())
         }
-        async fn down(&self, _: &mut tideorm::migration::Schema) -> tideorm::Result<()> {
+        async fn down(&self, _: &mut Schema) -> tideorm::Result<()> {
             Ok(())
         }
     }
     let db = crate::fixtures::global_memory_database("").await;
     tokio::time::timeout(
         Duration::from_secs(5),
-        tideorm::migration::Migrator::new()
-            .add(SeedsInMigration)
-            .run(),
+        Migrator::new().add(SeedsInMigration).run(),
     )
     .await
     .unwrap()

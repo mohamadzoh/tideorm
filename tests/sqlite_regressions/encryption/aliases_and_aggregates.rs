@@ -13,7 +13,7 @@ struct Secret {
 #[tokio::test]
 async fn encrypted_arithmetic_rejects_scalar_multi_having_and_window_operations() {
     let db=global_memory_database("CREATE TABLE audit_secrets(id INTEGER PRIMARY KEY,value TEXT); CREATE TABLE audit_numbers(id INTEGER PRIMARY KEY,value INTEGER); INSERT INTO audit_numbers VALUES(1,10),(2,20)").await;
-    tideorm::tokenization::TokenConfig::set_encryption_key("audit-next-key");
+    TokenConfig::set_encryption_key("audit-next-key");
     for (id, value) in [(1, "10"), (2, "20")] {
         Secret::create(Secret {
             id,
@@ -198,7 +198,7 @@ async fn expression_alias_is_not_decrypted() {
         id: i64,
         secret: String,
     }
-    tideorm::tokenization::TokenConfig::set_encryption_key("audit-next-key");
+    TokenConfig::set_encryption_key("audit-next-key");
     let db = memory_database(
         "CREATE TABLE review_secrets(id INTEGER PRIMARY KEY, secret TEXT); \
          INSERT INTO review_secrets VALUES(1, 'not a ciphertext')",

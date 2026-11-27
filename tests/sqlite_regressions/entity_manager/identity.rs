@@ -26,7 +26,7 @@ async fn clear_survives_outer_rollback_even_after_refilling_the_map() {
                 if refill {
                     m.register(Number { id: 1, value: 30 });
                 }
-                Err(tideorm::Error::query("rollback outer"))
+                Err(Error::query("rollback outer"))
             })
             .await;
         assert!(result.is_err());
@@ -111,6 +111,34 @@ async fn concurrent_managed_lookups_share_one_identity() {
     }
 }
 
+/// A merged entity this context never read is written whole, though the
+/// task read its row before another writer changed it: `update()` would
+/// leave the value equal to that earlier copy's.
+#[tokio::test]
+async fn a_merged_entity_is_written_whole() {
+    let db = memory_database(
+        "CREATE TABLE audit_numbers(id INTEGER PRIMARY KEY,value INTEGER); \
+         INSERT INTO audit_numbers VALUES(1,10)",
+    )
+    .await;
+    let stored = tokio::spawn({
+        let db = db.clone();
+        async move {
+            Number::find_with(1, &db).await.unwrap().unwrap();
+            db.exec_raw("UPDATE audit_numbers SET value=50")
+                .await
+                .unwrap();
+            let manager = EntityManager::new(Arc::new(db.clone()));
+            manager.merge(Number { id: 1, value: 10 }).unwrap();
+            manager.flush().await.unwrap();
+            Number::find_with(1, &db).await.unwrap().unwrap().value
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored, 10);
+}
+
 #[tokio::test]
 async fn rolled_back_reads_leave_no_entity_manager_phantoms() {
     let db = users_and_posts("committed", 10).await;
@@ -125,7 +153,7 @@ async fn rolled_back_reads_leave_no_entity_manager_phantoms() {
             assert!(inside.find_managed::<User>(100).await?.is_some());
             Ok(())
         }).await?;
-        Err::<(), _>(tideorm::Error::query("rollback parent"))
+        Err::<(), _>(Error::query("rollback parent"))
     }).await;
     assert!(result.is_err());
     assert!(manager.find::<User>(99).await.unwrap().is_none());

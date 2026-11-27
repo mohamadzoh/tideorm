@@ -4,7 +4,7 @@ Add `tideorm` to your `Cargo.toml` with one backend feature and one runtime feat
 
 ```toml
 [dependencies]
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -18,13 +18,13 @@ Each backend is a Cargo feature that builds its driver:
 
 ```toml
 # PostgreSQL
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 
 # MySQL or MariaDB
-tideorm = { version = "0.18.2", default-features = false, features = ["mysql", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["mysql", "runtime-tokio"] }
 
 # SQLite
-tideorm = { version = "0.18.2", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 ```
 
 The default feature set is `["postgres", "runtime-tokio"]`. Set `default-features = false` and name your features explicitly: a MySQL- or SQLite-only project that leaves the defaults on still compiles the whole PostgreSQL driver.
@@ -52,7 +52,7 @@ Enable one, and add that runtime to your own dependencies so you can start it (`
 
 ## Optional Modules
 
-Six features unlock optional APIs. They add no dependencies; they only make the API visible:
+Five features unlock optional APIs. They add no dependencies; they only make the API visible:
 
 | Feature | Unlocks |
 |---|---|
@@ -60,11 +60,10 @@ Six features unlock optional APIs. They add no dependencies; they only make the 
 | `translations` | Translated fields (`HasTranslations`, `ApplyTranslations`, `tideorm::translations`); see [Translations](translations.md) |
 | `fulltext` | Full-text search and highlighting (`tideorm::fulltext`); see [Full-Text Search](full-text-search.md) |
 | `entity-manager` | The `EntityManager` persistence context: an identity map, `find`, `find_managed`, `load`, `save`, `persist`, `merge`, `remove`, `detach` and `flush`; see [Entity Manager](entity-manager.md) |
-| `dirty-tracking` | `changed_fields()` and `original_value()` on models; see [Reading and Writing](crud.md) |
 | `encrypted-fields` | `#[tideorm(encrypted = "..")]` columns, encrypted on write and decrypted on load; see [Encrypted Fields](encrypted-fields.md) |
 
 ```toml
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio", "fulltext", "entity-manager"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext", "entity-manager"] }
 ```
 
 Each page for a feature-gated API names its feature at the top.

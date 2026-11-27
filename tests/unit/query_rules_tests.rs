@@ -8,7 +8,7 @@ struct RuleUser {
     name: String,
 }
 
-fn raw_in(query: QueryBuilder<RuleUser>) -> Option<&'static str> {
+fn raw_in(query: &QueryBuilder<RuleUser>) -> Option<&'static str> {
     query.raw_sql_used()
 }
 
@@ -20,7 +20,7 @@ fn a_query_without_raw_sql_uses_none() {
         .where_eq("name", "Ada")
         .where_in("id", [1, 2])
         .order_desc("id");
-    assert_eq!(raw_in(query), None);
+    assert_eq!(raw_in(&query), None);
 
     // Typed helpers that TideORM renders itself are not raw SQL.
     let query = RuleUser::query()
@@ -32,36 +32,36 @@ fn a_query_without_raw_sql_uses_none() {
         .where_exists(RuleUser::query().where_eq("id", 1))
         .with_query("named", RuleUser::query().where_eq("id", 2))
         .union(RuleUser::query().where_eq("id", 3));
-    assert_eq!(raw_in(query), None);
+    assert_eq!(raw_in(&query), None);
 }
 
 #[test]
 fn each_raw_fragment_is_named() {
     let base = RuleUser::query;
-    assert_eq!(raw_in(base().where_raw("1 = 1")), Some("where_raw()"));
+    assert_eq!(raw_in(&base().where_raw("1 = 1")), Some("where_raw()"));
     assert_eq!(
-        raw_in(base().begin_or().or_where_raw("1 = 1").end_or()),
+        raw_in(&base().begin_or().or_where_raw("1 = 1").end_or()),
         Some("where_raw()")
     );
     assert_eq!(
-        raw_in(base().select_raw("COUNT(*) AS n")),
+        raw_in(&base().select_raw("COUNT(*) AS n")),
         Some("select_raw()")
     );
     assert_eq!(
-        raw_in(base().order_by_raw("LOWER(name)", Order::Asc)),
+        raw_in(&base().order_by_raw("LOWER(name)", Order::Asc)),
         Some("order_by_raw()")
     );
     assert_eq!(
-        raw_in(base().having_raw("COUNT(*) > 1")),
+        raw_in(&base().having_raw("COUNT(*) > 1")),
         Some("having_raw()")
     );
     assert_eq!(
-        raw_in(base().union_raw("SELECT id, name FROM rule_users")),
+        raw_in(&base().union_raw("SELECT id, name FROM rule_users")),
         Some("union_raw()")
     );
     let custom = WindowFunctionType::Custom("NTILE(4)".to_string());
     assert_eq!(
-        raw_in(base().window(WindowFunction::new(custom, "quartile"))),
+        raw_in(&base().window(WindowFunction::new(custom, "quartile"))),
         Some("WindowFunctionType::Custom")
     );
 }

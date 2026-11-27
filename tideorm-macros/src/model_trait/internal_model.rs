@@ -7,7 +7,7 @@ pub(super) fn generate_internal_model_impl(ctx: &BuildContext) -> TokenStream2 {
     let pk_column_variants = &ctx.pk_column_variants;
     let name_patterns = build_name_patterns(ctx);
     let field_idents = &ctx.field_idents;
-    let primary_key_condition_impl = build_primary_key_condition_impl(ctx);
+    let primary_key_values_impl = build_primary_key_values_impl(ctx);
 
     quote! {
         #[doc(hidden)]
@@ -28,14 +28,14 @@ pub(super) fn generate_internal_model_impl(ctx: &BuildContext) -> TokenStream2 {
                 model
             }
 
-            fn primary_key_columns() -> Vec<<Self::Entity as ::tideorm::orm::EntityTrait>::Column> {
-                vec![#(#internal_entity_mod::Column::#pk_column_variants),*]
+            fn primary_key_columns() -> &'static [<Self::Entity as ::tideorm::orm::EntityTrait>::Column] {
+                &[#(#internal_entity_mod::Column::#pk_column_variants),*]
             }
 
-            fn primary_key_condition(
+            fn primary_key_values(
                 primary_key: &<Self as ::tideorm::model::ModelMeta>::PrimaryKey,
-            ) -> ::tideorm::orm::Condition {
-                #primary_key_condition_impl
+            ) -> Vec<::tideorm::internal::Value> {
+                #primary_key_values_impl
             }
 
             fn __rebuild_relations(self) -> Self {

@@ -239,12 +239,13 @@ The analyzer reads text; it does not ask the database for a plan. Run `EXPLAIN` 
 
 ## Tracing Spans
 
-Every statement runs inside a [`tracing`](https://docs.rs/tracing) span named `db.query` (transaction control, `BEGIN`, `COMMIT`, `ROLLBACK` and savepoints, does not, nor does the wait for a pool connection), at `DEBUG` under the target `tideorm::query`, so any subscriber sees it, and through `tracing-opentelemetry` it becomes a client span of your traces. Its fields follow OpenTelemetry's database conventions:
+Every statement runs inside a [`tracing`](https://docs.rs/tracing) span named `db.query`, transaction control (`BEGIN`, `COMMIT`, `ROLLBACK` and savepoints) included, at `DEBUG` under the target `tideorm::query`, so any subscriber sees it, and through `tracing-opentelemetry` it becomes a client span of your traces. The wait for a pooled connection is a `db.pool.acquire` span under the same target, with `db.system.name` once a connection has opened, and an `ERROR` `otel.status_code` when the wait fails or times out. A statement span's fields follow OpenTelemetry's database conventions:
 
 | Field | Holds |
 |---|---|
 | `otel.kind` | `client` |
 | `db.system.name` | The server: `postgresql`, `mysql`, `mariadb`, `sqlite`, `cockroachdb`, `yugabytedb`, `tidb` or `vitess` |
+| `db.operation.name` | The command of a transaction control span: `BEGIN`, `SAVEPOINT`, `COMMIT`, `RELEASE SAVEPOINT`, `ROLLBACK` or `ROLLBACK TO SAVEPOINT`. Such a span has no `db.query.text` or `db.response.returned_rows` |
 | `db.query.text` | The statement with markers (`$1`, `?`) for its bound values; what is written into the SQL itself stays (a raw statement's literals, a `LIMIT`, an integer `IN` list of more than 1,000 values). Empty for unprepared SQL (`exec_raw`, `Database::execute`, migration DDL), whose text can hold values |
 | `db.response.returned_rows` | The rows a statement returned or changed, once it succeeded |
 | `otel.status_code` | `ERROR` when it failed |

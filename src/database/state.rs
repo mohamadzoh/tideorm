@@ -114,7 +114,6 @@ pub(crate) fn enclosing_transaction(own: u64) -> Option<ConnectionRef> {
 
 /// The identity of the pool the current scope's statements run on: the
 /// enclosing transaction's, if any, otherwise the global connection's.
-#[cfg(feature = "dirty-tracking")]
 pub(crate) fn scope_origin() -> Option<u64> {
     DB_OVERRIDE
         .with(|slot| {

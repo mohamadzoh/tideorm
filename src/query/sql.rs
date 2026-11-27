@@ -86,7 +86,7 @@ enum ConditionSpec<'a> {
         values: &'a [Value],
     },
     /// A query the condition embeds.
-    Subquery(&'a crate::query::Subquery),
+    Subquery(&'a Subquery),
     Compare {
         operator: ComparisonOperator,
         value: &'a Value,

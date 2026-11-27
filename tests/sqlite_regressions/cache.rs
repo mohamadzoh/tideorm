@@ -210,7 +210,6 @@ async fn named_memory_cache_scopes_follow_shared_and_private_storage() {
     }
 }
 
-#[cfg(feature = "dirty-tracking")]
 #[tokio::test]
 async fn cache_hits_do_not_replace_another_pools_baseline() {
     let tenant = users_and_posts("tenant", 10).await;
@@ -229,7 +228,6 @@ async fn cache_hits_do_not_replace_another_pools_baseline() {
 
 /// The rows a returning update writes through one pool's handle are
 /// remembered as that pool's, never as the ambient database's.
-#[cfg(feature = "dirty-tracking")]
 #[tokio::test]
 async fn returning_updates_keep_the_rows_baselines_to_their_pool() {
     let tenant = users_and_posts("tenant", 10).await;
@@ -594,7 +592,7 @@ async fn database_side_writes_invalidate_all_cached_tables_and_replay_on_commit(
     let rolled_back: tideorm::Result<()> = db
         .transaction(async |_| {
             CascadeParent::query().where_eq("id", 1).delete().await?;
-            Err(tideorm::Error::query("rollback"))
+            Err(Error::query("rollback"))
         })
         .await;
     assert!(rolled_back.is_err());

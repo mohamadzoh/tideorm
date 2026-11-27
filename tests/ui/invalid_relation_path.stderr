@@ -1,0 +1,49 @@
+error[E0277]: `Relation<User, Post>` is not a relation `with()` can load on `Post`
+  --> tests/ui/invalid_relation_path.rs:24:32
+   |
+24 |     let _ = Post::query().with(User::relations.posts);
+   |                           ---- ^^^^^^^^^^^^^^^^^^^^^ not a relation of `Post`
+   |                           |
+   |                           required by a bound introduced by this call
+   |
+   = note: a typed relation starts from the model it belongs to: `Post::relations.<field>`, continued with `.then(..)`
+help: the trait `EagerRelation<Post>` is not implemented for `Relation<User, Post>`
+      but trait `EagerRelation<User>` is implemented for it
+  --> src/relations/eager/typed.rs
+   |
+   | impl<M, R> EagerRelation<M> for Relation<M, R> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `User`, found `Post`
+note: required by a bound in `query::builder::<impl QueryBuilder<M>>::with`
+  --> src/query/builder.rs
+   |
+   | impl<M: Model> QueryBuilder<M> {
+...
+   |     pub fn with(
+   |         self,
+   |         relation: impl crate::relations::EagerRelation<M>,
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `query::builder::<impl QueryBuilder<M>>::with`
+
+error[E0308]: mismatched types
+  --> tests/ui/invalid_relation_path.rs:26:40
+   |
+26 |     let _ = User::relations.posts.then(User::relations.posts);
+   |                                   ---- ^^^^^^^^^^^^^^^^^^^^^ expected `Relation<Post, _>`, found `Relation<User, Post>`
+   |                                   |
+   |                                   arguments to this method are incorrect
+   |
+   = note: expected struct `Relation<Post, _>`
+              found struct `Relation<User, Post>`
+note: method defined here
+  --> src/relations/eager/typed.rs
+   |
+   |     pub fn then<N>(self, next: Relation<R, N>) -> Relation<M, N> {
+   |            ^^^^
+
+error[E0609]: no field `comments` on type `UserRelations`
+  --> tests/ui/invalid_relation_path.rs:28:29
+   |
+28 |     let _ = User::relations.comments;
+   |                             ^^^^^^^^ unknown field
+   |
+   = note: available field is: `posts`

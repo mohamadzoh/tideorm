@@ -320,13 +320,17 @@ impl Schema {
         table: &str,
         dropped: &[&str],
     ) -> Result<(String, Vec<(String, String)>)> {
-        let db = crate::database::__current_db()?;
         // Match SQLite's unqualified table resolution: temp, main, then
         // attached databases in attachment order. Index names resolve separately.
         const OWNER_SQL: &str = "SELECT t.schema AS schema_name FROM pragma_table_list AS t \
             JOIN pragma_database_list AS d ON d.name = t.schema \
             WHERE t.name = ? COLLATE NOCASE \
             ORDER BY CASE t.schema WHEN 'temp' THEN -1 ELSE d.seq END LIMIT 1";
+        const SQL: &str = "SELECT list.name FROM pragma_index_list(?, ?) AS list \
+                           WHERE list.origin = 'c' AND list.partial = 0 \
+                           AND (SELECT COUNT(*) FROM pragma_index_info(list.name, ?)) = 1 \
+                           AND (SELECT name FROM pragma_index_info(list.name, ?)) = ?";
+        let db = crate::database::__current_db()?;
         let owners = db
             .__raw_json_with_params(OWNER_SQL, vec![table.into()])
             .await?;
@@ -335,10 +339,6 @@ impl Schema {
             .and_then(|row| row["schema_name"].as_str())
             .unwrap_or("main")
             .to_string();
-        const SQL: &str = "SELECT list.name FROM pragma_index_list(?, ?) AS list \
-                           WHERE list.origin = 'c' AND list.partial = 0 \
-                           AND (SELECT COUNT(*) FROM pragma_index_info(list.name, ?)) = 1 \
-                           AND (SELECT name FROM pragma_index_info(list.name, ?)) = ?";
         let mut found = Vec::new();
         for column in dropped {
             let rows = db

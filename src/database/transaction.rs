@@ -481,7 +481,7 @@ impl ConnectionRef {
         self.recording(|| {
             let cache = crate::cache::QueryCache::global();
             match self.cache_scope() {
-                Some(database) => cache.invalidate_database(database),
+                Some(database) => cache.invalidate_database(&database),
                 None => cache.clear(),
             }
         });

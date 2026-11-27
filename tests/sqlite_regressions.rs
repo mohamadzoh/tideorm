@@ -6,7 +6,7 @@
 //! Run the whole suite with every module feature:
 //!
 //! ```text
-//! cargo test --test sqlite_regressions --no-default-features --features "sqlite,runtime-tokio,attachments,translations,fulltext,entity-manager,dirty-tracking,encrypted-fields"
+//! cargo test --test sqlite_regressions --no-default-features --features "sqlite,runtime-tokio,attachments,translations,fulltext,entity-manager,encrypted-fields"
 //! ```
 #![cfg(all(feature = "sqlite", feature = "runtime-tokio"))]
 
@@ -26,7 +26,6 @@ mod cache;
 mod databases;
 #[path = "sqlite_regressions/derive.rs"]
 mod derive;
-#[cfg(feature = "dirty-tracking")]
 #[path = "sqlite_regressions/dirty_tracking.rs"]
 mod dirty_tracking;
 #[cfg(feature = "encrypted-fields")]

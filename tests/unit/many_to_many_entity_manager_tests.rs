@@ -19,10 +19,7 @@ struct ManyToManyEntityManagerPost {
         foreign_key = "post_id",
         related_key = "tag_id"
     )]
-    tags: tideorm::relations::HasManyThrough<
-        ManyToManyEntityManagerTag,
-        ManyToManyEntityManagerPostTag,
-    >,
+    tags: HasManyThrough<ManyToManyEntityManagerTag, ManyToManyEntityManagerPostTag>,
 }
 
 #[tideorm::model(table = "many_to_many_entity_manager_test_tags")]

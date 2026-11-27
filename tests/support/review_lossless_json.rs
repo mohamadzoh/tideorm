@@ -16,7 +16,7 @@ async fn postgres_multiranges_reach_raw_and_model_json() {
     {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     let rows = db
         .query_raw_json("SELECT '{[1,3)}'::int4multirange::text AS m")
         .await
@@ -72,7 +72,7 @@ async fn postgres_multiranges_reach_raw_and_model_json() {
 struct ExactDecimalRow {
     #[tideorm(primary_key)]
     id: i64,
-    value: Option<rust_decimal::Decimal>,
+    value: Option<Decimal>,
 }
 
 #[tokio::test]
@@ -84,7 +84,7 @@ async fn mysql_decimal_65_30_keeps_every_digit() {
     {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     let digits = "12345678901234567890123456789012345.123456789012345678901234567890";
     db.exec_raw("DROP TABLE IF EXISTS review_exact_decimals")
         .await

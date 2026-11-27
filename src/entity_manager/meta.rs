@@ -10,7 +10,7 @@ pub trait TideEntityManagerSync: Model {
     fn tide_sync_entity_manager_relations<'a>(
         &'a mut self,
         entity_manager: &'a Arc<EntityManager>,
-    ) -> impl std::future::Future<Output = Result<()>> + Send;
+    ) -> impl Future<Output = Result<()>> + Send;
 }
 
 #[doc(hidden)]

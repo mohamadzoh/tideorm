@@ -113,7 +113,7 @@ impl<M: Model> QueryBuilder<M> {
 fn split_nulls(values: &[Value]) -> (Vec<&Value>, bool) {
     let listed: Vec<&Value> = values
         .iter()
-        .filter(|value| !crate::query::is_sql_null(value) && !crate::query::is_json_null(value))
+        .filter(|value| !is_sql_null(value) && !is_json_null(value))
         .collect();
     let null_allowed = listed.len() < values.len();
     (listed, null_allowed)

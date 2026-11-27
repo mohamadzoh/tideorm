@@ -43,7 +43,7 @@ fn field_with_type(ty: Type) -> ModelField {
 
 fn build_context_for(input: &DeriveInput) -> syn::Result<BuildContext> {
     let mut indexes = parse_index_attributes(&input.attrs);
-    indexes.extend(crate::parse::parse_field_index_attributes(&input.data));
+    indexes.extend(parse_field_index_attributes(&input.data));
     let existing_derives = detect_existing_derives(&input.attrs);
     let model_input = ModelInput::from_derive_input(input).expect("model input should parse");
     BuildContext::new(&model_input, indexes, &existing_derives)
@@ -64,10 +64,10 @@ fn build_error_for(input: &DeriveInput) -> String {
 
 /// Expand a model definition through the real derive and return its tokens with all
 /// whitespace removed, which is how the assertions below match generated fragments.
-fn expand_model_tokens(input: DeriveInput) -> String {
+fn expand_model_tokens(input: &DeriveInput) -> String {
     let existing_derives = detect_existing_derives(&input.attrs);
     let indexes = parse_index_attributes(&input.attrs);
-    let model_input = ModelInput::from_derive_input(&input).expect("model input should parse");
+    let model_input = ModelInput::from_derive_input(input).expect("model input should parse");
 
     normalize_tokens(&generate_model_impl(&model_input, indexes, &existing_derives).to_string())
 }
@@ -88,9 +88,25 @@ fn active_model_setters<'a>(expanded: &'a str, fn_marker: &str) -> &'a str {
         .and_then(|path| Some(path + body[path..].find("ActiveModel{")?))
         .unwrap_or_else(|| panic!("`{fn_marker}` should build an ActiveModel"));
     let setters = &body[literal + "ActiveModel{".len()..];
-    &setters[..setters
-        .find('}')
-        .expect("the ActiveModel literal should close")]
+    // A setter may hold braces of its own (`if .. {..} else {..}`).
+    let mut depth = 0usize;
+    let end = setters
+        .char_indices()
+        .find(|&(_, c)| match c {
+            '{' => {
+                depth += 1;
+                false
+            }
+            '}' if depth == 0 => true,
+            '}' => {
+                depth -= 1;
+                false
+            }
+            _ => false,
+        })
+        .expect("the ActiveModel literal should close")
+        .0;
+    &setters[..end]
 }
 
 /// The INSERT path, `InternalModel::try_into_active_model`.
@@ -259,7 +275,7 @@ fn relation_kind_comes_from_the_wrapper_type() {
 /// `foreign_key` was ignored.
 #[test]
 fn a_relation_without_a_kind_attribute_is_wired_from_its_wrapper_type() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Parent {
             #[tideorm(primary_key)]
             id: i64,
@@ -349,7 +365,7 @@ fn soft_delete_accepts_qualified_timestamp_spellings() {
 
 #[test]
 fn deleted_at_column_is_reported_by_model_meta_only() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         #[tideorm(soft_delete, deleted_at_column = "archived_on")]
         struct Post {
             #[tideorm(primary_key, auto_increment)]
@@ -385,7 +401,7 @@ fn model_attribute_accepts_inline_table_options() {
         }
     };
 
-    let expanded = expand_model(quote!(table = "users", soft_delete), input)
+    let expanded = expand_model(&quote!(table = "users", soft_delete), &input)
         .expect("inline model attribute should expand successfully")
         .to_string();
     let normalized = normalize_tokens(&expanded);
@@ -403,7 +419,7 @@ fn model_attribute_preserves_stacked_tideorm_attribute() {
         }
     };
 
-    let expanded = expand_model(TokenStream2::new(), input)
+    let expanded = expand_model(&TokenStream2::new(), &input)
         .expect("stacked tideorm syntax should still expand successfully")
         .to_string();
     let normalized = normalize_tokens(&expanded);
@@ -420,7 +436,7 @@ fn model_attribute_preserves_user_derives() {
         }
     };
 
-    let expanded = expand_model(quote!(table = "users"), input)
+    let expanded = expand_model(&quote!(table = "users"), &input)
         .expect("user derives should be preserved")
         .to_string();
     let normalized = normalize_tokens(&expanded);
@@ -438,7 +454,7 @@ fn model_attribute_rejects_mixed_inline_and_stacked_options() {
         }
     };
 
-    let error = expand_model(quote!(table = "users"), input)
+    let error = expand_model(&quote!(table = "users"), &input)
         .expect_err("mixed syntax should be rejected")
         .to_string();
 
@@ -457,7 +473,7 @@ fn model_attribute_keeps_generic_where_clause() {
         }
     };
 
-    let expanded = expand_model(quote!(table = "wrappers"), input)
+    let expanded = expand_model(&quote!(table = "wrappers"), &input)
         .expect("generic model should expand")
         .to_string();
 
@@ -469,7 +485,7 @@ fn model_attribute_keeps_tuple_and_unit_struct_shapes() {
     let tuple: DeriveInput = parse_quote! {
         pub struct Wrapper<T>(pub T) where T: Clone;
     };
-    let expanded = expand_model(TokenStream2::new(), tuple)
+    let expanded = expand_model(&TokenStream2::new(), &tuple)
         .expect("tuple struct should expand")
         .to_string();
     assert!(normalize_tokens(&expanded).contains("structWrapper<T>(pubT)whereT:Clone;"));
@@ -477,7 +493,7 @@ fn model_attribute_keeps_tuple_and_unit_struct_shapes() {
     let unit: DeriveInput = parse_quote! {
         pub struct Marker;
     };
-    let expanded = expand_model(TokenStream2::new(), unit)
+    let expanded = expand_model(&TokenStream2::new(), &unit)
         .expect("unit struct should expand")
         .to_string();
     assert!(normalize_tokens(&expanded).contains("structMarker;"));
@@ -519,7 +535,7 @@ fn encrypted_fields_accept_field_and_column_names_and_canonicalize_metadata() {
 /// `ModelMeta::encrypted_fields` is one `(field, column)` list.
 #[test]
 fn encrypted_field_metadata_pairs_each_field_with_its_column() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         #[tideorm(encrypted = "customer_phone_number, backup_phone")]
         struct Customer {
             #[tideorm(primary_key, auto_increment)]
@@ -552,7 +568,7 @@ fn encrypted_fields_accept_fully_qualified_optional_string_types() {
 /// Any serde type can be encrypted: its column holds the payload's text.
 #[test]
 fn encrypted_fields_take_any_type_and_store_text() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         #[tideorm(encrypted = "age, address")]
         struct Customer {
             #[tideorm(primary_key)]
@@ -579,7 +595,7 @@ fn encrypted_fields_take_any_type_and_store_text() {
 /// step decrypts.
 #[test]
 fn encrypted_columns_only_cross_the_boundary_through_the_cipher_hooks() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         #[tideorm(encrypted = "phone")]
         struct Customer {
             #[tideorm(primary_key, auto_increment)]
@@ -600,12 +616,12 @@ fn encrypted_columns_only_cross_the_boundary_through_the_cipher_hooks() {
         )
     );
     assert!(expanded.contains("::tideorm::model::__encrypted_field_value(&self.phone)"));
-    assert!(expanded.contains("self.phone=::tideorm::model::__encrypted_field_from_value(v)?"));
+    assert!(expanded.contains("self.phone=::tideorm::model::__encrypted_field_from_value(&v)?"));
     assert!(expanded.contains(
         "fnfinish_load(self,connection:&::tideorm::database::ConnectionRef)->Self{letmutmodel=self.with_relations();"
     ));
 
-    let plain = expand_model_tokens(parse_quote! {
+    let plain = expand_model_tokens(&parse_quote! {
         struct Tag {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -679,7 +695,7 @@ fn timestamp_population_and_has_timestamps_agree() {
     let now = "ActiveValue::Set(__tideorm_now)";
 
     // A lone `created_at` is still populated, and reported.
-    let lone = expand_model_tokens(parse_quote! {
+    let lone = expand_model_tokens(&parse_quote! {
         struct Signup {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -690,7 +706,7 @@ fn timestamp_population_and_has_timestamps_agree() {
     assert!(lone.contains("fnhas_timestamps()->bool{true}"));
 
     // Aliased columns count the same way: the column name is what matters.
-    let aliased = expand_model_tokens(parse_quote! {
+    let aliased = expand_model_tokens(&parse_quote! {
         struct AuditLog {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -708,7 +724,7 @@ fn timestamp_population_and_has_timestamps_agree() {
 
     // A timestamp column of an unmanageable type keeps the caller's value on both
     // paths, and a lone one is not reported as managed either.
-    let untyped = expand_model_tokens(parse_quote! {
+    let untyped = expand_model_tokens(&parse_quote! {
         struct Event {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -719,16 +735,18 @@ fn timestamp_population_and_has_timestamps_agree() {
     // `false` is the default, which the model leaves to the trait.
     assert!(!untyped.contains("fnhas_timestamps()"));
 
-    let untyped = expand_model_tokens(parse_quote! {
+    let untyped = expand_model_tokens(&parse_quote! {
         struct Reading {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
             updated_at: i64,
         }
     });
-    assert!(update_setters(&untyped).contains("updated_at:ActiveValue::Set(self.updated_at)"));
+    assert!(update_setters(&untyped).contains(
+        "updated_at:if__tideorm_update.writes(1usize){ActiveValue::Set(self.updated_at)}else{ActiveValue::NotSet}"
+    ));
 
-    let none = expand_model_tokens(parse_quote! {
+    let none = expand_model_tokens(&parse_quote! {
         struct Tag {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -742,7 +760,7 @@ fn timestamp_population_and_has_timestamps_agree() {
 /// an UPDATE leaves `created_at` alone.
 #[test]
 fn insert_and_update_agree_on_optional_timestamp_columns() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct AuditEntry {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -766,8 +784,12 @@ fn insert_and_update_agree_on_optional_timestamp_columns() {
             .contains("let__tideorm_key_is_new=<Selfas::tideorm::model::Model>::is_new(&self);")
     );
 
+    // An UPDATE stamps `updated_at` only when it writes a changed column.
     let update = update_setters(&expanded);
-    assert!(update.contains(&format!("updated_at:{now}")));
+    assert!(update.contains(&format!(
+        "updated_at:if__tideorm_update.writes_any(){{{now}}}else{{ActiveValue::NotSet}}"
+    )));
+    assert!(expanded.contains("let__tideorm_update=::tideorm::model::__update_columns(&self);"));
     assert!(update.contains("created_at:ActiveValue::NotSet"));
     assert!(update.contains("id:ActiveValue::Unchanged(self.id)"));
 }
@@ -776,7 +798,7 @@ fn insert_and_update_agree_on_optional_timestamp_columns() {
 /// too: left alone, a default-constructed model stored `1970-01-01 00:00:00`.
 #[test]
 fn naive_timestamp_columns_are_populated() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Note {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -791,7 +813,9 @@ fn naive_timestamp_columns_are_populated() {
     assert!(insert.contains(&format!("updated_at:ActiveValue::Set(Some({now}))")));
 
     let update = update_setters(&expanded);
-    assert!(update.contains(&format!("updated_at:ActiveValue::Set(Some({now}))")));
+    assert!(update.contains(&format!(
+        "updated_at:if__tideorm_update.writes_any(){{ActiveValue::Set(Some({now}))}}else{{ActiveValue::NotSet}}"
+    )));
     assert!(update.contains("created_at:ActiveValue::NotSet"));
     assert!(expanded.contains("fnhas_timestamps()->bool{true}"));
 }
@@ -801,7 +825,7 @@ fn naive_timestamp_columns_are_populated() {
 /// `test_is_new_treats_defaulted_composite_primary_key_component_as_unsaved`.
 #[test]
 fn composite_primary_keys_are_new_when_any_component_is_default() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Membership {
             #[tideorm(primary_key)]
             user_id: i64,
@@ -817,7 +841,7 @@ fn composite_primary_keys_are_new_when_any_component_is_default() {
 
 #[test]
 fn skipped_fields_are_defaulted_in_generated_constructors() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct User {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -837,7 +861,7 @@ fn skipped_fields_are_defaulted_in_generated_constructors() {
 /// generated per related model.
 #[test]
 fn two_relations_to_the_same_model_each_keep_their_keys() {
-    let article = expand_model_tokens(parse_quote! {
+    let article = expand_model_tokens(&parse_quote! {
         struct Article {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -857,7 +881,7 @@ fn two_relations_to_the_same_model_each_keep_their_keys() {
     assert!(article.contains("::tideorm::relations::BelongsTo::new(\"editor_id\",\"id\")"));
 
     // Distinct targets: one check each.
-    let ok = expand_model_tokens(parse_quote! {
+    let ok = expand_model_tokens(&parse_quote! {
         struct Post {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -880,7 +904,7 @@ fn two_relations_to_the_same_model_each_keep_their_keys() {
 /// no relations.
 #[test]
 fn relation_keys_are_checked_once_per_entity_relation() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Post {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -918,7 +942,7 @@ fn relation_keys_are_checked_once_per_entity_relation() {
 /// unbounded; the derive must not force it through `InternalModel`/`ModelMeta`.
 #[test]
 fn morph_to_targets_are_never_treated_as_models() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Comment {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -936,6 +960,35 @@ fn morph_to_targets_are_never_treated_as_models() {
             "::tideorm::relations::MorphTo::new(\"commentable_type\",\"commentable_id\")"
         )
     );
+    // `with()` cannot load it, so it has no typed relation, and the model none.
+    assert!(!expanded.contains("pubconstrelations"));
+}
+
+/// A typed relation names its own model and the related one, `Self` written
+/// as the model, since inside the relations struct it would be that struct.
+#[test]
+fn typed_relations_name_both_models() {
+    let expanded = expand_model_tokens(&parse_quote! {
+        struct Category {
+            #[tideorm(primary_key, auto_increment)]
+            id: i64,
+            parent_id: i64,
+            #[tideorm(belongs_to = "Category", foreign_key = "parent_id")]
+            parent: BelongsTo<Self>,
+            #[tideorm(has_many = "Product", foreign_key = "category_id")]
+            products: HasMany<Product>,
+        }
+    });
+
+    assert!(expanded.contains(
+        "pubstructCategoryRelations{pubparent:::tideorm::relations::Relation<Category,Category>,\
+         pubproducts:::tideorm::relations::Relation<Category,Product>}"
+    ));
+    assert!(expanded.contains(
+        "pubconstrelations:CategoryRelations=CategoryRelations{\
+         parent:::tideorm::relations::Relation::__field(\"parent\"),\
+         products:::tideorm::relations::Relation::__field(\"products\")}"
+    ));
 }
 
 /// Every field-list attribute names real fields, and names them as fields:
@@ -994,7 +1047,7 @@ fn field_list_attributes_name_real_fields() {
 /// wrapper as in the field the key is read from.
 #[test]
 fn an_id_local_key_names_the_primary_key_column() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Account {
             #[tideorm(primary_key, auto_increment)]
             account_no: i64,
@@ -1012,7 +1065,7 @@ fn an_id_local_key_names_the_primary_key_column() {
 
 #[test]
 fn language_overrides_are_emitted_only_when_declared() {
-    let configured = expand_model_tokens(parse_quote! {
+    let configured = expand_model_tokens(&parse_quote! {
         #[tideorm(translatable = "title")]
         struct Article {
             #[tideorm(primary_key, auto_increment)]
@@ -1023,7 +1076,7 @@ fn language_overrides_are_emitted_only_when_declared() {
     assert!(!configured.contains("fnallowed_languages()"));
     assert!(!configured.contains("fnfallback_language()"));
 
-    let custom = expand_model_tokens(parse_quote! {
+    let custom = expand_model_tokens(&parse_quote! {
         #[tideorm(translatable = "title", languages = "en,fr", fallback_language = "fr")]
         struct Article {
             #[tideorm(primary_key, auto_increment)]
@@ -1041,7 +1094,7 @@ fn language_overrides_are_emitted_only_when_declared() {
 /// `Tokenizable` impl without it and no inherent shims.
 #[test]
 fn tokenized_models_emit_only_the_tokenizable_impl() {
-    let tokenized = expand_model_tokens(parse_quote! {
+    let tokenized = expand_model_tokens(&parse_quote! {
         #[tideorm(tokenize)]
         struct Session {
             #[tideorm(primary_key, auto_increment)]
@@ -1052,7 +1105,7 @@ fn tokenized_models_emit_only_the_tokenizable_impl() {
     assert!(!tokenized.contains("tokenization_enabled"));
     assert!(!tokenized.contains("Tokenizable>::token_encoder()"));
 
-    let plain = expand_model_tokens(parse_quote! {
+    let plain = expand_model_tokens(&parse_quote! {
         struct Plain {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -1063,7 +1116,7 @@ fn tokenized_models_emit_only_the_tokenizable_impl() {
 
 #[test]
 fn relation_column_assertion_accessor_is_reachable_across_crates() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct User {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -1077,7 +1130,7 @@ fn relation_column_assertion_accessor_is_reachable_across_crates() {
 
 #[test]
 fn name_lookups_do_not_repeat_identical_patterns() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Customer {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -1092,7 +1145,7 @@ fn name_lookups_do_not_repeat_identical_patterns() {
 
 #[test]
 fn entity_manager_pk_key_falls_back_instead_of_panicking() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct User {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -1110,7 +1163,7 @@ fn entity_manager_pk_key_falls_back_instead_of_panicking() {
 /// items in one that enabled `tideorm/entity-manager` without declaring it.
 #[test]
 fn entity_manager_items_follow_tideorms_own_feature() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct User {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -1128,7 +1181,7 @@ fn entity_manager_items_follow_tideorms_own_feature() {
 
 #[test]
 fn relations_without_an_eager_path_name_the_limitation() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Node {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -1264,7 +1317,7 @@ fn raw_identifier_fields_use_one_unraw_name() {
     assert!(ctx.column_variants.iter().any(|variant| variant == "Type"));
     assert_eq!(ctx.encrypted_fields, vec!["type"]);
 
-    let expanded = expand_model_tokens(input);
+    let expanded = expand_model_tokens(&input);
     assert!(expanded.contains("fnfield_names()->&'static[&'staticstr]{&[\"id\",\"type\"]}"));
     assert!(!expanded.contains("\"r#type\""));
     assert!(!expanded.contains("R#type"));
@@ -1370,7 +1423,7 @@ fn index_attributes_reject_unknown_columns() {
 /// the mapping the model's `Column::def()` uses.
 #[test]
 fn sync_schema_takes_column_types_from_the_value_type() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Event {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -1392,7 +1445,7 @@ fn sync_schema_takes_column_types_from_the_value_type() {
 /// the upsert keys the model itself, since it looks the row up by it afterwards.
 #[test]
 fn a_nil_uuid_key_is_keyed_on_insert() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Account {
             #[tideorm(primary_key)]
             id: uuid::Uuid,
@@ -1409,7 +1462,7 @@ fn a_nil_uuid_key_is_keyed_on_insert() {
     ));
 
     // Other keys are left as given, and their upsert needs no rebinding.
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Setting {
             #[tideorm(primary_key)]
             key: String,
@@ -1441,7 +1494,7 @@ fn serde_rename_rules_match_serdes_field_rules() {
 /// each field, so hidden attributes and relation payloads are found by key.
 #[test]
 fn a_user_serialize_derive_maps_fields_to_their_serde_keys() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         #[derive(serde::Serialize, serde::Deserialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
         #[tideorm(hidden = "password_hash")]
@@ -1471,7 +1524,7 @@ fn a_user_serialize_derive_maps_fields_to_their_serde_keys() {
     assert!(expanded.contains("fnset_field_json(&mutself,field:&str"));
 
     // TideORM's own serializer writes every field under its name.
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         struct Plain {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
@@ -1485,7 +1538,7 @@ fn a_user_serialize_derive_maps_fields_to_their_serde_keys() {
 /// names it; a named one keeps its name.
 #[test]
 fn unnamed_indexes_are_named_by_the_runtime_like_a_migration() {
-    let expanded = expand_model_tokens(parse_quote! {
+    let expanded = expand_model_tokens(&parse_quote! {
         #[tideorm(table = "organization_membership_invitations")]
         #[unique_index("organization_id,invited_email")]
         #[index(name = "invitations_by_email", columns = "email")]
@@ -1681,7 +1734,7 @@ fn reserved_scope_names_are_query_builders_own_methods() {
         assert!(methods.contains(method), "{method} was not found");
     }
 
-    let listed = crate::scope_gen::QUERY_BUILDER_METHODS.to_vec();
+    let listed = scope_gen::QUERY_BUILDER_METHODS.to_vec();
     let mut sorted = listed.clone();
     sorted.sort_unstable();
     assert_eq!(listed, sorted, "QUERY_BUILDER_METHODS must stay sorted");
@@ -1710,9 +1763,7 @@ fn scopes_cannot_take_a_query_builder_method_name() {
                 }
             }
         };
-        let error = crate::scope_gen::generate_query_scope_support(item)
-            .unwrap_err()
-            .to_string();
+        let error = generate_query_scope_support(&item).unwrap_err().to_string();
         assert!(
             error.contains(&format!("a scope cannot be named `{name}`")),
             "{error}"
@@ -1726,7 +1777,7 @@ fn scopes_cannot_take_a_query_builder_method_name() {
             }
         }
     };
-    assert!(crate::scope_gen::generate_query_scope_support(item).is_ok());
+    assert!(generate_query_scope_support(&item).is_ok());
 }
 
 /// A model maps one struct to one table. Parameters used to surface as a
@@ -1762,7 +1813,7 @@ fn generic_models_are_refused_with_one_error() {
             error.contains("a TideORM model cannot be generic"),
             "{error}"
         );
-        let expanded = expand_model_tokens(input);
+        let expanded = expand_model_tokens(&input);
         assert_eq!(expanded.matches("compile_error!").count(), 1, "{expanded}");
     }
 }

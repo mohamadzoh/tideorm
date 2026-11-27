@@ -11,18 +11,21 @@ use crate::orm::{EntityTrait, Iterable, ModelTrait};
 
 use super::Model;
 
-/// A baseline's model type and primary key.
-type RowKey = (TypeId, Vec<ValueKey>);
+/// A baseline's model type and primary key. The key is shared by the row's
+/// slots and their places in the eviction order, so storing one copies none.
+type RowKey = (TypeId, Arc<[ValueKey]>);
 /// The pool a baseline's row was read from: the same key in two databases is
 /// two rows, and each keeps its own baseline.
 type Origin = Option<u64>;
 /// Whose baseline an entry is: the pool its row came from, and the task that
 /// read or wrote it, `None` for the one every task shares.
 type Slot = (Origin, Option<Task>);
-/// Each field's value, by field name, shared so a reader copies no values.
-type SnapshotValues = Arc<HashMap<&'static str, Value>>;
-/// One row's baselines, by slot.
-type Slots = HashMap<Slot, SnapshotEntry>;
+/// Each field's value, in `field_names()` order, shared so a reader copies
+/// no values.
+type SnapshotValues = Arc<[Value]>;
+/// One row's baselines, by slot. A row rarely has more than a task's and the
+/// shared one, so a short list is searched instead of hashing into a map.
+type Slots = Vec<(Slot, SnapshotEntry)>;
 
 /// An async task. Two requests a server handles side by side run in two
 /// tasks, so each compares its copy of a row with the one it read or wrote,
@@ -75,7 +78,7 @@ struct SnapshotEntry {
 /// O(log n) instead of an O(n) scan. Every mutation keeps the two in sync, so
 /// `order` can never accumulate stale keys.
 struct SnapshotStore {
-    entries: HashMap<TypeId, HashMap<Vec<ValueKey>, Slots>>,
+    entries: HashMap<TypeId, HashMap<Arc<[ValueKey]>, Slots>>,
     order: BTreeMap<u64, (RowKey, Slot)>,
     next_sequence: u64,
     capacity: usize,
@@ -102,10 +105,21 @@ impl SnapshotStore {
     /// would report another row's values.
     fn get(&self, row: &RowKey, task: Option<Task>) -> Option<&SnapshotValues> {
         let slots = self.slots(row)?;
-        let task = task.filter(|task| slots.keys().any(|(_, owner)| *owner == Some(*task)));
+        let task = task.filter(|task| slots.iter().any(|((_, owner), _)| *owner == Some(*task)));
+        Self::agreed(slots, task)
+    }
+
+    /// The baseline of `row` that `task` itself recorded, the shared one
+    /// outside any task, and either only when every pool agrees on it.
+    fn own(&self, row: &RowKey, task: Option<Task>) -> Option<&SnapshotValues> {
+        Self::agreed(self.slots(row)?, task)
+    }
+
+    /// `owner`'s baseline among `slots`, when it is the same in every pool.
+    fn agreed(slots: &Slots, owner: Option<Task>) -> Option<&SnapshotValues> {
         let mut baselines = slots
             .iter()
-            .filter(|((_, owner), _)| *owner == task)
+            .filter(|((_, slot_owner), _)| *slot_owner == owner)
             .map(|(_, entry)| entry.values.as_ref());
         let first = baselines.next()??;
         baselines.all(|other| other == Some(first)).then_some(first)
@@ -114,6 +128,14 @@ impl SnapshotStore {
     /// The baselines of `row`, by slot.
     fn slots(&self, (model, key): &RowKey) -> Option<&Slots> {
         self.entries.get(model)?.get(key)
+    }
+
+    /// One slot's baseline of `row`.
+    fn entry(&self, row: &RowKey, slot: Slot) -> Option<&SnapshotEntry> {
+        let slots = self.slots(row)?;
+        slots
+            .iter()
+            .find_map(|(owner, entry)| (*owner == slot).then_some(entry))
     }
 
     /// Drop `row`'s emptied slots, and its model's rows once they are empty.
@@ -126,59 +148,82 @@ impl SnapshotStore {
         }
     }
 
-    /// Store one slot's baseline of `row` and return its sequence.
-    fn insert(&mut self, row: RowKey, slot: Slot, values: Option<SnapshotValues>) -> u64 {
+    /// Store one slot's baseline of `row`. Returns the entry it replaces and
+    /// the new one's sequence.
+    fn insert(
+        &mut self,
+        row: RowKey,
+        slot: Slot,
+        values: Option<SnapshotValues>,
+    ) -> (Option<SnapshotEntry>, u64) {
         let sequence = self.next_sequence;
         self.next_sequence = self.next_sequence.wrapping_add(1);
-        self.put(row, slot, SnapshotEntry { sequence, values });
-        sequence
+        (
+            self.put(row, slot, SnapshotEntry { sequence, values }),
+            sequence,
+        )
     }
 
-    fn put(&mut self, row: RowKey, slot: Slot, entry: SnapshotEntry) {
-        self.order.insert(entry.sequence, (row.clone(), slot));
-        let (model, key) = row;
+    /// Set one slot's baseline of `row` to `entry`, in place of the one it
+    /// held, which it returns.
+    fn put(&mut self, row: RowKey, slot: Slot, entry: SnapshotEntry) -> Option<SnapshotEntry> {
+        let sequence = entry.sequence;
         let slots = self
             .entries
-            .entry(model)
+            .entry(row.0)
             .or_default()
-            .entry(key)
-            .or_default();
-        if let Some(previous) = slots.insert(slot, entry) {
+            .entry(Arc::clone(&row.1))
+            .or_insert_with(|| Vec::with_capacity(2));
+        let previous = match slots.iter_mut().find(|(owner, _)| *owner == slot) {
+            Some((_, current)) => Some(std::mem::replace(current, entry)),
+            None => {
+                slots.push((slot, entry));
+                None
+            }
+        };
+        if let Some(previous) = &previous {
             self.order.remove(&previous.sequence);
         }
+        self.order.insert(sequence, (row, slot));
 
-        // A row leaves the evicted baseline's task with every pool's baseline
-        // of it, and the shared ones with it, so neither another pool's
-        // baseline nor the shared one becomes what that task reads.
         while self.order.len() > self.capacity {
             let Some((_, (row, (_, task)))) = self.order.pop_first() else {
                 break;
             };
-            let Some(slots) = self
-                .entries
-                .get_mut(&row.0)
-                .and_then(|rows| rows.get_mut(&row.1))
-            else {
-                continue;
-            };
-            slots.retain(|(_, owner), entry| {
-                let keep = owner.is_some() && *owner != task;
-                if !keep {
-                    self.order.remove(&entry.sequence);
-                }
-                keep
-            });
-            if slots.is_empty() {
-                self.remove_row(&row);
+            self.drop_row(&row, task);
+        }
+        previous
+    }
+
+    /// Drop `task`'s baselines of `row` with every pool's, and the shared
+    /// ones with them, so neither another pool's baseline nor the shared one
+    /// becomes what that task reads.
+    fn drop_row(&mut self, row: &RowKey, task: Option<Task>) {
+        let Some(slots) = self
+            .entries
+            .get_mut(&row.0)
+            .and_then(|rows| rows.get_mut(&row.1))
+        else {
+            return;
+        };
+        slots.retain(|((_, owner), entry)| {
+            let keep = owner.is_some() && *owner != task;
+            if !keep {
+                self.order.remove(&entry.sequence);
             }
+            keep
+        });
+        if slots.is_empty() {
+            self.remove_row(row);
         }
     }
 
     /// Remove one slot's baseline of `row`.
     fn take(&mut self, row: &RowKey, slot: Slot) -> Option<SnapshotEntry> {
-        let baselines = self.entries.get_mut(&row.0)?.get_mut(&row.1)?;
-        let entry = baselines.remove(&slot)?;
-        if baselines.is_empty() {
+        let slots = self.entries.get_mut(&row.0)?.get_mut(&row.1)?;
+        let position = slots.iter().position(|(owner, _)| *owner == slot)?;
+        let (_, entry) = slots.swap_remove(position);
+        if slots.is_empty() {
             self.remove_row(row);
         }
         self.order.remove(&entry.sequence);
@@ -194,28 +239,25 @@ impl SnapshotStore {
         slot: Slot,
         values: Option<SnapshotValues>,
     ) -> (Option<SnapshotEntry>, Option<u64>) {
+        if values.is_some() {
+            let (previous, sequence) = self.insert(row, slot, values);
+            return (previous, Some(sequence));
+        }
         let previous = self.take(&row, slot);
-        let values = match values {
-            Some(values) => Some(values),
-            // Forgotten while another pool still holds a different baseline
-            // of the key for the same task: that baseline must not become
-            // the key's.
-            None if previous.as_ref().is_some_and(|previous| {
-                self.slots(&row).is_some_and(|others| {
-                    others
-                        .iter()
-                        .filter(|((_, owner), _)| *owner == slot.1)
-                        .any(|(_, other)| {
-                            previous.values.is_none() || other.values != previous.values
-                        })
-                })
-            }) =>
-            {
-                None
-            }
-            None => return (previous, None),
-        };
-        let sequence = self.insert(row, slot, values);
+        // Forgotten while another pool still holds a different baseline of
+        // the key for the same task: that baseline must not become the key's.
+        let others_differ = previous.as_ref().is_some_and(|previous| {
+            self.slots(&row).is_some_and(|others| {
+                others
+                    .iter()
+                    .filter(|((_, owner), _)| *owner == slot.1)
+                    .any(|(_, other)| previous.values.is_none() || other.values != previous.values)
+            })
+        });
+        if !others_differ {
+            return (previous, None);
+        }
+        let (_, sequence) = self.insert(row, slot, None);
         (previous, Some(sequence))
     }
 
@@ -230,16 +272,16 @@ impl SnapshotStore {
         standing: Option<u64>,
         previous: Option<SnapshotEntry>,
     ) {
-        let current = self
-            .slots(&row)
-            .and_then(|baselines| baselines.get(&slot))
-            .map(|entry| entry.sequence);
-        if current != standing {
+        if self.entry(&row, slot).map(|entry| entry.sequence) != standing {
             return;
         }
-        self.take(&row, slot);
-        if let Some(previous) = previous {
-            self.put(row, slot, previous);
+        match previous {
+            Some(previous) => {
+                self.put(row, slot, previous);
+            }
+            None => {
+                self.take(&row, slot);
+            }
         }
     }
 
@@ -262,11 +304,7 @@ fn row_key_for_model<M: Model>(model: &M) -> Option<RowKey> {
     if M::primary_key_is_new(&model.primary_key()) {
         return None;
     }
-    let key = M::primary_key_columns()
-        .into_iter()
-        .map(|column| ValueKey::new(ModelTrait::get(model, column)))
-        .collect();
-    Some((TypeId::of::<M>(), key))
+    Some((TypeId::of::<M>(), crate::internal::primary_key_of(model)))
 }
 
 /// What `read` takes from `model`'s baseline in the current task, read under
@@ -288,7 +326,7 @@ fn field_values<M: Model>(model: &M) -> impl Iterator<Item = (&'static str, Valu
 }
 
 fn capture_snapshot<M: Model>(model: &M) -> SnapshotValues {
-    Arc::new(field_values(model).collect())
+    field_values(model).map(|(_, value)| value).collect()
 }
 
 /// Remember each of `models`' current persisted state as its dirty-tracking
@@ -297,8 +335,22 @@ fn capture_snapshot<M: Model>(model: &M) -> SnapshotValues {
 /// The baseline store is capacity-bounded; remembering past that point evicts
 /// the oldest baselines rather than growing without limit.
 pub(crate) fn remember_models_from<M: Model>(models: &[M], origin: Origin) {
-    // Captured before the lock is taken, so no model is read under it.
-    let baselines: Vec<_> = models
+    // A task's row takes two entries, its own and the shared one. Rows past
+    // what the store holds would only evict this read's own baselines, so
+    // only the last rows that fit get one, and the others lose theirs, which
+    // this read made stale.
+    let task = current_task();
+    let fits = DEFAULT_SNAPSHOT_CAPACITY / if task.is_some() { 2 } else { 1 };
+    let (unkept, kept) = models.split_at(models.len().saturating_sub(fits));
+    // Read before the lock is taken, so no model is read under it.
+    let unkept: Vec<_> = unkept.iter().filter_map(row_key_for_model).collect();
+    if !unkept.is_empty() {
+        let mut store = snapshot_store().write();
+        for row in &unkept {
+            store.drop_row(row, task);
+        }
+    }
+    let baselines: Vec<_> = kept
         .iter()
         .filter_map(|model| Some((row_key_for_model(model)?, Some(capture_snapshot(model)))))
         .collect();
@@ -318,15 +370,22 @@ fn set_baselines(baselines: Vec<(RowKey, Option<SnapshotValues>)>, origin: Origi
         return;
     }
     let own = current_task().map(|task| (origin, Some(task)));
+    // Outside a transaction nothing rolls back, so no undo step is kept.
+    let in_transaction = crate::cache::in_transaction();
     let mut store = snapshot_store().write();
-    let mut undo = Vec::with_capacity(baselines.len() * 2);
+    let mut undo = Vec::new();
     for (row, values) in baselines {
         for slot in own.into_iter().chain([(origin, None)]) {
             let (previous, standing) = store.replace(row.clone(), slot, values.clone());
-            undo.push((row.clone(), slot, standing, previous));
+            if in_transaction {
+                undo.push((row.clone(), slot, standing, previous));
+            }
         }
     }
     drop(store);
+    if undo.is_empty() {
+        return;
+    }
     crate::cache::undo_on_rollback(move || {
         let mut store = snapshot_store().write();
         for (row, slot, standing, previous) in undo.into_iter().rev() {
@@ -361,15 +420,16 @@ pub fn invalidate_model<M: Model>() {
         .flatten()
         .flat_map(|(key, baselines)| {
             baselines
-                .keys()
+                .iter()
+                .map(|(slot, _)| *slot)
                 .filter(|(_, owner)| owner.is_none() || *owner == task)
-                .map(move |slot| ((model_type, key.clone()), *slot))
+                .map(move |slot| ((model_type, Arc::clone(key)), slot))
         })
         .collect();
     let mut undo = Vec::with_capacity(keys.len());
     for (row, slot) in keys {
         let previous = store.take(&row, slot);
-        let standing = store.insert(row.clone(), slot, None);
+        let (_, standing) = store.insert(row.clone(), slot, None);
         undo.push((row, slot, standing, previous));
     }
     drop(store);
@@ -393,8 +453,10 @@ impl Drop for InvalidatedBaselines {
         }
         let mut store = snapshot_store().write();
         for (row, slot, standing, _) in self.0.drain(..) {
-            let current = store.slots(&row).and_then(|baselines| baselines.get(&slot));
-            if current.is_some_and(|entry| entry.sequence == standing) {
+            if store
+                .entry(&row, slot)
+                .is_some_and(|entry| entry.sequence == standing)
+            {
                 store.take(&row, slot);
             }
         }
@@ -417,11 +479,35 @@ pub(crate) fn changed_fields<M: Model>(model: &M) -> Option<Vec<&'static str>> {
     // A shared handle, so the model's fields are not read under the lock.
     let snapshot = read_snapshot(model, Arc::clone)?;
     Some(
-        field_values(model)
-            .filter(|(field, value)| Some(value) != snapshot.get(field))
-            .map(|(field, _)| field)
+        changes(model, &snapshot)
+            .filter_map(|(field, changed)| changed.then_some(field))
             .collect(),
     )
+}
+
+/// Whether `update()` writes each field, in `field_names()` order: those
+/// that differ from the baseline the current task read or wrote, or `None`,
+/// meaning every field, when it has none of its own. Another task's baseline
+/// may predate a change this task never saw, and a field skipped because of
+/// it would lose its write.
+pub(crate) fn fields_to_update<M: Model>(model: &M) -> Option<Vec<bool>> {
+    let row = row_key_for_model(model)?;
+    let snapshot = Arc::clone(snapshot_store().read().own(&row, current_task())?);
+    Some(
+        changes(model, &snapshot)
+            .map(|(_, changed)| changed)
+            .collect(),
+    )
+}
+
+/// Each field, and whether its value differs from `snapshot`'s.
+fn changes<'a, M: Model>(
+    model: &'a M,
+    snapshot: &'a SnapshotValues,
+) -> impl Iterator<Item = (&'static str, bool)> + 'a {
+    field_values(model)
+        .zip(snapshot.iter())
+        .map(|((field, value), original)| (field, value != *original))
 }
 
 /// One field's remembered value.
@@ -430,10 +516,10 @@ pub(crate) fn changed_fields<M: Model>(model: &M) -> Option<Vec<&'static str>> {
 /// does: `Ok(None)` means no baseline exists. The inner `Option` is the
 /// remembered value itself, `None` for SQL NULL.
 pub(crate) fn original_value<M: Model>(model: &M, field: &str) -> Result<Option<Option<Value>>> {
-    let field_name = known_field::<M>(field)?;
+    let position = known_field::<M>(field)?;
     Ok(read_snapshot(model, |snapshot| {
         snapshot
-            .get(field_name)
+            .get(position)
             .filter(|value| !crate::query::is_sql_null(value))
             .cloned()
     }))
@@ -442,19 +528,19 @@ pub(crate) fn original_value<M: Model>(model: &M, field: &str) -> Result<Option<
 /// Whether one field differs from the baseline: `Ok(None)` when no baseline
 /// exists, as for [`changed_fields`].
 pub(crate) fn is_field_dirty<M: Model>(model: &M, field: &str) -> Result<Option<bool>> {
-    let field_name = known_field::<M>(field)?;
+    let position = known_field::<M>(field)?;
     // A shared handle, as in `changed_fields`: the baseline value is not copied.
     let Some(snapshot) = read_snapshot(model, Arc::clone) else {
         return Ok(None);
     };
-    Ok(Some(
-        model.field_value(field_name).as_ref() != snapshot.get(field_name),
-    ))
+    let current = model.field_value(M::field_names()[position]);
+    Ok(Some(current.as_ref() != snapshot.get(position)))
 }
 
-/// The field `field` names, by field or column name.
-fn known_field<M: Model>(field: &str) -> Result<&'static str> {
-    M::canonical_field_name(field).ok_or_else(|| {
+/// Where the field `field` names sits in `field_names()` and so in a
+/// baseline.
+fn known_field<M: Model>(field: &str) -> Result<usize> {
+    super::meta::field_position::<M>(field).ok_or_else(|| {
         Error::query(format!(
             "unknown field or column '{}' for model '{}'",
             field,

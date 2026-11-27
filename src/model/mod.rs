@@ -14,7 +14,6 @@ mod crud;
 pub(crate) use crud::reload_by_key;
 #[doc(hidden)]
 pub use crud::{__delete_row, __insert_row, __update_row};
-#[cfg(feature = "dirty-tracking")]
 mod dirty_tracking;
 #[cfg(feature = "encrypted-fields")]
 mod encryption;
@@ -110,7 +109,7 @@ pub fn __decrypt_model_field<M: ModelMeta, T: serde::de::DeserializeOwned>(
     stored: Option<String>,
     field_name: &str,
     column_name: &str,
-) -> std::result::Result<T, crate::orm::DbErr> {
+) -> Result<T, crate::orm::DbErr> {
     #[cfg(feature = "encrypted-fields")]
     let value = encryption::decrypt_model_field(stored, M::table_name(), field_name, column_name);
     #[cfg(not(feature = "encrypted-fields"))]
@@ -149,9 +148,9 @@ pub fn __encrypted_field_value<T: serde::Serialize>(value: &T) -> crate::orm::Va
 /// `value` as an encrypted field's plaintext, for `ModelTrait::try_set`.
 #[doc(hidden)]
 pub fn __encrypted_field_from_value<T: serde::de::DeserializeOwned>(
-    value: crate::orm::Value,
-) -> std::result::Result<T, crate::orm::DbErr> {
-    serde_json::from_value(crate::internal::value_document(&value))
+    value: &crate::orm::Value,
+) -> Result<T, crate::orm::DbErr> {
+    serde_json::from_value(crate::internal::value_document(value))
         .map_err(|error| crate::orm::DbErr::Type(error.to_string()))
 }
 
@@ -316,10 +315,6 @@ pub fn __uuid_key(key: uuid::Uuid) -> uuid::Uuid {
     }
 }
 
-// These wrappers stay available in all builds because macro-generated code may
-// expand into downstream crates, where TideORM dependency features are not
-// directly visible through `cfg(feature = ...)` checks.
-#[cfg(feature = "dirty-tracking")]
 pub(crate) fn clear_dirty_snapshots() {
     dirty_tracking::clear_all();
 }
@@ -348,16 +343,46 @@ pub async fn __soft_delete_by_primary_key<M: Model>(
         .await
 }
 
+/// The columns an `update()` writes, read once its callbacks have run and
+/// before any field moves into the statement.
 #[doc(hidden)]
-#[cfg_attr(not(feature = "dirty-tracking"), allow(unused_variables))]
-pub fn __forget_dirty_snapshot<M: Model>(model: &M) {
-    #[cfg(feature = "dirty-tracking")]
-    dirty_tracking::forget_model(model);
+pub struct UpdateColumns(Option<Vec<bool>>);
+
+impl UpdateColumns {
+    /// Whether the field at `position` in `field_names()` goes into the `SET`
+    /// clause: it changed, or no baseline says what the row holds.
+    pub fn writes(&self, position: usize) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|changed| changed.get(position) != Some(&false))
+    }
+
+    /// Whether the update writes anything, so `updated_at` moves with it.
+    pub fn writes_any(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|changed| changed.contains(&true))
+    }
+}
+
+#[doc(hidden)]
+pub fn __update_columns<M: Model>(model: &M) -> UpdateColumns {
+    UpdateColumns(dirty_tracking::fields_to_update(model))
 }
 
 pub(crate) fn invalidate_dirty_snapshots<M: Model>() {
-    #[cfg(feature = "dirty-tracking")]
     dirty_tracking::invalidate_model::<M>();
+}
+
+/// Forget `model`'s baseline of its row in `database`, recorded in the
+/// transaction that runs there, so its next update writes every column.
+#[cfg(feature = "entity-manager")]
+pub(crate) fn forget_dirty_snapshot<M: Model>(model: &M, database: &crate::database::Database) {
+    if let Ok(connection) = database.__get_connection() {
+        connection.recording(|| {
+            dirty_tracking::forget_model_from(model, Some(connection.identity()));
+        });
+    }
 }
 
 /// The last step of every load: `model`, its relations built, was read
@@ -383,7 +408,6 @@ pub(crate) fn finish_loads<M: Model>(
     for model in models.iter_mut() {
         model.__attach_query_database(&database);
     }
-    #[cfg(feature = "dirty-tracking")]
     connection
         .recording(|| dirty_tracking::remember_models_from(models, Some(connection.identity())));
 }

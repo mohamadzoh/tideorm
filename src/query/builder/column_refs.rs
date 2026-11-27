@@ -107,7 +107,7 @@ impl<M: Model> QueryBuilder<M> {
     /// How this query names `column`: another model's typed column is
     /// qualified with its table.
     pub(in crate::query) fn own_column(column: &impl crate::columns::IntoColumnName) -> String {
-        crate::columns::column_reference(column, crate::columns::model_table::<M>())
+        crate::columns::column_reference(column, Some(crate::columns::model_table::<M>()))
     }
 
     /// Whether `value` is a column reference a clause may write: one of the
@@ -288,9 +288,9 @@ impl<M: Model> QueryBuilder<M> {
 
     /// Refuse to build models from a `select()` that leaves model columns out.
     ///
-    /// The engine reads an unselected `Option` column as `None`, so such a model
-    /// looks complete, and saving it writes those `None`s over the stored
-    /// values. A raw expression's alias counts as the column it names; a raw
+    /// A row without one of the model's columns fails as it is read; this
+    /// names the columns left out before the query runs. A raw expression's
+    /// alias counts as the column it names; a raw
     /// expression without one, such as a wildcard, may hold any column and is
     /// the caller's to vouch for.
     ///

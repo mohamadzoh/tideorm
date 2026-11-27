@@ -41,7 +41,7 @@ async fn recent_active_users() -> tideorm::Result<Vec<User>> {
 - **Data tools**: transactions with savepoints, migrations, seeders, schema sync for development, and schema export.
 - **Operations**: classified errors you can retry on, query logging, profiling and opt-in project rules checked by `cargo check`.
 
-Optional modules (file attachments, translations, full-text search, the entity manager, dirty tracking and encrypted fields) sit behind Cargo features that add no dependencies.
+Optional modules (file attachments, translations, full-text search, the entity manager and encrypted fields) sit behind Cargo features that add no dependencies.
 
 ## Reading Map
 
@@ -58,4 +58,4 @@ Optional modules (file attachments, translations, full-text search, the entity m
 | Test your application | [Testing](testing.md) |
 | Fix something that does not work | [Troubleshooting](troubleshooting.md) |
 
-The [API cheat sheet](https://github.com/mohamadzoh/tideorm/blob/master/API.md) lists signatures at a glance, and the [Rust API reference](https://docs.rs/tideorm) documents every public item, optional modules included. The [TideORM CLI](https://github.com/mohamadzoh/tideorm-cli) scaffolds projects and runs migrations and seeders, and [tideorm-examples](https://github.com/mohamadzoh/tideorm-examples) holds complete applications.
+The [API cheat sheet](https://github.com/mohamadzoh/tideorm/blob/master/API.md) lists signatures at a glance, and the [Rust API reference](https://docs.rs/tideorm) documents every public item, optional modules included. The [TideORM CLI](https://github.com/mohamadzoh/tideorm-cli) scaffolds projects and runs migrations and seeders, and [tideorm-examples](https://github.com/mohamadzoh/tideorm-examples) has a runnable example of each feature.

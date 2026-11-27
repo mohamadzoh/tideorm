@@ -9,7 +9,7 @@ use std::iter::Peekable;
 use super::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, InternalModel,
     Iterable, QueryFilter, Value, advance_key_sequence, holds_auto_increment_key,
-    model_error_context, models_read_through, run_statement, translate_error,
+    model_error_context, models_read_through, primary_key_of, run_statement, translate_error,
 };
 use crate::error::{Error, ErrorContext, Result};
 
@@ -93,8 +93,7 @@ where
     if batch_size == 1 {
         let results = insert_individually::<M>(connection, active_models, &error_context).await?;
         if explicit_keys {
-            advance_key_sequence::<M>(conn, results.iter().map(|model| model.primary_key()))
-                .await?;
+            advance_key_sequence::<M>(conn, &results).await?;
         }
         return Ok(results);
     }
@@ -141,12 +140,11 @@ where
             // below the sequence already, so the largest of all is the one
             // to move it past.
             let inserted = match inserted {
-                Ok(results) if explicit_keys => advance_key_sequence::<M>(
-                    &batch_connection.executor(),
-                    results.iter().map(|model| model.primary_key()),
-                )
-                .await
-                .map(|()| results),
+                Ok(results) if explicit_keys => {
+                    advance_key_sequence::<M>(&batch_connection.executor(), &results)
+                        .await
+                        .map(|()| results)
+                }
                 inserted => inserted,
             };
 
@@ -292,14 +290,6 @@ fn returns_exactly(value: &Value, backend: DatabaseType) -> bool {
     }
 }
 
-/// `row`'s key, as [`ClientKey::values`] holds a sent one.
-fn stored_key<M: InternalModel>(row: &M) -> Vec<ValueKey> {
-    M::primary_key_columns()
-        .into_iter()
-        .map(|column| ValueKey::new(row.get(column)))
-        .collect()
-}
-
 /// Put `rows` in the order of `keys`, the keys of the models that were
 /// inserted, failing if a row is missing or was not among them.
 fn order_by_keys<M: InternalModel>(rows: Vec<M>, keys: &[ClientKey]) -> Result<Vec<M>> {
@@ -310,7 +300,7 @@ fn order_by_keys<M: InternalModel>(rows: Vec<M>, keys: &[ClientKey]) -> Result<V
         .collect();
     let mut ordered: Vec<Option<M>> = std::iter::repeat_with(|| None).take(keys.len()).collect();
     for row in rows {
-        let key = stored_key::<M>(&row);
+        let key: Vec<_> = primary_key_of(&row);
         let position = positions.remove(key.as_slice()).ok_or_else(|| {
             let values: Vec<&Value> = key.iter().map(ValueKey::value).collect();
             Error::query(format!(
@@ -358,9 +348,9 @@ where
         Order::ByIncreasingKey => {
             let mut models = models_read_through::<M>(connection, rows);
             models.sort_by_cached_key(|model| {
-                serde_json::to_value(model.primary_key())
-                    .ok()
-                    .and_then(|key| key.as_i64())
+                let key: Vec<_> = primary_key_of(model);
+                key.first()
+                    .and_then(|key| super::integer_value(key.value()))
             });
             return Ok(models);
         }
@@ -421,7 +411,7 @@ where
     run_statement(insert, || error_context.clone()).await?;
 
     let columns = M::primary_key_columns();
-    let condition = match columns.as_slice() {
+    let condition = match columns {
         [column] => Condition::all().add(
             column.is_in(
                 keys.iter()

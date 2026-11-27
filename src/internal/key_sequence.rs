@@ -1,7 +1,8 @@
 //! Moving a PostgreSQL key sequence past auto-increment keys a write supplied.
 
 use super::{
-    ActiveModelTrait, ConnectionTrait, InternalModel, build_statement_with_values, translate_error,
+    ActiveModelTrait, ConnectionTrait, InternalModel, build_statement_with_values, primary_key_of,
+    translate_error,
 };
 use crate::config::DatabaseType;
 use crate::error::Result;
@@ -38,7 +39,7 @@ pub(crate) fn holds_auto_increment_key<M: crate::model::Model>(active: &M::Activ
 /// numbered would collide with one of the rows.
 pub(crate) async fn advance_key_sequence<M: crate::model::Model>(
     executor: &crate::orm::DatabaseExecutor<'_>,
-    keys: impl IntoIterator<Item = M::PrimaryKey>,
+    models: &[M],
 ) -> Result<()> {
     let [column] = M::primary_key_names() else {
         return Ok(());
@@ -47,9 +48,12 @@ pub(crate) async fn advance_key_sequence<M: crate::model::Model>(
     {
         return Ok(());
     }
-    let Some(largest) = keys
-        .into_iter()
-        .filter_map(|key| serde_json::to_value(&key).ok()?.as_i64())
+    let Some(largest) = models
+        .iter()
+        .filter_map(|model| {
+            super::integer_value(primary_key_of::<_, Vec<_>>(model).first()?.value())
+        })
+        .filter_map(|key| i64::try_from(key).ok())
         .max()
     else {
         return Ok(());

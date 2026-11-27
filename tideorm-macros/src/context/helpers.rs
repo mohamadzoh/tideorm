@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write as _;
 
 use crate::parse::{
     RelationKind, db_field_candidates, find_db_field, find_derived_db_field, is_utc_datetime_type,
@@ -257,7 +258,7 @@ pub(super) fn validate_relation_fields(
             .collect();
         let mut message = format!("{subject} require {}", attributes.join(", "));
         if !examples.is_empty() {
-            message.push_str(&format!(", such as {}", examples.join(", ")));
+            let _ = write!(message, ", such as {}", examples.join(", "));
         }
         combine_error(&mut errors, syn::Error::new_spanned(field.ident(), message));
     }
@@ -268,7 +269,7 @@ pub(super) fn validate_relation_fields(
 /// The column conventionally holding a key of the model named `model`:
 /// `BlogPost` → `blog_post_id`.
 fn key_of(model: &str) -> String {
-    format!("{}_id", crate::case::to_snake_case(model))
+    format!("{}_id", to_snake_case(model))
 }
 
 pub(super) fn resolve_encrypted_fields<'a>(

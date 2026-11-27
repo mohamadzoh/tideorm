@@ -84,7 +84,7 @@ The `has_one`/`has_many`/`belongs_to`/`has_many_through` attribute may be left o
 | `pivot` | The pivot table (`HasManyThrough`) | The pivot model's table |
 | `morph_name` | The prefix of the `<name>_type` and `<name>_id` columns (polymorphic relations) | Required |
 
-The derive emits a constant per relation, named after the field in upper case (`User::POSTS == "posts"`). Use it wherever a relation name is a string, such as `with(User::POSTS)`.
+The derive emits a constant per relation, named after the field in upper case (`User::POSTS == "posts"`). Use it wherever a relation name is a string, such as `with(User::POSTS)`. Each relation `with()` can load also gets a typed one, `User::relations.posts`; see [Eager Loading](#eager-loading).
 
 ## Loading a Relation
 
@@ -162,6 +162,18 @@ for user in &users {
 ```
 
 Name a nested relation with a dot: `with("posts.comments")` loads every user's posts and every post's comments. Calls accumulate, and shared prefixes load once. A relation name is checked when the query runs; a typo is an "Unknown relation" error.
+
+A typed relation is checked as the query compiles. `User::relations` has one field per relation `with()` can load, named as the relation field: `User::relations.posts` is a `Relation<User, Post>`, and `then` continues a path from the model it reaches:
+
+```rust
+let users = User::query()
+    .with(User::relations.profile)
+    .with(User::relations.posts.then(Post::relations.comments))
+    .get()
+    .await?;
+```
+
+A misspelt relation does not compile, nor does a relation of another model (`Post::query().with(User::relations.posts)`), a `then` that does not start from the model the path reached, or a relation `with()` cannot load (`MorphTo`, `SelfRef` and `SelfRefMany` have no typed relation). `path()` gives the dotted string, `"posts.comments"` here.
 
 `with()` keeps the query's filters, ordering, pagination, cache settings and database handle. Filter the query before `with()`, or reach any query method after it through `query(|q| ..)`. That closure shapes the root query only; constrain a relation with `load_with` instead:
 
@@ -254,8 +266,8 @@ Writing:
 
 - `attach()` writes only the two key columns. A pivot table with other `NOT NULL` columns and no defaults needs a direct `UserRole::create` instead.
 - `attach()` of a pair already linked succeeds without a second row, even when two calls race. When another unique key of the pivot keeps the pair out, such as one on `role_id` alone, `attach()` and `sync()` return an error rather than report a link they did not make.
-- `sync()` deletes every pivot row of the owner and inserts the wanted ids afresh, in one transaction (a savepoint inside yours), so extra columns on a pivot row are lost. Duplicate ids are collapsed and every id is checked before anything runs. An empty list detaches everything.
-- When the pivot model has soft deletes, a trashed pivot row no longer links its pair: reads leave it out, `attach()` restores it, and `sync()` deletes it with the live rows.
+- `sync()` deletes the pivot rows of the pairs it is not given and attaches the missing ones, in one transaction (a savepoint inside yours). A pivot row of a pair it keeps is left as it is, extra columns included. Duplicate ids are collapsed and every id is checked before anything runs. An empty list detaches everything.
+- When the pivot model has soft deletes, a trashed pivot row no longer links its pair: reads leave it out, `attach()` and `sync()` restore it, and `sync()` deletes the trashed rows of the pairs it drops for good.
 
 | Backend | How `attach()` inserts a missing pair |
 |---|---|

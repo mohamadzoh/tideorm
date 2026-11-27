@@ -5,7 +5,7 @@
 - Import everything from `tideorm::prelude::*`; never depend on `tideorm-engine`, `tideorm-sql-builder` or `tideorm-driver` directly.
 - Prefer the typed column constants the macro generates (`User::EMAIL`) to string names.
 - Calls inside `db.transaction(..)` join the transaction without a handle being passed.
-- Optional modules are cargo features: `dirty-tracking`, `entity-manager`, `attachments`, `translations`, `fulltext`, `encrypted-fields`.
+- Optional modules are cargo features: `entity-manager`, `attachments`, `translations`, `fulltext`, `encrypted-fields`.
 
 ## Docs
 

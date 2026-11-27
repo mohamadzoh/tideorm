@@ -121,14 +121,14 @@ impl<C> RelationState<C> {
     {
         let same_relation = same_columns && self.key == previous.key;
         if same_relation || (previous_unsaved && previous.cached.is_some()) {
-            self.cached = previous.cached.clone();
+            self.cached.clone_from(&previous.cached);
             self.loaded |= previous.loaded;
         }
         if same_relation {
             self.source.preserve_from(&previous.source);
             #[cfg(feature = "entity-manager")]
             if self.loaded_keys.is_none() {
-                self.loaded_keys = previous.loaded_keys.clone();
+                self.loaded_keys.clone_from(&previous.loaded_keys);
             }
         }
     }

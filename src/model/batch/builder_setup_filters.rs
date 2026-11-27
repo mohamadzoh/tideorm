@@ -12,7 +12,7 @@ use super::*;
 ///   one filter is required: an unfiltered batch update is refused.
 impl<M: Model> crate::columns::ConditionOwner for BatchUpdateBuilder<M> {
     fn own_table() -> Option<(&'static str, Option<&'static str>)> {
-        crate::columns::model_table::<M>()
+        Some(crate::columns::model_table::<M>())
     }
 }
 
@@ -39,7 +39,7 @@ impl<M: Model> BatchUpdateBuilder<M> {
     /// An update of the rows `query` matches, as
     /// [`QueryBuilder::update_all`](crate::query::QueryBuilder::update_all)
     /// starts one.
-    pub(crate) fn from_query(query: crate::query::QueryBuilder<M>) -> Self {
+    pub(crate) fn from_query(query: QueryBuilder<M>) -> Self {
         let mut builder = Self::new();
         builder.base = Some(query);
         builder
@@ -134,7 +134,7 @@ impl<M: Model> BatchUpdateBuilder<M> {
     /// [`set_trusted_raw`](Self::set_trusted_raw).
     ///
     /// ```ignore
-    /// let change = if reset { UpdateValue::Value(0.into()) } else { UpdateValue::Increment(1) };
+    /// let change = if reset { UpdateValue::Value(0.into()) } else { UpdateValue::Increment(1.into()) };
     /// Counter::update_all().set_value(Counter::HITS, change).where_eq(Counter::ID, 1);
     /// ```
     #[must_use]
@@ -156,19 +156,24 @@ impl<M: Model> BatchUpdateBuilder<M> {
     /// Add `by` to the column's current value in the database.
     ///
     /// The arithmetic happens server-side, so concurrent increments do not lose
-    /// updates the way a read-modify-write from Rust would.
+    /// updates the way a read-modify-write from Rust would. `by` is an
+    /// integer, a float or a `Decimal`; a decimal column takes a fraction
+    /// exactly (as the decimal an `f64` is written as) where the backend has
+    /// decimal arithmetic, and an integer column refuses one when the update
+    /// runs.
     #[must_use]
-    pub fn increment(self, field: impl IntoColumnName, by: i64) -> Self {
-        self.assign(field, UpdateValue::Increment(by))
+    pub fn increment(self, field: impl IntoColumnName, by: impl Into<crate::DbValue>) -> Self {
+        self.assign(field, UpdateValue::Increment(by.into()))
     }
 
-    /// Subtract `by` from the column's current value in the database.
+    /// Subtract `by` from the column's current value in the database, taking
+    /// the same amounts as [`increment`](Self::increment).
     ///
     /// Nothing clamps the result: the column can go negative unless a check
     /// constraint or an added `where_gte` filter prevents it.
     #[must_use]
-    pub fn decrement(self, field: impl IntoColumnName, by: i64) -> Self {
-        self.assign(field, UpdateValue::Decrement(by))
+    pub fn decrement(self, field: impl IntoColumnName, by: impl Into<crate::DbValue>) -> Self {
+        self.assign(field, UpdateValue::Decrement(by.into()))
     }
 
     /// Multiply the column's current value by `by` in the database.

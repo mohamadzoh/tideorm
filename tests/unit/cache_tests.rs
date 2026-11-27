@@ -13,7 +13,7 @@ fn database_invalidation_protects_other_scopes_and_rejects_stale_fills() {
     let b_read = cache.fill_point_for_database(Some(b.clone()));
     let manual = cache.fill_point();
     cache.set("manual", &1, None, "users").unwrap();
-    cache.invalidate_database(a);
+    cache.invalidate_database(&a);
     for (point, key) in [(a_read, "a"), (b_read, "b"), (manual, "unknown")] {
         cache
             .fill_tagged(point, key, &1, None, &["users".into()])
@@ -23,7 +23,7 @@ fn database_invalidation_protects_other_scopes_and_rejects_stale_fills() {
     assert_eq!(cache.get::<i32>("unknown"), None);
     assert_eq!(cache.get::<i32>("manual"), None);
     assert_eq!(cache.get::<i32>("b"), Some(1));
-    cache.invalidate_database(b);
+    cache.invalidate_database(&b);
     assert_eq!(cache.get::<i32>("b"), None);
 }
 
@@ -49,9 +49,9 @@ fn database_history_compaction_rejects_old_fills_without_evicting_live_entries()
         .fill_tagged(stable, "stable", &1, None, &["users".into()])
         .unwrap();
     let old = cache.fill_point_for_database(Some("old".into()));
-    cache.invalidate_database("old".into());
+    cache.invalidate_database(&"old".into());
     for index in 0..1500 {
-        cache.invalidate_database(format!("temporary-{index}").into());
+        cache.invalidate_database(&format!("temporary-{index}").into());
     }
     cache
         .fill_tagged(old, "stale", &1, None, &["users".into()])
@@ -470,7 +470,7 @@ fn failed_decode_is_a_miss_and_evicts_payload() {
 
 #[test]
 fn decoding_can_reenter_cache_without_holding_a_lock() {
-    static CACHE: std::sync::OnceLock<QueryCache> = std::sync::OnceLock::new();
+    static CACHE: OnceLock<QueryCache> = OnceLock::new();
     struct Reentrant;
     impl<'de> serde::Deserialize<'de> for Reentrant {
         fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -491,7 +491,7 @@ fn decoding_can_reenter_cache_without_holding_a_lock() {
 
 #[test]
 fn failed_decoding_keeps_a_replacement_written_during_deserialization() {
-    static CACHE: std::sync::OnceLock<QueryCache> = std::sync::OnceLock::new();
+    static CACHE: OnceLock<QueryCache> = OnceLock::new();
     struct ReplaceThenFail;
     impl<'de> serde::Deserialize<'de> for ReplaceThenFail {
         fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {

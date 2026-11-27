@@ -56,7 +56,9 @@ const OWNED_SEQUENCES: &str = "SELECT format('ALTER SEQUENCE %I.%I OWNED BY %I.%
 /// anything is left.
 fn without_public_schema(statement: &mut String) -> bool {
     if let Some(rest) = statement.strip_prefix("CREATE SCHEMA public")
-        && let Some(rest) = rest.strip_prefix(';').or(rest.is_empty().then_some(rest))
+        && let Some(rest) = rest
+            .strip_prefix(';')
+            .or_else(|| rest.is_empty().then_some(rest))
     {
         *statement = rest.trim_start().to_owned();
     }

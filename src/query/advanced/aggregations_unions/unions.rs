@@ -24,10 +24,7 @@ impl<M: Model> QueryBuilder<M> {
         }
         // Such an operand's columns are as unknown as a raw arm's.
         let projection = (!raw).then(|| other.compound_projection());
-        let mut operand = UnionClause::new(
-            union_type,
-            crate::query::Operand::Query(std::sync::Arc::new(other)),
-        );
+        let mut operand = UnionClause::new(union_type, Operand::Query(std::sync::Arc::new(other)));
         operand.raw = raw;
         operand.projection = projection;
         self.clauses.unions.push(operand);
@@ -141,7 +138,7 @@ impl<M: Model> QueryBuilder<M> {
         sql: &str,
         params: impl IntoIterator<Item = crate::internal::DbValue>,
     ) -> Self {
-        if let Err(reason) = crate::query::db_sql::validate_subquery_sql(sql) {
+        if let Err(reason) = db_sql::validate_subquery_sql(sql) {
             self.invalidate_query(format!("invalid subquery for {method}(): {reason}"));
         }
         let values = params
@@ -152,7 +149,7 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     pub(super) fn push_raw_union(mut self, union_type: UnionType, method: &str, sql: &str) -> Self {
-        if let Err(reason) = crate::query::db_sql::validate_subquery_sql(sql) {
+        if let Err(reason) = db_sql::validate_subquery_sql(sql) {
             self.invalidate_query(format!("invalid subquery for {method}(): {reason}"));
         }
         self.push_raw_operand(union_type, sql, None)
@@ -165,7 +162,7 @@ impl<M: Model> QueryBuilder<M> {
         values: Option<Vec<Value>>,
     ) -> Self {
         let sql = sql.to_string();
-        let mut operand = UnionClause::new(union_type, crate::query::Operand::Sql { sql, values });
+        let mut operand = UnionClause::new(union_type, Operand::Sql { sql, values });
         operand.raw = true;
         self.clauses.unions.push(operand);
         self

@@ -117,6 +117,43 @@ async fn relation_caches_read_edit_and_clear() {
     assert!(first.author.get_cached().is_none());
 }
 
+/// A typed relation loads as its name does, and `then` continues it into a
+/// nested path, across a pivot here.
+#[tokio::test]
+async fn typed_relations_load_as_their_names_do() {
+    let db = memory_database(LIBRARY).await;
+    db.exec_raw("INSERT INTO rel_book_tags(book_id, tag_id) VALUES(1, 2), (1, 3)")
+        .await
+        .unwrap();
+    let path = Author::relations.books.then(Book::relations.tags);
+    assert_eq!(path.path(), "books.tags");
+
+    let ada = Author::query_with(&db)
+        .with(path)
+        .with(Author::relations.avatar)
+        .find_or_fail(1)
+        .await
+        .unwrap();
+    let mut tags: Vec<_> = ada
+        .books
+        .get_cached()
+        .unwrap()
+        .iter()
+        .map(|book| {
+            let names = book.tags.get_cached().unwrap().iter();
+            let mut names = names.map(|tag| tag.name.clone()).collect::<Vec<_>>();
+            names.sort();
+            (book.id, names)
+        })
+        .collect();
+    tags.sort();
+    assert_eq!(
+        tags,
+        [(1, vec!["three".into(), "two".into()]), (2, Vec::new())]
+    );
+    assert_eq!(ada.avatar.get_cached().unwrap().path, "ada.png");
+}
+
 #[tokio::test]
 async fn many_to_many_links_change_in_batches() {
     async fn tag_ids(book: &Book) -> Vec<i64> {

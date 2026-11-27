@@ -171,7 +171,6 @@ fn test_composite_primary_key_metadata_and_accessors() {
     );
 }
 
-#[cfg(feature = "dirty-tracking")]
 #[test]
 fn test_original_value_resolves_field_and_column_names_and_rejects_unknown_ones() {
     crate::model::clear_dirty_snapshots();

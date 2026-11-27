@@ -38,7 +38,7 @@ pub(super) fn generate_model_trait_impl(ctx: &BuildContext) -> TokenStream2 {
                 ::tideorm::model::__soft_delete_by_primary_key::<Self>(&model.primary_key()).await?;
             // Nothing was deleted when no row matched: no after-delete hook.
             if rows > 0 {
-                ::tideorm::model::__forget_dirty_snapshot(&model);
+                <Self as ::tideorm::model::Model>::forget_baseline(&model);
                 (&model).run_after_delete()?;
             }
             Ok(rows)

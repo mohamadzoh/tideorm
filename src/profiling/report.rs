@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -314,7 +314,7 @@ impl fmt::Display for ProfileReport {
             f,
             "║ Operations:                                               ║"
         )?;
-        for (operation, count) in &self.operations {
+        for (operation, count) in self.operations.iter().collect::<BTreeMap<_, _>>() {
             writeln!(
                 f,
                 "║   {:10}: {:>6}                                       ║",

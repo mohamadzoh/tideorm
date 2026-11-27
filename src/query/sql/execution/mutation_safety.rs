@@ -12,8 +12,8 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     fn has_explicit_mutation_filters(&self) -> bool {
-        let is_vacuous = |condition: &crate::query::WhereCondition| {
-            crate::query::condition_is_vacuous(condition, |column| self.is_json_column(column))
+        let is_vacuous = |condition: &WhereCondition| {
+            condition_is_vacuous(condition, |column| self.is_json_column(column))
         };
         self.clauses
             .conditions

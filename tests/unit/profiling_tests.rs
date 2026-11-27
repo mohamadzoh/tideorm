@@ -180,14 +180,12 @@ fn diagnostics_inspect_structure_not_literal_text() {
             .any(|warning| warning.title == "Function in WHERE clause")
     );
     assert_eq!(
-        crate::logging::QueryOperation::from_sql(
-            "/* lead */ WITH c AS (SELECT 1) UPDATE users SET name = 'x'"
-        ),
-        crate::logging::QueryOperation::Update
+        QueryOperation::from_sql("/* lead */ WITH c AS (SELECT 1) UPDATE users SET name = 'x'"),
+        QueryOperation::Update
     );
     assert_eq!(
-        crate::logging::QueryOperation::from_sql("-- lead\nSELECT 1"),
-        crate::logging::QueryOperation::Select
+        QueryOperation::from_sql("-- lead\nSELECT 1"),
+        QueryOperation::Select
     );
 }
 

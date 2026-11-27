@@ -23,7 +23,10 @@ The macro generates `User::ID: Column<i64>`, `User::NAME: Column<String>`,
 A relation field `posts` generates `User::POSTS: &'static str` for `.with(User::POSTS)`.
 Renamed database columns keep the Rust field's constant name; the constant carries
 the database name. Relation constants check spelling, but are still strings:
-using another model's relation constant is checked at runtime.
+using another model's relation constant is checked at runtime. The typed
+`User::relations.posts` (`Relation<User, Post>`) is checked as it compiles:
+`.with(User::relations.posts.then(Post::relations.comments))` loads `"posts.comments"`,
+and `Post::query().with(User::relations.posts)` does not compile.
 
 ```rust,ignore
 TideConfig::init()
@@ -72,7 +75,7 @@ order_asc / order_desc(column: impl IntoColumnName) -> Self
 sort(spec: &str) -> Self                        // "-created_at,name"
 limit(n: u64) / offset(n: u64) -> Self
 page(page: u64, per_page: u64) -> Self          // one-based
-with(relation: &str) -> EagerQueryBuilder<M>
+with(relation: impl EagerRelation<M>) -> EagerQueryBuilder<M>   // "posts.comments" or User::relations.posts
 with_many(relations: impl IntoIterator<Item = impl AsRef<str>>) -> EagerQueryBuilder<M>
 with_trashed() / only_trashed() -> Self
 consolidate(&self) -> QueryFragment<M>
@@ -156,7 +159,7 @@ Default features: `postgres`, `runtime-tokio`. To use only SQLite:
 
 ```toml
 [dependencies]
-tideorm = { version = "0.18.2", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -165,7 +168,6 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 | Models, typed columns, relations, scopes, migrations, transactions, inventory discovery | No module flag; database operations need a backend and runtime |
 | PostgreSQL / MySQL and MariaDB / SQLite | `postgres` / `mysql` / `sqlite` |
 | Tokio / async-std driver runtime | `runtime-tokio` / `runtime-async-std` |
-| `changed_fields()`, `original_value()` | `dirty-tracking` |
 | `EntityManager`, managed instances and `flush()` | `entity-manager` |
 | `HasAttachments`, attachment helpers | `attachments` |
 | `HasTranslations`, translation helpers | `translations` |

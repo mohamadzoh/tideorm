@@ -5,7 +5,7 @@ Full-text search finds the rows whose text columns hold the words of a search, r
 It requires the `fulltext` feature:
 
 ```toml
-tideorm = { version = "0.18.2", features = ["postgres", "fulltext"] }
+tideorm = { version = "0.19.0", features = ["postgres", "fulltext"] }
 ```
 
 ```rust
@@ -59,12 +59,16 @@ impl Migration for AddPostSearch {
     }
 
     async fn down(&self, schema: &mut Schema) -> tideorm::Result<()> {
-        schema.raw("DROP INDEX idx_posts_search").await
+        let index = FullTextIndex::new("idx_posts_search", "posts", ["title", "body"]);
+        for statement in index.to_drop_sql(schema.database_type()) {
+            schema.raw(&statement).await?;
+        }
+        Ok(())
     }
 }
 ```
 
-`to_sql(db_type)` returns the statements in the order to run them. Each backend also has its own method:
+`to_sql(db_type)` returns the statements in the order to run them, and `to_drop_sql(db_type)` the ones that drop the index again. Each backend also has its own method:
 
 | Backend | Method | Statements |
 |---|---|---|
@@ -72,7 +76,7 @@ impl Migration for AddPostSearch {
 | MySQL, MariaDB | `to_mysql_sql()` | ``CREATE FULLTEXT INDEX `idx_posts_search` ON `posts`(`title`, `body`)`` |
 | SQLite | `to_sqlite_sql()` | the FTS5 table `posts_fts`, the triggers that keep it in step with `posts`, and a rebuild that fills it with the rows already there |
 
-The `down` above suits PostgreSQL; MySQL and MariaDB write `DROP INDEX idx_posts_search ON posts`, and on SQLite you drop the `posts_fts` table and its triggers `posts_ai`, `posts_ad` and `posts_au`.
+On SQLite `to_drop_sql` drops the `posts_fts` table and its triggers `posts_ai`, `posts_ad` and `posts_au`.
 
 Options:
 
@@ -83,7 +87,7 @@ Options:
 ### SQLite Indexes
 
 - A table has one full-text index, the `<table>_fts` table its searches read, whatever the index is named.
-- Applying the same index again changes nothing. One over a column the existing index does not hold fails with `no such column` instead of keeping the old columns; drop `<table>_fts` and its triggers to index other columns. A trigger of another definition under one of those names is refused too.
+- Applying the same index again changes nothing. One over columns the existing index does not hold is refused instead of keeping the old columns; run the old index's `to_drop_sql` first to index other columns. A trigger of another definition under one of those names is refused too.
 - A table named with its attached database (`tenant.posts`) gets its index in that database.
 - The index follows the table's rowid, which `VACUUM` keeps only for a table with an `INTEGER PRIMARY KEY`. After vacuuming a table keyed another way (a UUID or text key), run `index.sqlite_rebuild_sql()` before anything else touches it, or searches return other rows.
 - A table that declares a column named `rowid` is supported only when that column is its `INTEGER PRIMARY KEY`; otherwise the index, the rebuild and every search fail.

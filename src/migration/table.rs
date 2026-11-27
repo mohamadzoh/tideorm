@@ -183,15 +183,15 @@ impl TableBuilder {
 
     /// `created_at` and `updated_at`, with a time zone, defaulting to now.
     pub fn timestamps(&mut self) -> &mut Self {
-        self.timestamps_of(ColumnType::TimestampWithTimeZone)
+        self.timestamps_of(&ColumnType::TimestampWithTimeZone)
     }
 
     /// `created_at` and `updated_at`, without a time zone, defaulting to now.
     pub fn timestamps_naive(&mut self) -> &mut Self {
-        self.timestamps_of(ColumnType::Timestamp)
+        self.timestamps_of(&ColumnType::Timestamp)
     }
 
-    fn timestamps_of(&mut self, column_type: ColumnType) -> &mut Self {
+    fn timestamps_of(&mut self, column_type: &ColumnType) -> &mut Self {
         for name in ["created_at", "updated_at"] {
             self.column(name, column_type.clone())
                 .default_now()

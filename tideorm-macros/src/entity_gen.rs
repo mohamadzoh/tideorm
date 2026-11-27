@@ -161,12 +161,12 @@ fn generate_model_meta_impl(ctx: &BuildContext) -> syn::Result<TokenStream2> {
     let hidden_attrs = &ctx.hidden_attrs;
     let flattened_fields_impl = user_serde_fields_impl(
         ctx,
-        format_ident!("__flattened_fields"),
+        &format_ident!("__flattened_fields"),
         crate::serde_names::is_flattened,
     );
     let skipped_fields_impl = user_serde_fields_impl(
         ctx,
-        format_ident!("__skipped_fields"),
+        &format_ident!("__skipped_fields"),
         crate::serde_names::is_skipped,
     );
     let translation_field = ctx.fields.iter().find(|field| {
@@ -392,7 +392,7 @@ fn generate_model_meta_impl(ctx: &BuildContext) -> syn::Result<TokenStream2> {
 /// reads; emitted when there are any.
 fn user_serde_fields_impl(
     ctx: &BuildContext,
-    method: syn::Ident,
+    method: &syn::Ident,
     predicate: fn(&[syn::Attribute]) -> bool,
 ) -> Option<TokenStream2> {
     let fields: Vec<_> = ctx

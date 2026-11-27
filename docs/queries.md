@@ -343,7 +343,7 @@ let mine = Post::query().where_eq(Post::columns.user_id, me).find(post_id).await
 
 `find(id)` on a query looks the key up among the rows the query matches: its filters and soft-delete scope apply, so `Post::query().where_eq("user_id", me).find(post_id)` finds only my post. A composite key is passed as a tuple. It refuses `limit()`/`offset()` and a union, since the key would filter only the union's first query.
 
-A query reads the model's columns by name rather than `SELECT *`, so a column added to the table while the application runs does not disturb it. `get()` builds complete models, so it refuses a `select()` that leaves model columns out: the missing ones would read as `None` or a default, and saving such a model would write those back over the stored values. Read a partial row with `get_json()`, `get_as()` or `pluck()`; selecting columns is covered under [Selecting Columns](advanced-queries.md#selecting-columns).
+A query reads the model's columns by name rather than `SELECT *`, so a column added to the table while the application runs does not disturb it. `get()` builds complete models, so it refuses a `select()` that leaves model columns out, before the query runs: a row without one of the model's columns cannot be read as the model. Read a partial row with `get_json()`, `get_as()` or `pluck()`; selecting columns is covered under [Selecting Columns](advanced-queries.md#selecting-columns).
 
 ### Single Columns and Your Own Types
 

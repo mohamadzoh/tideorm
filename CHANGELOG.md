@@ -5,6 +5,77 @@ All notable changes to TideORM will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-11-26
+
+### Added
+
+- `increment()` and `decrement()` take a float or a `Decimal` as well as an integer, so a decimal
+  balance moves by `12.50` in one statement: a decimal column takes the amount exactly (an `f64`
+  as the decimal it is written as) where the backend has decimal arithmetic, and an integer
+  column refuses a fraction when the update runs.
+- Typed relation paths: `User::relations` has a `Relation<User, Post>` per relation `with()` can
+  load, named as its field (`User::relations.posts`), and `then` continues a path from the model
+  it reaches (`User::relations.posts.then(Post::relations.comments)` is `"posts.comments"`). A
+  misspelt relation, another model's, or one `with()` cannot load (`MorphTo`, `SelfRef`,
+  `SelfRefMany`) fails to compile instead of failing when the query runs.
+- `FullTextIndex::to_drop_sql(db_type)` returns the statements that drop the index `to_sql`
+  creates, for a migration's `down` or before indexing other columns: on SQLite the `<table>_fts`
+  table and its triggers.
+- `forget_baseline()` drops the current task's dirty-tracking baseline of a model's row, so its
+  next `update()` writes every column.
+- Tracing covers transaction control and the pool: `BEGIN`, `COMMIT`, `ROLLBACK` and savepoints
+  run in `db.query` spans that name the command in `db.operation.name`, and the wait for a pooled
+  connection in a `db.pool.acquire` span, so a trace shows where a request waited.
+
+### Changed
+
+- **Breaking:** the `dirty-tracking` feature is gone and dirty tracking is always on:
+  `changed_fields()`, `original_value()`, `is_dirty()` and `is_field_dirty()` need no feature.
+  Remove `dirty-tracking` from your `tideorm` features.
+- `update()`, and so the `save()` of a stored model, writes only the columns that differ from
+  the baseline the current task read or wrote, compared after the `before_*` hooks run, so a
+  column another writer changed since the row was read keeps that writer's value. A model with
+  no change sends no `UPDATE` and leaves `updated_at` and the query cache alone; it still returns
+  the row as stored.
+  When the current task has no baseline of the row (it never read or wrote it, a batch write
+  forgot it, or it was evicted), every column is written, as before. Baselines belong to rows, not
+  to copies: a model built by hand or deserialized for a row the task already read is compared
+  with that read. `restore()` always writes its cleared stamp, and an entity manager's flush
+  writes every column of an entity it merged or persisted without reading its row.
+- **Breaking:** an `Option` field read from a row without its column fails the row instead of
+  reading `None`, in `raw_as`'s `FromQueryResult` structs and models alike, so a misspelt alias is
+  an error rather than an empty field, and a model read from a partial row can no longer write
+  `NULL` over the columns it left out. SQL `NULL` still reads as `None`. This comes with
+  `tideorm-engine` 0.3.
+- **Breaking:** `UpdateValue::Increment` and `UpdateValue::Decrement` hold a `DbValue` instead of
+  an `i64`: write `UpdateValue::Increment(1.into())`.
+- **Breaking:** `with()` takes an `EagerRelation`: a `&str`, a `String`, a `&String` or a typed
+  relation. A reference to another string type, which coerced to `&str` before (`&Box<str>`,
+  `&Cow<str>`), needs `.as_ref()`.
+- `HasManyThrough::sync()` deletes only the pivot rows of the pairs it drops and attaches the
+  missing ones, so a pivot row of a pair it keeps survives with its extra columns, and a trashed
+  one is restored; it used to delete every pivot row of the owner and insert the wanted pairs
+  afresh.
+
+### Fixed
+
+- With a custom token encoder or decoder, `to_token()` and `tokenize_id()` read each token back
+  through the decoder in effect and fail with a tokenization error when the key does not come
+  back, so a mismatched pair, such as an encoder set without its decoder, fails where tokens are
+  made instead of every token later reading as invalid.
+- On MySQL and MariaDB, an upsert whose conflict columns match several rows, because their unique
+  index was dropped after the pool first checked it, is an error instead of an update of one of
+  those rows.
+- On SQLite, schema sync adds a `NOT NULL` column to an empty table as `NOT NULL`, and keeps a
+  current-time or expression default there, where it added the first as nullable and the second
+  without its default; SQLite refuses those only on a table with rows.
+- A file attachment's metadata serializes in name order, so the same attachment always writes
+  the same JSON text.
+- A date, time, timestamp, decimal or bytes value compared with a JSON column is the JSON serde
+  writes for it, as a model's JSON field stores it (`"2026-11-24"`, a decimal's exact text, bytes
+  as an array of numbers). A date was compared as its quoted SQL text and never matched, a decimal
+  as a rounded float, and bytes as text, or as `null` when they were not UTF-8.
+
 ## [0.18.2] - 2026-11-20
 
 ### Fixed

@@ -49,7 +49,7 @@
 - `src/internal/backend.rs` and `src/internal/sql_safety.rs` are shared boundaries for backend-specific statement construction, identifier quoting, and raw-SQL safety.
 - `src/sync/schema.rs` contains TideORM schema-sync type mapping and table creation helpers.
 - `tideorm-macros/src/parse.rs` and `tideorm-macros/src/parse/` contain proc-macro attribute parsing, validation parsing, and index parsing.
-- Optional modules and feature-gated APIs are public-surface only: `attachments`, `translations`, `fulltext`, `entity-manager`, and dirty-tracking-backed model inspection helpers do not exist unless their feature is enabled.
+- Optional modules and feature-gated APIs are public-surface only: `attachments`, `translations`, `fulltext`, `entity-manager` and `encrypted-fields` APIs do not exist unless their feature is enabled.
 
 ## Project Conventions
 

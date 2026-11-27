@@ -63,19 +63,19 @@ pub async fn file_database(tag: &str) -> (Database, TempFile) {
 
 /// The global query cache, enabled and empty until this drops, when it is
 /// disabled and emptied again, also if the test fails.
-pub struct GlobalCache(&'static tideorm::QueryCache);
+pub struct GlobalCache(&'static QueryCache);
 
 pub fn global_cache() -> GlobalCache {
-    let cache = tideorm::QueryCache::global();
+    let cache = QueryCache::global();
     cache.enable();
     cache.clear();
     GlobalCache(cache)
 }
 
 impl std::ops::Deref for GlobalCache {
-    type Target = tideorm::QueryCache;
+    type Target = QueryCache;
 
-    fn deref(&self) -> &tideorm::QueryCache {
+    fn deref(&self) -> &QueryCache {
         self.0
     }
 }

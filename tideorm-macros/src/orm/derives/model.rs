@@ -41,7 +41,7 @@ pub(crate) fn expand_model(model: &Ident, fields: &[EngineField]) -> TokenStream
             gets.push(quote!(#arm ::tideorm::model::__encrypted_field_value(&self.#ident),));
             value_types.push(quote!(#arm <::std::string::String as ::tideorm::orm::sql_builder::ValueType>::array_type(),));
             sets.push(
-                quote!(#arm self.#ident = ::tideorm::model::__encrypted_field_from_value(v)?,),
+                quote!(#arm self.#ident = ::tideorm::model::__encrypted_field_from_value(&v)?,),
             );
         } else {
             readers.push(quote! {

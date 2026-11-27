@@ -12,7 +12,7 @@ struct Secret {
 
 /// `behavior_secrets` holding `rows`, encrypted, as the global database.
 async fn database(rows: &[(i64, &str)]) -> Database {
-    tideorm::tokenization::TokenConfig::set_encryption_key("behavior-audit-key");
+    TokenConfig::set_encryption_key("behavior-audit-key");
     let db =
         global_memory_database("CREATE TABLE behavior_secrets(id INTEGER PRIMARY KEY,secret TEXT)")
             .await;

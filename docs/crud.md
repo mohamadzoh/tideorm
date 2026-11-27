@@ -93,7 +93,7 @@ async fn rename(id: i64, name: String) -> tideorm::Result<User> {
 }
 ```
 
-`update()` writes every column of the model, not only the fields you changed, so two requests that each change one field of the same row undo each other's change. To write only some columns, name them in a [batch update](#batch-updates), which runs no hooks or validation and stamps no timestamp:
+`update()` writes the columns that changed since the current task read the row, and every column when the task has no record of reading it (see [Dirty Tracking](#dirty-tracking)). To write exactly the columns you name, use a [batch update](#batch-updates), which runs no hooks or validation and stamps no timestamp:
 
 ```rust,ignore
 User::update_all()
@@ -161,7 +161,7 @@ On a soft-delete model, `delete()`, `destroy()`, `query().delete()` and `delete_
 |---|---|---|---|---|---|
 | `Model::create(m)` | validation, save, create | yes | sets `created_at` and `updated_at` | always inserts | the stored row |
 | `m.save()` | those of the create or update it runs | yes | as create or update | see [above](#how-save-decides) | the stored row |
-| `m.update()` | validation, save, update | yes | sets `updated_at` | `Error::NotFound` | the stored row |
+| `m.update()` | validation, save, update | yes | sets `updated_at` when it writes a change | `Error::NotFound` | the stored row |
 | `m.delete()`, `Model::destroy(id)` | delete; `after_delete` only when a row went | no | none | `Ok(0)` | rows affected |
 | `Model::insert_all(models)` | none | yes, every model before any is written | as create | always inserts | the stored rows, in input order |
 | `Model::on_conflict(..)`, `insert_or_update(..)` | none | yes | an insert sets both; an update refreshes `updated_at` only when it is in the update set | inserts | the stored row |
@@ -172,9 +172,9 @@ The stored row is read back from the database, so it carries generated keys, def
 
 ## Dirty Tracking
 
-Requires the `dirty-tracking` feature.
-
 Models loaded or saved through TideORM keep a baseline of their last known stored column values. `changed_fields()` lists the fields that differ from it, and `original_value(field)` returns a field's value in it.
+
+`update()`, and so the `save()` of a stored model, writes only the columns that differ from the baseline the current task read or wrote, compared once the `before_*` hooks have run, so a column another writer changed in the meantime keeps that writer's value. A model with no change sends no `UPDATE` and leaves `updated_at` and cached reads alone, and still returns the row as stored. When the current task has no baseline of the row (it never read or wrote the row itself, a batch write forgot it, or the bounded store evicted it) every column is written. Baselines belong to rows, not to copies: a model built by hand or deserialized for a row the task has already read is compared with that read.
 
 Both return an outer `Option` that separates "no baseline is known" (`None`) from "a baseline exists and nothing changed" (`Some(vec![])`). Treat `None` as unknown rather than unchanged; otherwise a model with no baseline silently skips its write.
 
@@ -209,6 +209,7 @@ if user.is_field_dirty(User::columns.email)? == Some(true) {
 - Only stored fields are tracked, not relation wrappers.
 - The baseline is refreshed by `find()`, query results, `reload()`, `save()` and `update()`. Batch writes such as `update_all()` and query deletes forget the baselines of that model type in the task that runs them.
 - A model built by hand or deserialized from JSON has no baseline, and neither has one whose baseline was evicted from the bounded store.
+- `forget_baseline()` drops the current task's baseline of a model's row, so its next `update()` writes every column, as the model holds them.
 
 Models are plain structs with no hidden tracking state, so baselines are kept per async task: each task (a request a server handles, a background job) compares a row with the copy it last read or wrote, and two tasks editing one row side by side never see each other's writes. A task that did not read the row itself, and code outside any task (the body of `#[tokio::main]` or `block_on`), compares with the latest baseline TideORM knows for the key. A baseline taken inside a transaction that then rolls back is withdrawn, and the one before it comes back, unless the row got a newer baseline from outside the transaction in the meantime. Copies of one row within one task share a baseline: if one of them saves first, reload the others before relying on their original values.
 
@@ -312,7 +313,7 @@ A query that joins, groups, pages or unions cannot become an `UPDATE`, and runni
 |---|---|
 | `set(col, value)` | the value |
 | `coalesce(col, value)` | the value only where the column is NULL, so a backfill is safe to re-run |
-| `increment(col, n)`, `decrement(col, n)` | `col + n`, `col - n`, computed by the database. Nothing clamps the result |
+| `increment(col, n)`, `decrement(col, n)` | `col + n`, `col - n`, computed by the database. `n` is an integer, a float or a `Decimal`: a decimal column takes a fraction exactly (an `f64` as the decimal it is written as), and an integer column refuses one. Nothing clamps the result |
 | `multiply(col, x)`, `divide(col, x)` | `col * x`, `col / x`. On an integer column the result is exact and rounded half away from zero. Zero divisors, non-finite factors and factors SQLite cannot apply exactly to integers are refused |
 | `array_append(col, value)` | the array with the value added: `array_append` on PostgreSQL, `JSON_ARRAY_APPEND` on MySQL and MariaDB, `json_insert` on SQLite |
 | `array_remove(col, value)` | the array without any element equal to the value. A non-array document or NULL stays as it is |
@@ -356,6 +357,6 @@ The conflict columns must be covered by a unique constraint or unique index: the
 | Backend | How it runs |
 |---|---|
 | PostgreSQL, SQLite | `INSERT .. ON CONFLICT (columns) DO UPDATE .. RETURNING`. A conflict on another unique key fails the statement, and whether NULLs conflict is the constraint's decision (`NULLS NOT DISTINCT`). `do_nothing()` sets the conflict columns to themselves so the kept row is returned |
-| MySQL, MariaDB | `ON DUPLICATE KEY UPDATE` fires on any unique key, so TideORM instead locks the row the conflict columns name (`SELECT .. FOR UPDATE`) and updates or inserts it, in one transaction. Primary-key columns in `update_columns` are refused, and so is a conflict target covered only by a prefix index |
+| MySQL, MariaDB | `ON DUPLICATE KEY UPDATE` fires on any unique key, so TideORM instead locks the row the conflict columns name (`SELECT .. FOR UPDATE`) and updates or inserts it, in one transaction. Primary-key columns in `update_columns` are refused, and so is a conflict target covered only by a prefix index. The unique index is checked once per pool; should it be dropped later, a conflict that matches several rows is an error instead of an update of one of them |
 
 An upsert that writes an auto-increment key the model holds moves PostgreSQL's sequence past it, as `create()` does. A [soft-deleted](soft-deletes.md) row is reached by an upsert, which writes the model's `deleted_at` back.

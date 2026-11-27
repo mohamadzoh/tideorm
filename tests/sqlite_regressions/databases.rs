@@ -283,7 +283,7 @@ async fn concurrent_tenant_scopes_keep_to_their_own_databases() {
                             Some(own.clone())
                         );
                     }
-                    Ok::<_, tideorm::Error>(())
+                    Ok::<_, Error>(())
                 })
                 .await
             }));
@@ -380,15 +380,15 @@ async fn an_in_memory_pool_keeps_its_database_and_pool_sizes_are_checked() {
     let db = Database::builder()
         .url("sqlite::memory:")
         .max_connections(1)
-        .max_lifetime(std::time::Duration::from_millis(20))
-        .idle_timeout(std::time::Duration::from_millis(20))
+        .max_lifetime(Duration::from_millis(20))
+        .idle_timeout(Duration::from_millis(20))
         .build()
         .await
         .unwrap();
     db.exec_raw("CREATE TABLE kept(id INTEGER PRIMARY KEY); INSERT INTO kept VALUES (1)")
         .await
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
     let rows = db.query_raw_json("SELECT id FROM kept").await.unwrap();
     assert_eq!(rows.len(), 1);
 
@@ -419,10 +419,7 @@ async fn an_in_memory_pool_keeps_its_database_and_pool_sizes_are_checked() {
             .max_connections(2),
     ] {
         let error = builder.build().await.unwrap_err();
-        assert!(
-            matches!(error, tideorm::Error::Configuration { .. }),
-            "{error:?}"
-        );
+        assert!(matches!(error, Error::Configuration { .. }), "{error:?}");
     }
     // The driver refuses a pool of several connections to a database each
     // connection would open privately: a temporary one has no name to share.
@@ -436,13 +433,10 @@ async fn an_in_memory_pool_keeps_its_database_and_pool_sizes_are_checked() {
         Database::builder().url("sqlite://").max_connections(2),
     ] {
         let error = builder.build().await.unwrap_err();
-        assert!(
-            matches!(error, tideorm::Error::Connection { .. }),
-            "{error:?}"
-        );
+        assert!(matches!(error, Error::Connection { .. }), "{error:?}");
         assert_eq!(
             error.failure_kind(),
-            tideorm::error::DbFailureKind::InvalidConfiguration,
+            DbFailureKind::InvalidConfiguration,
             "{error:?}"
         );
     }
@@ -480,7 +474,7 @@ async fn the_builder_connects_with_the_drivers_options() {
         .unwrap_err();
     assert_eq!(
         error.failure_kind(),
-        tideorm::error::DbFailureKind::InvalidConfiguration,
+        DbFailureKind::InvalidConfiguration,
         "a temporary database is private to its connection: {error:?}"
     );
     db.close().await.unwrap();
@@ -537,6 +531,15 @@ async fn raw_rows_read_as_any_type_and_a_closed_pool_refuses_statements() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("raw_as()"), "{error}");
+    // A misspelt alias is no `None`: an `Option` field needs its column too.
+    let error = db
+        .query_raw_as::<Title>("SELECT '00123' AS title, NULL AS kind FROM review_posts")
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("no column found for name: type"),
+        "{error}"
+    );
     // The associated form reads the ambient database.
     let scoped: Vec<PostCount> = db
         .scope(Database::raw_as(

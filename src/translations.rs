@@ -361,7 +361,7 @@ pub trait HasTranslations {
     /// Pass `options["language"]` to choose the requested language.
     fn to_translated_json(&self, options: Option<HashMap<String, String>>) -> serde_json::Value
     where
-        Self: serde::Serialize,
+        Self: Serialize,
     {
         self.try_to_translated_json(options)
             .unwrap_or_else(|error| {
@@ -374,7 +374,7 @@ pub trait HasTranslations {
     /// fields in `language`: `product.to_translated_json_in("ar")`.
     fn to_translated_json_in(&self, language: &str) -> serde_json::Value
     where
-        Self: serde::Serialize,
+        Self: Serialize,
     {
         self.try_to_translated_json_in(language)
             .unwrap_or_else(|error| {
@@ -389,7 +389,7 @@ pub trait HasTranslations {
         options: Option<HashMap<String, String>>,
     ) -> Result<serde_json::Value, TranslationError>
     where
-        Self: serde::Serialize,
+        Self: Serialize,
     {
         match options.as_ref().and_then(|options| options.get("language")) {
             Some(language) => self.try_to_translated_json_in(language),
@@ -404,7 +404,7 @@ pub trait HasTranslations {
         language: &str,
     ) -> Result<serde_json::Value, TranslationError>
     where
-        Self: serde::Serialize,
+        Self: Serialize,
     {
         let fallback = Self::fallback_language();
         let requested_lang = language;
@@ -439,7 +439,7 @@ pub trait HasTranslations {
     /// Serialize the model without removing the raw translations payload.
     fn to_json_with_all_translations(&self) -> serde_json::Value
     where
-        Self: serde::Serialize,
+        Self: Serialize,
     {
         self.try_to_json_with_all_translations()
             .unwrap_or_else(|error| {
@@ -451,7 +451,7 @@ pub trait HasTranslations {
     /// Serialize the full payload and report serialization failures.
     fn try_to_json_with_all_translations(&self) -> Result<serde_json::Value, serde_json::Error>
     where
-        Self: serde::Serialize,
+        Self: Serialize,
     {
         serde_json::to_value(self)
     }

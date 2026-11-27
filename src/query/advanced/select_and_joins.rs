@@ -94,7 +94,7 @@ impl<M: Model> QueryBuilder<M> {
         if !self.is_distinct() {
             self.clauses
                 .raw_select_expressions
-                .push(crate::query::builder::DISTINCT_SELECT_MARKER.to_string());
+                .push(builder::DISTINCT_SELECT_MARKER.to_string());
         }
         self
     }

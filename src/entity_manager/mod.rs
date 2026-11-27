@@ -59,7 +59,7 @@ pub trait EntityManagerLoad {
     fn load_with_entity_manager<'a>(
         &'a mut self,
         entity_manager: &'a Arc<EntityManager>,
-    ) -> impl std::future::Future<Output = crate::error::Result<Self::Output<'a>>> + Send;
+    ) -> impl Future<Output = crate::error::Result<Self::Output<'a>>> + Send;
 }
 
 /// An explicit persistence context: one database handle, an identity map that
@@ -143,13 +143,13 @@ impl EntityManager {
         pk: <T as crate::model::ModelMeta>::PrimaryKey,
     ) -> crate::error::Result<Option<T>>
     where
-        T: crate::model::Model,
+        T: Model,
     {
         if let Some(cached) = self.get::<T>(&pk)? {
             return Ok(Some(cached));
         }
 
-        let result = <T as crate::model::Model>::find_with(pk, self.database()).await?;
+        let result = <T as Model>::find_with(pk, self.database()).await?;
         match result {
             Some(model) => Ok(Some(self.register(model))),
             None => Ok(None),
@@ -234,7 +234,7 @@ impl EntityManager {
         let mut entity = entity;
         entity.__attach_query_database(self.database());
 
-        let Some(key) = meta::model_entity_manager_key(&entity)? else {
+        let Some(key) = model_entity_manager_key(&entity)? else {
             return Ok(self.persist(entity));
         };
 

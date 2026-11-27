@@ -29,7 +29,7 @@ fn batch_updates_name_the_models_schema() {
         .set("total", 1)
         .where_eq("id", 1)
         .limit(5)
-        .build_update_statement(crate::config::DatabaseType::Postgres)
+        .build_update_statement(DatabaseType::Postgres)
         .expect("statement should build");
     assert!(
         sql.starts_with(r#"UPDATE "billing"."batch_sql_invoices" SET"#),
@@ -82,9 +82,7 @@ fn scaling_an_integer_column_stays_integral_on_sqlite() {
     assert!(postgres.contains(r#""age" = "age" * $1"#), "{postgres}");
     assert_eq!(
         params.first(),
-        Some(&crate::internal::Value::Decimal(Some(
-            "1.1".parse().expect("a decimal")
-        )))
+        Some(&Value::Decimal(Some("1.1".parse().expect("a decimal"))))
     );
 
     // Arithmetic on text is rejected before SQLite can coerce its contents.
@@ -115,7 +113,7 @@ fn filtered_soft_delete_builder() -> BatchUpdateBuilder<BatchSqlSoftDeleteUser> 
 /// scope ANDs to it.
 #[test]
 fn batch_update_refuses_query_filters_that_fold_to_true() {
-    let refused = |result: Result<(String, Vec<crate::internal::Value>)>| {
+    let refused = |result: Result<(String, Vec<Value>)>| {
         result.is_err_and(|error| {
             error
                 .to_string()
@@ -125,12 +123,12 @@ fn batch_update_refuses_query_filters_that_fold_to_true() {
     let built = |update: BatchUpdateBuilder<BatchSqlUser>| {
         update
             .set("name", "updated")
-            .build_update_statement(crate::config::DatabaseType::SQLite)
+            .build_update_statement(DatabaseType::SQLite)
     };
     let soft_built = |update: BatchUpdateBuilder<BatchSqlSoftDeleteUser>| {
         update
             .set("name", "updated")
-            .build_update_statement(crate::config::DatabaseType::SQLite)
+            .build_update_statement(DatabaseType::SQLite)
     };
 
     assert!(refused(built(
@@ -160,7 +158,7 @@ fn batch_update_refuses_query_filters_that_fold_to_true() {
 fn batch_update_scopes_trashed_rows_as_a_query_does() {
     let sql = |update: BatchUpdateBuilder<BatchSqlSoftDeleteUser>| {
         update
-            .build_update_statement(crate::config::DatabaseType::SQLite)
+            .build_update_statement(DatabaseType::SQLite)
             .expect("statement should build")
             .0
     };
@@ -200,7 +198,7 @@ fn a_field_and_its_column_are_one_assignment() {
         .set("name", "first")
         .set("display_name", "second")
         .where_eq("id", 1)
-        .build_update_statement(crate::config::DatabaseType::SQLite)
+        .build_update_statement(DatabaseType::SQLite)
         .expect("statement should build");
 
     assert!(
@@ -209,7 +207,7 @@ fn a_field_and_its_column_are_one_assignment() {
     );
     assert_eq!(
         params.first(),
-        Some(&crate::internal::Value::String(Some("second".to_string())))
+        Some(&Value::String(Some("second".to_string())))
     );
 }
 
@@ -217,7 +215,7 @@ fn a_field_and_its_column_are_one_assignment() {
 fn batch_update_set_clause_order_is_deterministic() {
     for _ in 0..16 {
         let (sql, _) = filtered_builder()
-            .build_update_statement(crate::config::DatabaseType::SQLite)
+            .build_update_statement(DatabaseType::SQLite)
             .expect("statement should build");
 
         assert!(
@@ -267,7 +265,7 @@ fn batch_update_or_filters_form_one_group_anded_with_the_rest() {
         .where_gt("age", 18)
         .or_where_eq("name", "alice")
         .or_where_eq("name", "bob")
-        .build_update_statement(crate::config::DatabaseType::SQLite)
+        .build_update_statement(DatabaseType::SQLite)
         .expect("statement should build");
 
     assert!(
@@ -282,7 +280,7 @@ fn batch_json_set_binds_the_backend_path_then_the_value() {
     let (sql, params) = BatchUpdateBuilder::<BatchJsonUser>::new()
         .json_set("name", "$.profile.city", "Paris")
         .where_eq("id", 1)
-        .build_update_statement(crate::config::DatabaseType::Postgres)
+        .build_update_statement(DatabaseType::Postgres)
         .expect("statement should build");
 
     // Each step's parent is checked first, the root and then `profile`.
@@ -293,8 +291,8 @@ fn batch_json_set_binds_the_backend_path_then_the_value() {
     assert_eq!(
         params[2..4],
         [
-            crate::internal::Value::String(Some("{\"profile\",\"city\"}".to_string())),
-            crate::internal::Value::String(Some("\"Paris\"".to_string())),
+            Value::String(Some("{\"profile\",\"city\"}".to_string())),
+            Value::String(Some("\"Paris\"".to_string())),
         ]
     );
 }
@@ -310,19 +308,19 @@ fn batch_json_set_takes_indexes_and_quoted_keys() {
             .expect("statement should build");
         params
     };
-    let text = |text: &str| crate::internal::Value::String(Some(text.to_string()));
+    let text = |text: &str| Value::String(Some(text.to_string()));
 
     // PostgreSQL and MySQL check each of the three steps' parents first.
     assert_eq!(
-        bound(crate::config::DatabaseType::Postgres)[3],
+        bound(DatabaseType::Postgres)[3],
         text(r#"{"items","0","a \"b\""}"#)
     );
     assert_eq!(
-        bound(crate::config::DatabaseType::MySQL)[3],
+        bound(DatabaseType::MySQL)[3],
         text(r#"$."items"[0]."a \"b\"""#)
     );
     // SQLite checks the parent first, then sets the member.
-    let sqlite = bound(crate::config::DatabaseType::SQLite);
+    let sqlite = bound(DatabaseType::SQLite);
     assert_eq!(sqlite[0], text(r#"$."items"[0]"#));
     assert_eq!(sqlite[1], text(r#"$."items"[0]."a \"b\"""#));
 
@@ -330,7 +328,7 @@ fn batch_json_set_takes_indexes_and_quoted_keys() {
         let error = BatchUpdateBuilder::<BatchJsonUser>::new()
             .json_set("name", path, 1)
             .where_eq("id", 1)
-            .build_update_statement(crate::config::DatabaseType::MySQL)
+            .build_update_statement(DatabaseType::MySQL)
             .expect_err("path should be rejected");
         assert!(
             error.to_string().contains("unsupported JSON path"),
@@ -348,10 +346,7 @@ struct BatchJsonUser {
 
 #[test]
 fn mysql_array_remove_guards_non_array_documents() {
-    for backend in [
-        crate::config::DatabaseType::MySQL,
-        crate::config::DatabaseType::MariaDB,
-    ] {
+    for backend in [DatabaseType::MySQL, DatabaseType::MariaDB] {
         let (sql, params) = BatchUpdateBuilder::<BatchJsonUser>::new()
             .array_remove("name", serde_json::json!(999))
             .where_eq("id", 1)

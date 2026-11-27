@@ -90,9 +90,9 @@ impl<M: Model> QueryBuilder<M> {
         // compares a JSON `null` member as the `null` document instead.
         let column_type = self.column_type(column);
         let json_column = is_json_type(column_type.as_ref());
-        let (nulls, values): (Vec<&Value>, Vec<&Value>) = values.iter().partition(|value| {
-            crate::query::is_sql_null(value) || (!json_column && crate::query::is_json_null(value))
-        });
+        let (nulls, values): (Vec<&Value>, Vec<&Value>) = values
+            .iter()
+            .partition(|value| is_sql_null(value) || (!json_column && is_json_null(value)));
         let sql_null = !nulls.is_empty();
         let listed = self.build_non_null_list_expression(
             db_type,

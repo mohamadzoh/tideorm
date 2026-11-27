@@ -21,7 +21,7 @@ async fn a_statement_on_the_transaction_waits_for_its_open_savepoint() {
             // The biased join polls the parent's statement before this
             // resumes, so the savepoint is still open when it is sent.
             tokio::task::yield_now().await;
-            Err::<(), _>(tideorm::Error::query("roll the savepoint back"))
+            Err::<(), _>(Error::query("roll the savepoint back"))
         });
         let parent = async {
             open.await.unwrap();

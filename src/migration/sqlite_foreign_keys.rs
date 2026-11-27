@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 #[cfg(feature = "sqlite")]
 pub(super) async fn run_with_foreign_keys_off(
     db: &Database,
-    work: impl std::future::Future<Output = Result<()>> + Send + 'static,
+    work: impl Future<Output = Result<()>> + Send + 'static,
 ) -> Result<()> {
     let migrating = sqlite_foreign_keys_off(db).await?;
     let result = migrating

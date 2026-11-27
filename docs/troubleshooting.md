@@ -24,7 +24,7 @@ Models register themselves when their file is compiled. A file no `mod` declarat
 
 ## `get()` Refuses a `select(..)`
 
-A query that loads models must select every model column: an unselected `Option` field would read as `None` and look like data. Select every column, or read the columns you want with `pluck`, `get_json()` or a `#[derive(FromQueryResult)]` struct through `raw_as`.
+A query that loads models must select every model column, since a row without one cannot be read as the model; `get()` names the columns a `select()` leaves out before the query runs. Select every column, or read the columns you want with `pluck`, `get_json()` or a `#[derive(FromQueryResult)]` struct through `raw_as`.
 
 ## A Spawned Task Does Not See the Transaction's Rows
 

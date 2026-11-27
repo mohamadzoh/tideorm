@@ -127,13 +127,13 @@ fn a_key_read_from_two_databases_has_a_baseline_only_where_they_agree() {
 }
 
 fn named(name: &str) -> SnapshotValues {
-    std::sync::Arc::new(HashMap::from([("name", Value::from(name))]))
+    Arc::from([Value::from(name)])
 }
 
 fn store_row(key: i64) -> RowKey {
     (
         TypeId::of::<BaselineUser>(),
-        vec![ValueKey::new(key.into())],
+        vec![ValueKey::new(key.into())].into(),
     )
 }
 
@@ -287,7 +287,7 @@ fn invalidating_a_model_forgets_only_its_own_rows() {
     assert_eq!(changed_fields(&kept), Some(Vec::new()));
     let row = (
         TypeId::of::<InvalidatedUser>(),
-        vec![ValueKey::new(Value::from(5_i64))],
+        vec![ValueKey::new(Value::from(5_i64))].into(),
     );
     let store = snapshot_store().read();
     assert!(store.slots(&row).is_none());
@@ -338,7 +338,7 @@ fn a_rolled_back_batch_restores_each_rows_baseline() {
         name: name.into(),
     };
     remember_models_from(&[user(11, "Ada"), user(12, "Bo")], Some(810));
-    let pending = std::sync::Arc::new(parking_lot::Mutex::new(
+    let pending = Arc::new(parking_lot::Mutex::new(
         crate::cache::PendingInvalidations::new(None),
     ));
     let scope = crate::cache::install_pending_invalidations(&pending);
@@ -363,7 +363,7 @@ fn bulk_invalidation_rollback_does_not_overwrite_a_later_read() {
     let mut model = baseline_user();
     model.id = 71;
     remember_model(&model);
-    let pending = std::sync::Arc::new(parking_lot::Mutex::new(
+    let pending = Arc::new(parking_lot::Mutex::new(
         crate::cache::PendingInvalidations::new(None),
     ));
     let scope = crate::cache::install_pending_invalidations(&pending);
@@ -387,17 +387,13 @@ fn a_committed_bulk_invalidation_drops_all_origin_tombstones() {
     for origin in [Some(701), Some(702)] {
         remember_model_from(&model, origin);
     }
-    let pending = std::sync::Arc::new(parking_lot::Mutex::new(
+    let pending = Arc::new(parking_lot::Mutex::new(
         crate::cache::PendingInvalidations::new(None),
     ));
     let scope = crate::cache::install_pending_invalidations(&pending);
     invalidate_model::<BaselineUser>();
     drop(scope);
-    std::sync::Arc::try_unwrap(pending)
-        .ok()
-        .unwrap()
-        .into_inner()
-        .replay();
+    Arc::try_unwrap(pending).ok().unwrap().into_inner().replay();
     remember_model_from(&model, Some(703));
     assert_eq!(
         original_value(&model, "name").unwrap(),
@@ -431,7 +427,7 @@ fn a_change_to_or_from_a_non_finite_float_shows() {
     );
     assert_eq!(original_value(&model, "ratio").unwrap(), Some(None));
 
-    let mut edited = model.clone();
+    let mut edited = model;
     edited.value = f64::INFINITY;
     edited.ratio = Some(f32::NAN);
     assert_eq!(changed_fields(&edited), Some(vec!["value", "ratio"]));

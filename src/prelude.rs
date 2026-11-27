@@ -52,8 +52,8 @@ pub use crate::migration::{
 // Relations. `relations::EagerLoadModel` is left out on purpose: it is
 // `#[doc(hidden)]` machinery that generated code names by its full path.
 pub use crate::relations::{
-    BelongsTo, EagerQueryBuilder, HasMany, HasManyThrough, HasOne, MorphMany, MorphOne, MorphTo,
-    RelationPath, RelationTree, SelfRef, SelfRefMany,
+    BelongsTo, EagerQueryBuilder, EagerRelation, HasMany, HasManyThrough, HasOne, MorphMany,
+    MorphOne, MorphTo, Relation, RelationPath, RelationTree, SelfRef, SelfRefMany,
 };
 
 // File Attachments

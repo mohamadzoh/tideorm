@@ -38,7 +38,6 @@ pub use crate::orm::{AccessMode, IsolationLevel, SqliteTransactionMode, Transact
 pub use builder::DatabaseBuilder;
 pub use core::Database;
 pub use pool_status::PoolStatus;
-#[cfg(feature = "dirty-tracking")]
 pub(crate) use state::scope_origin;
 pub use state::{__current_connection, __current_db, db, has_global_db, require_db};
 pub use transaction::Transaction;

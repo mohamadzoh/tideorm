@@ -26,7 +26,7 @@ struct Second {
 }
 
 async fn database() -> Database {
-    tideorm::tokenization::TokenConfig::set_encryption_key("union-regression-key");
+    TokenConfig::set_encryption_key("union-regression-key");
     let db = global_memory_database("CREATE TABLE union_plain(id INTEGER PRIMARY KEY,value TEXT); CREATE TABLE union_first(id INTEGER PRIMARY KEY,secret TEXT,backup TEXT); CREATE TABLE union_second(id INTEGER PRIMARY KEY,secret TEXT); INSERT INTO union_plain VALUES(1,'plain')").await;
     for id in [1, 2] {
         First::create(First {

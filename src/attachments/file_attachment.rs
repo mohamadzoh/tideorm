@@ -1,6 +1,6 @@
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// File attachment metadata
 ///
@@ -75,7 +75,8 @@ impl Serialize for FileAttachment {
                 map.serialize_entry(name, value)?;
             }
         }
-        for (name, value) in &self.metadata {
+        // By name, so the same attachment always writes the same JSON text.
+        for (name, value) in self.metadata.iter().collect::<BTreeMap<_, _>>() {
             let owned_by_field = matches!(name.as_str(), "key" | "filename" | "created_at")
                 || optional
                     .iter()
@@ -232,6 +233,6 @@ impl FileAttachment {
 
     /// Convert to JSON value
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::to_value(self).unwrap_or(serde_json::json!({}))
+        serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({}))
     }
 }

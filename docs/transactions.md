@@ -156,7 +156,7 @@ Options set a transaction up as it begins, so a `transaction_with` inside anothe
 
 ## Concurrent Updates
 
-A transaction does not stop two requests from reading the same row at the same time. `update()` writes every column of the model it was given, so in a read-check-write the last writer wins and silently undoes the other: two orders of 3 against a stock of 4 both pass the check, and both ship.
+A transaction does not stop two requests from reading the same row at the same time. `update()` writes the values the model holds, so in a read-check-write the last writer wins and silently undoes the other: two orders of 3 against a stock of 4 both pass the check, and both ship.
 
 Lock the rows you are about to change with `lock_for_update()` (`SELECT .. FOR UPDATE`). A second transaction that locks the same row waits until the first commits, then reads what it wrote:
 

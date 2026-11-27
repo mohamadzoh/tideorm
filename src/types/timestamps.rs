@@ -21,7 +21,7 @@ impl UnixTimestamp {
 
     /// Get the current time as a Unix timestamp
     pub fn now() -> Self {
-        Self(chrono::Utc::now().timestamp())
+        Self(Utc::now().timestamp())
     }
 
     /// Create from a chrono DateTime
@@ -31,7 +31,7 @@ impl UnixTimestamp {
 
     /// Convert to a chrono DateTime
     pub fn to_datetime(self) -> Option<DateTime<Utc>> {
-        chrono::DateTime::from_timestamp(self.0, 0)
+        DateTime::from_timestamp(self.0, 0)
     }
 
     /// Get the raw seconds value
@@ -56,7 +56,7 @@ impl UnixTimestampMillis {
 
     /// Get the current time as a Unix timestamp in milliseconds
     pub fn now() -> Self {
-        Self(chrono::Utc::now().timestamp_millis())
+        Self(Utc::now().timestamp_millis())
     }
 
     /// Create from a chrono DateTime
@@ -66,7 +66,7 @@ impl UnixTimestampMillis {
 
     /// Convert to a chrono DateTime
     pub fn to_datetime(self) -> Option<DateTime<Utc>> {
-        chrono::DateTime::from_timestamp_millis(self.0)
+        DateTime::from_timestamp_millis(self.0)
     }
 
     /// Get the raw milliseconds value

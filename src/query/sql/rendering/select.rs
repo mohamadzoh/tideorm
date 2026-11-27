@@ -32,7 +32,7 @@ impl<M: Model> QueryBuilder<M> {
     pub(in crate::query) fn own_table_ref(&self) -> std::borrow::Cow<'static, str> {
         match self.self_join_depth {
             0 => std::borrow::Cow::Borrowed(M::table_name()),
-            depth => std::borrow::Cow::Owned(crate::query::predicates::related_alias(depth)),
+            depth => std::borrow::Cow::Owned(predicates::related_alias(depth)),
         }
     }
 
@@ -215,7 +215,7 @@ impl<M: Model> QueryBuilder<M> {
         let qualify_own = !self.clauses.joins.is_empty();
         let column = |column: &str| self.strict_column_sql(db_type, column, qualify_own);
         for window_function in &self.clauses.window_functions {
-            if window_function.frame_type == Some(crate::query::FrameType::Groups)
+            if window_function.frame_type == Some(FrameType::Groups)
                 && window_function.frame_start.is_some()
                 && !db_type.dialect().groups_frames()
             {
@@ -245,7 +245,7 @@ impl<M: Model> QueryBuilder<M> {
 
         for join in &self.clauses.joins {
             // Validated as `table` or `schema.table`.
-            let (schema, table) = crate::query::builder::schema_and_table(&join.table);
+            let (schema, table) = builder::schema_and_table(&join.table);
             let table = db_sql::table_name(schema, table);
             let on = Expr::cust(format!(
                 "{} = {}",
@@ -334,13 +334,13 @@ impl<M: Model> QueryBuilder<M> {
         column: &str,
         direction: Order,
     ) -> (String, Order) {
-        if let Some(expression) = crate::query::builder::raw_order_by_expression(column) {
+        if let Some(expression) = builder::raw_order_by_expression(column) {
             return (expression.to_string(), direction);
         }
 
         let trimmed = column.trim();
         let (reference, direction) =
-            crate::query::builder::split_direction(trimmed).unwrap_or((trimmed, direction));
+            builder::split_direction(trimmed).unwrap_or((trimmed, direction));
         // A union's ORDER BY sorts its result rows, which name a column by its
         // output name alone: `ORDER BY "users"."name"` is refused there.
         if !self.clauses.unions.is_empty()

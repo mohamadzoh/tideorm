@@ -477,7 +477,7 @@ pub(super) async fn run_migration(
 async fn in_ddl_scope(
     db: &Database,
     foreign_keys_off: bool,
-    work: impl std::future::Future<Output = Result<()>> + Send + 'static,
+    work: impl Future<Output = Result<()>> + Send + 'static,
 ) -> Result<()> {
     if !supports_transactional_ddl(db.backend()) {
         return work.await;

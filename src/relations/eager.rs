@@ -25,8 +25,10 @@ use crate::query::QueryBuilder;
 
 pub(super) mod keys;
 mod paths;
+mod typed;
 
 pub use paths::{RelationPath, RelationTree};
+pub use typed::{EagerRelation, Relation};
 
 /// `model`'s value of the field or column `name`: the generated accessor's,
 /// or for a hand-written model without one, the serialized model's.
@@ -136,11 +138,13 @@ impl<M: Model> EagerQueryBuilder<M> {
         }
     }
 
-    /// Request a relation, optionally nested: `"posts"` or `"posts.comments"`.
+    /// Request a relation, optionally nested: `"posts"` or `"posts.comments"`,
+    /// or typed, `User::relations.posts` or
+    /// `User::relations.posts.then(Post::relations.comments)`.
     ///
-    /// Calls accumulate and merge, so shared prefixes are loaded once. The name
-    /// is not validated here — a typo surfaces as an "Unknown relation" error
-    /// when a terminal runs.
+    /// Calls accumulate and merge, so shared prefixes are loaded once. A typed
+    /// relation is checked as the query compiles; a name is not validated here
+    /// — a typo surfaces as an "Unknown relation" error when a terminal runs.
     ///
     /// ```
     /// use tideorm::prelude::*;
@@ -149,10 +153,11 @@ impl<M: Model> EagerQueryBuilder<M> {
     /// # #[tideorm::model(table = "posts")]
     /// # struct Post { #[tideorm(primary_key)] id: i64, user_id: i64 }
     /// # fn main() {
-    /// let query = User::query().with(User::POSTS).with(User::POSTS);
+    /// let query = User::query().with(User::relations.posts).with(User::POSTS);
     /// # }
     /// ```
-    pub fn with(mut self, relation: &str) -> Self {
+    pub fn with(mut self, relation: impl EagerRelation<M>) -> Self {
+        let relation = relation.eager_path();
         let path = if relation.split('.').any(str::is_empty) {
             RelationPath {
                 segments: vec![relation.to_owned()],
@@ -394,11 +399,8 @@ impl<M: Model> EagerQueryBuilder<M> {
     where
         M: EagerLoadModel,
     {
-        self.find(id).await?.ok_or_else(|| {
-            Error::not_found(format!(
-                "No {} found with that key matching the query",
-                M::table_name()
-            ))
-        })
+        self.find(id)
+            .await?
+            .ok_or_else(QueryBuilder::<M>::no_row_with_key)
     }
 }

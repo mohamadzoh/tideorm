@@ -744,7 +744,7 @@ fn a_mysql_array_column_default_is_written_as_an_expression() {
     // An array column is `JSON` on MySQL, which takes a default only as an
     // expression; `DEFAULT '[]'` fails with error 1101.
     let mut column =
-        super::ddl::ColumnDefinition::new("tags", ColumnType::Array(Arc::new(ColumnType::Text)));
+        ddl::ColumnDefinition::new("tags", ColumnType::Array(Arc::new(ColumnType::Text)));
     column.default = Some("'[]'".to_string());
     let sql = column.to_sql(DatabaseType::MySQL);
     assert!(sql.contains("JSON DEFAULT ('[]')"), "{sql}");

@@ -83,14 +83,14 @@ impl<M: Model> QueryBuilder<M> {
     ) -> Self {
         // Each half is checked as a plain query; the CTE as a whole then as
         // every other CTE is.
-        if let Err(reason) = crate::query::db_sql::validate_subquery_sql(base_case) {
+        if let Err(reason) = db_sql::validate_subquery_sql(base_case) {
             self.invalidate_query(format!(
                 "invalid subquery for with_recursive_cte() base query: {}",
                 reason
             ));
         }
 
-        if let Err(reason) = crate::query::db_sql::validate_subquery_sql(recursive_case) {
+        if let Err(reason) = db_sql::validate_subquery_sql(recursive_case) {
             self.invalidate_query(format!(
                 "invalid subquery for with_recursive_cte() recursive query: {}",
                 reason

@@ -97,19 +97,25 @@ where
                 )));
             }
         }
-        let columns_changed = match self.snapshot.read().as_ref() {
-            Some(snapshot) => !snapshot.same_columns(&current),
-            None => true,
-        };
+        let unchanged = self
+            .snapshot
+            .read()
+            .as_ref()
+            .map(|snapshot| snapshot.same_columns(&current));
 
         // The map entry may predate the insert: `persist` files a
         // client-assigned key immediately. Evict under whatever it was
         // actually filed as, not under the persisted key it may not have.
         let previous_key = self.identity_key.read().as_ref().cloned();
-        let saved = if columns_changed {
-            save_in_scope(&current, entity_manager).await?
-        } else {
-            sync_entity_manager_relations_only_impl(&current, entity_manager).await?
+        let saved = match unchanged {
+            Some(true) => sync_entity_manager_relations_only_impl(&current, entity_manager).await?,
+            Some(false) => save_in_scope(&current, entity_manager).await?,
+            // This context never saw the stored row, so every column is
+            // written, not only those differing from a copy read elsewhere.
+            None => {
+                crate::model::forget_dirty_snapshot(&current, entity_manager.database());
+                save_in_scope(&current, entity_manager).await?
+            }
         };
         let next_key = Some(model_identity_key(&saved));
 
@@ -152,7 +158,7 @@ where
             if let Some(key) = next_key.as_deref() {
                 entity_manager.put_managed_entry::<T>(key, self.clone());
             }
-            *self.identity_key.write() = next_key.clone();
+            self.identity_key.write().clone_from(&next_key);
             if *state != EntityState::Removed {
                 *state = EntityState::Managed;
             }

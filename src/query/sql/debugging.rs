@@ -88,7 +88,7 @@ impl<M: Model> QueryBuilder<M> {
     pub(in crate::query) fn describe_having_clause(
         &self,
         db_type: DatabaseType,
-        clause: &crate::query::HavingClause,
+        clause: &HavingClause,
     ) -> String {
         self.having_bound(db_type, clause)
             .build(db_type.dialect())
@@ -288,14 +288,14 @@ impl<M: Model> QueryBuilder<M> {
             info.add_order_by(format!("{} {}", column, direction.as_str()));
         }
 
-        info.group_by = self.clauses.group_by.clone();
+        info.group_by.clone_from(&self.clauses.group_by);
         info.limit = self.clauses.limit_value;
         info.offset = self.clauses.offset_value;
 
         if !self.clauses.raw_select_expressions.is_empty()
             || !self.clauses.subquery_select_expressions.is_empty()
         {
-            info.select = self.clauses.raw_select_expressions.clone();
+            info.select.clone_from(&self.clauses.raw_select_expressions);
             info.select.extend(
                 self.clauses
                     .subquery_select_expressions
@@ -303,7 +303,7 @@ impl<M: Model> QueryBuilder<M> {
                     .map(|subquery| format!("(subquery) AS {}", subquery.alias)),
             );
         } else if let Some(columns) = &self.clauses.select_columns {
-            info.select = columns.clone();
+            info.select.clone_from(columns);
         }
 
         for join in &self.clauses.joins {

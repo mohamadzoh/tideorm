@@ -12,13 +12,13 @@ struct OverrideVisibleAcrossPolls {
 }
 
 #[cfg(all(feature = "sqlite", feature = "runtime-tokio"))]
-impl std::future::Future for OverrideVisibleAcrossPolls {
+impl Future for OverrideVisibleAcrossPolls {
     type Output = ();
 
     fn poll(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Self::Output> {
+    ) -> Poll<Self::Output> {
         assert!(matches!(
             super::__current_connection(),
             Ok(super::ConnectionRef::Transaction(..))
@@ -31,10 +31,10 @@ impl std::future::Future for OverrideVisibleAcrossPolls {
         if self.stage == 0 {
             self.stage = 1;
             cx.waker().wake_by_ref();
-            return std::task::Poll::Pending;
+            return Poll::Pending;
         }
 
-        std::task::Poll::Ready(())
+        Poll::Ready(())
     }
 }
 
@@ -61,7 +61,7 @@ async fn global_database_round_trips_through_set_and_reset() {
         .await
         .expect("sqlite in-memory connection should succeed");
 
-    Database::set_global(db.clone()).expect("setting global database should succeed");
+    Database::set_global(db).expect("setting global database should succeed");
 
     assert!(crate::database::has_global_db());
     assert!(super::require_db().is_ok());

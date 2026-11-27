@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::{HasTranslations, TranslationError, TranslationsData};
 
@@ -71,7 +71,8 @@ pub trait ApplyTranslations: HasTranslations {
     fn apply_translations(&mut self, input: TranslationInput) -> Result<(), TranslationError> {
         let mut data = self.get_translations_data()?;
 
-        for (field, translations) in input.fields {
+        // By name, so a rejected batch always reports the same field.
+        for (field, translations) in input.fields.into_iter().collect::<BTreeMap<_, _>>() {
             self.validate_field(&field)?;
             super::put_translations(self, &mut data, &field, translations)?;
         }

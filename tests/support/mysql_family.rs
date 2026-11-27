@@ -35,13 +35,13 @@ async fn change_column_keeps_the_column_attributes() {
     .await
     .expect("failed to create changed_columns");
 
-    tideorm::migration::Schema::new(backend::DATABASE_TYPE)
+    Schema::new(backend::DATABASE_TYPE)
         .alter_table("changed_columns", |t| {
-            t.change_column("id", tideorm::migration::ColumnType::BigInteger)
-                .change_column("age", tideorm::migration::ColumnType::BigInteger)
-                .change_column("note", tideorm::migration::ColumnType::Text)
+            t.change_column("id", ColumnType::BigInteger)
+                .change_column("age", ColumnType::BigInteger)
+                .change_column("note", ColumnType::Text)
                 // MySQL refused the kept `CURRENT_TIMESTAMP` on a `DATETIME(6)`.
-                .change_column("stamped", tideorm::migration::ColumnType::DateTime);
+                .change_column("stamped", ColumnType::DateTime);
         })
         .await
         .expect("change_column failed");
@@ -126,7 +126,7 @@ async fn raw_json_decodes_each_column_by_its_declaration() {
     .await
     .expect("failed to create test_raw_json_types");
 
-    let db = tideorm::require_db().expect("database should be available");
+    let db = require_db().expect("database should be available");
     db.__execute_with_params(
         "INSERT INTO `test_raw_json_types` (`enabled`, `payload`, `amount`, `created_at`, `code`, `raw`) VALUES (?, ?, ?, ?, ?, ?)",
         vec![
@@ -160,11 +160,11 @@ async fn raw_json_decodes_each_column_by_its_declaration() {
             "enabled": true,
             "payload": payload,
             "amount": serde_json::to_value(
-                rust_decimal::Decimal::from_str_exact("12.34")
+                Decimal::from_str_exact("12.34")
                     .expect("decimal literal should parse")
             ).expect("decimal should serialize to JSON"),
             "created_at": serde_json::to_value(
-                chrono::NaiveDateTime::parse_from_str("2026-03-21 10:11:12", "%Y-%m-%d %H:%M:%S")
+                NaiveDateTime::parse_from_str("2026-03-21 10:11:12", "%Y-%m-%d %H:%M:%S")
                     .expect("datetime literal should parse")
             ).expect("datetime should serialize to JSON"),
             // Text with a binary collation is still text; binary data is bytes.
@@ -197,7 +197,7 @@ async fn raw_time_values_keep_their_sign_and_hours() {
             "longest": "838:59:59",
             "shortest": "-838:59:59",
             "micros": "-00:00:01.000001",
-            "half": serde_json::to_value(chrono::NaiveTime::from_hms_milli_opt(10, 20, 30, 500))
+            "half": serde_json::to_value(NaiveTime::from_hms_milli_opt(10, 20, 30, 500))
                 .unwrap(),
             "noon": "12:00:00",
             "missing": null,
@@ -210,7 +210,7 @@ async fn raw_time_values_keep_their_sign_and_hours() {
     struct TimeSpan {
         #[tideorm(primary_key)]
         id: i64,
-        spent: Option<chrono::NaiveTime>,
+        spent: Option<NaiveTime>,
     }
     Database::execute("DROP TABLE IF EXISTS `test_time_spans`")
         .await
@@ -277,14 +277,14 @@ async fn a_seeder_in_a_transaction_on_a_one_connection_pool_uses_its_ledger() {
         .await
         .expect("creating the ledger failed");
 
-    tideorm::TideConfig::init()
+    TideConfig::init()
         .database(backend::database_url())
         .max_connections(1)
         .acquire_timeout(Duration::from_secs(5))
         .connect()
         .await
         .expect("connect failed");
-    let db = tideorm::require_db().expect("a global database");
+    let db = require_db().expect("a global database");
     let seeded = db
         .transaction(async |_| Ok(Seeder::new().run().await?))
         .await;
@@ -332,7 +332,7 @@ async fn json_equality_follows_the_pool_not_the_configuration() {
         || DialectDocument::query().where_eq(DialectDocument::DATA, serde_json::json!({ "a": 2 }));
 
     for configured in [None, Some(other)] {
-        let config = tideorm::TideConfig::init();
+        let config = TideConfig::init();
         match configured {
             Some(database_type) => config.database_type(database_type).apply(),
             None => config.apply(),
@@ -356,7 +356,7 @@ async fn json_equality_follows_the_pool_not_the_configuration() {
             .unwrap_or_else(|error| panic!("configured {configured:?}: {error}"));
         assert_eq!(with_handle.len(), 1, "configured {configured:?}");
     }
-    tideorm::TideConfig::reset();
+    TideConfig::reset();
 }
 
 #[tideorm::model(table = "large_arrays")]

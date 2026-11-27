@@ -20,7 +20,7 @@ struct Secret {
 }
 
 async fn database() -> Database {
-    tideorm::tokenization::TokenConfig::set_encryption_key("projection-regression-key");
+    TokenConfig::set_encryption_key("projection-regression-key");
     let db = global_memory_database("CREATE TABLE projection_hosts(id INTEGER PRIMARY KEY,secret_id INTEGER,secret TEXT); CREATE TABLE projection_secrets(id INTEGER PRIMARY KEY,secret TEXT); INSERT INTO projection_hosts VALUES(1,1,'plain'),(2,2,'plain'),(3,3,'plain')").await;
     for id in [1, 2] {
         Secret::create(Secret {

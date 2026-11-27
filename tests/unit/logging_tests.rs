@@ -24,7 +24,7 @@ fn test_logger_records_duration_and_failure_from_a_finished_timer() {
 
     QueryLogger::global()
         .level(LogLevel::Error)
-        .slow_query_threshold(std::time::Duration::from_millis(1))
+        .slow_query_threshold(Duration::from_millis(1))
         .history_limit(10)
         .enable();
 
@@ -51,7 +51,7 @@ fn test_logger_records_duration_and_failure_from_a_finished_timer() {
     QueryLogger::clear_history();
     QueryLogger::reset_stats();
     QueryLogger::global()
-        .slow_query_threshold(std::time::Duration::from_millis(100))
+        .slow_query_threshold(Duration::from_millis(100))
         .history_limit(100)
         .disable();
 }
@@ -129,10 +129,10 @@ fn test_query_history_limit_drops_oldest_entries() {
 #[test]
 fn test_query_logger_timing_flag_is_applied() {
     QueryLogger::global().timing(false).enable();
-    assert!(!super::logger::QueryLogger::timing_enabled());
+    assert!(!QueryLogger::timing_enabled());
 
     QueryLogger::global().timing(true).enable();
-    assert!(super::logger::QueryLogger::timing_enabled());
+    assert!(QueryLogger::timing_enabled());
 
     QueryLogger::disable();
 }
@@ -140,7 +140,7 @@ fn test_query_logger_timing_flag_is_applied() {
 #[test]
 fn test_slow_query_format_omits_fake_zero_ms_when_timing_is_hidden() {
     let formatted =
-        super::format::format_slow(&QueryLogEntry::new("SELECT 1"), Duration::from_millis(100));
+        format::format_slow(&QueryLogEntry::new("SELECT 1"), Duration::from_millis(100));
 
     assert!(formatted.contains("exceeded 100ms threshold"));
     assert!(!formatted.contains("0ms > 100ms threshold"));

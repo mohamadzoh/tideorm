@@ -1,6 +1,6 @@
 [package]
 name = "tideorm"
-version = "0.18.2"
+version = "0.19.0"
 edition = "2024"
 authors = ["Mohamad Al Zohbie <alzoubi528@gmail.com>"]
 description = "Async ActiveRecord ORM and database framework for Rust: plain-struct models, relations declared as fields and a fluent query builder, on PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB, TiDB and Vitess"
@@ -46,7 +46,7 @@ exclude = [
 # docs.rs builds the default features only, which would leave every API behind a
 # module flag, and the MySQL and SQLite connect options, undocumented.
 [package.metadata.docs.rs]
-features = ["mysql", "sqlite", "attachments", "translations", "fulltext", "entity-manager", "dirty-tracking", "encrypted-fields"]
+features = ["mysql", "sqlite", "attachments", "translations", "fulltext", "entity-manager", "encrypted-fields"]
 
 [workspace]
 members = [".", "tideorm-macros"]
@@ -75,14 +75,13 @@ attachments = []
 translations = []
 fulltext = []
 entity-manager = []
-dirty-tracking = []
 encrypted-fields = []
 
 [dependencies]
 # The execution engine, from its own repository (rust-ocean/tideorm-engine).
 # `src/orm.rs` re-exports it, with the ORM derive macros from `tideorm-macros`,
 # and macro-generated models reach both through that module's paths.
-tideorm-engine = { version = "0.2.1", default-features = false }
+tideorm-engine = { version = "0.3.0", default-features = false }
 
 # Async runtime
 async-trait = "0.1.92"
@@ -106,7 +105,7 @@ rust_decimal = { version = "1.43.0", features = ["serde"] }
 thiserror = "2.0.21"
 
 # Derive macros (our own crate)
-tideorm-macros = { version = "=0.18.2", path = "tideorm-macros" }
+tideorm-macros = { version = "=0.19.0", path = "tideorm-macros" }
 
 # Utils
 parking_lot = "0.12.5"

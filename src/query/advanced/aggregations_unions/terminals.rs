@@ -375,7 +375,7 @@ impl<M: Model> QueryBuilder<M> {
                 .then(|| Self::column_document(column, &value))
                 .flatten()
         });
-        decode_aggregate(value, retry, terminal)
+        decode_aggregate(&value, retry, terminal)
     }
 
     /// Count distinct values of a column
@@ -455,7 +455,7 @@ impl<M: Model> QueryBuilder<M> {
         aggregates: &[Aggregate],
     ) -> Result<T> {
         if aggregates.is_empty() {
-            return decode_aggregate(serde_json::Value::Array(Vec::new()), None, "aggregates()");
+            return decode_aggregate(&serde_json::Value::Array(Vec::new()), None, "aggregates()");
         }
         self.ensure_query_is_executable()?;
         self.ensure_scalar_aggregate_is_representable("aggregates()")?;
@@ -541,7 +541,7 @@ impl<M: Model> QueryBuilder<M> {
             })
             .collect();
         decode_aggregate(
-            serde_json::Value::Array(values),
+            &serde_json::Value::Array(values),
             Some(serde_json::Value::Array(retry)),
             "aggregates()",
         )

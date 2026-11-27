@@ -426,7 +426,7 @@ fn test_catalog_table_auto_increments_key_columns_unless_any_column_counts() {
 #[test]
 fn mysql_native_ddl_defers_only_foreign_keys() {
     let ddl = "CREATE TABLE `odd(table` (\n `id` int AUTO_INCREMENT,\n `txt` varchar(100) DEFAULT 'a,b)it\\'s',\n UNIQUE KEY `expr` ((lower(`txt`))),\n CONSTRAINT `fk` FOREIGN KEY (`id`) REFERENCES `later` (`id`),\n CONSTRAINT `ck` CHECK (`id` > 0)\n) ENGINE=InnoDB";
-    let (table, keys) = super::writer::mysql_defer_foreign_keys(ddl, "odd(table").unwrap();
+    let (table, keys) = writer::mysql_defer_foreign_keys(ddl, "odd(table").unwrap();
     assert_eq!(
         keys,
         [
@@ -437,7 +437,7 @@ fn mysql_native_ddl_defers_only_foreign_keys() {
     assert!(table.contains("UNIQUE KEY `expr` ((lower(`txt`)))"));
     assert!(table.contains("DEFAULT 'a,b)it\\'s'"));
     assert!(table.ends_with(") ENGINE=InnoDB"));
-    let (same, keys) = super::writer::mysql_defer_foreign_keys(&table, "odd(table").unwrap();
+    let (same, keys) = writer::mysql_defer_foreign_keys(&table, "odd(table").unwrap();
     assert_eq!(same, table);
     assert!(keys.is_empty());
 }

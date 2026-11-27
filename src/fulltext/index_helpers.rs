@@ -117,13 +117,13 @@ impl FullTextIndex {
     /// again changes nothing. A conflicting definition under a maintenance
     /// trigger's name is rejected and left untouched. Applying one over a column the table's index
     /// does not hold is refused rather than keeping the first index's columns:
-    /// drop `<table>_fts` and its maintenance triggers before changing the index.
+    /// run [`to_drop_sql`](Self::to_drop_sql) before changing the index.
     ///
     /// The index of a table in an attached database (`tenant.posts`) is
     /// created in that database. Its content table and its triggers' tables
     /// are named without it, as FTS5 and SQLite's triggers require.
     pub fn to_sqlite_sql(&self) -> Vec<String> {
-        let (schema, table) = self.sqlite_table_parts();
+        let (schema, table) = self.table_parts();
         let rowid_guard = sqlite_rowid_guard(table, schema, 1);
         let fts_table = format!("{table}_fts");
         let fts_ident = quote_ident(DatabaseType::SQLite, &fts_table);
@@ -140,13 +140,15 @@ impl FullTextIndex {
         );
 
         let update = format!("{delete_old} {insert_new}");
-        let conflicts = [
-            self.sqlite_trigger_conflict("ai", "INSERT", &insert_new),
-            self.sqlite_trigger_conflict("ad", "DELETE", &delete_old),
-            self.sqlite_trigger_conflict("au", "UPDATE", &update),
-        ]
-        .join(" OR ");
-        vec![
+        let triggers = SQLITE_TRIGGERS
+            .into_iter()
+            .zip([&insert_new, &delete_old, &update]);
+        let conflicts = triggers
+            .clone()
+            .map(|((suffix, event), body)| self.sqlite_trigger_conflict(suffix, event, body))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let mut statements = vec![
             format!(
                 "SELECT {rowid_guard}, CASE WHEN {conflicts} THEN {} ELSE 1 END",
                 sqlite_fail("TideORM full-text trigger name conflict")
@@ -167,20 +169,21 @@ impl FullTextIndex {
                     &format!("{fts_qualified}.")
                 )
             ),
-            self.sqlite_trigger("ai", "INSERT", &insert_new),
-            self.sqlite_trigger("ad", "DELETE", &delete_old),
-            self.sqlite_trigger("au", "UPDATE", &update),
-            // An external-content table starts empty: without a rebuild, rows
-            // written before the index was created are never found.
-            self.sqlite_rebuild_sql(),
-        ]
+        ];
+        statements.extend(
+            triggers.map(|((suffix, event), body)| self.sqlite_trigger(suffix, event, body)),
+        );
+        // An external-content table starts empty: without a rebuild, rows
+        // written before the index was created are never found.
+        statements.push(self.sqlite_rebuild_sql());
+        statements
     }
 
     /// The SQLite statement that indexes the table's rows afresh, by their
     /// rowids as they are now: what a `VACUUM` of a table without an
     /// `INTEGER PRIMARY KEY` calls for (see [`to_sqlite_sql`](Self::to_sqlite_sql)).
     pub fn sqlite_rebuild_sql(&self) -> String {
-        let (schema, table) = self.sqlite_table_parts();
+        let (schema, table) = self.table_parts();
         let rowid_guard = sqlite_rowid_guard(table, schema, 1);
         let fts_table = format!("{table}_fts");
         format!(
@@ -193,7 +196,7 @@ impl FullTextIndex {
     /// Refuse a user trigger (or an obsolete definition) under a maintenance
     /// trigger's name. IF NOT EXISTS alone silently leaves the index unmaintained.
     fn sqlite_trigger_conflict(&self, suffix: &str, event: &str, body: &str) -> String {
-        let (schema, table) = self.sqlite_table_parts();
+        let (schema, table) = self.table_parts();
         let name = format!("{table}_{suffix}");
         // sqlite_schema removes IF NOT EXISTS and the trigger name's schema.
         let expected = format!(
@@ -218,7 +221,7 @@ impl FullTextIndex {
 
     /// Render the `AFTER <event>` trigger named `<table>_<suffix>`.
     fn sqlite_trigger(&self, suffix: &str, event: &str, body: &str) -> String {
-        let (_, table) = self.sqlite_table_parts();
+        let (_, table) = self.table_parts();
         format!(
             "CREATE TRIGGER IF NOT EXISTS {} AFTER {event} ON {} BEGIN {body} END",
             self.sqlite_qualified(&format!("{table}_{suffix}")),
@@ -227,7 +230,7 @@ impl FullTextIndex {
     }
 
     /// The attached database the table is named in, if any, and its name.
-    fn sqlite_table_parts(&self) -> (Option<&str>, &str) {
+    fn table_parts(&self) -> (Option<&str>, &str) {
         match self.table.split_once('.') {
             Some((schema, table))
                 if is_safe_identifier_segment(schema) && is_safe_identifier_segment(table) =>
@@ -240,7 +243,7 @@ impl FullTextIndex {
 
     /// `name` quoted, in the table's attached database when it has one.
     fn sqlite_qualified(&self, name: &str) -> String {
-        quote_qualified(DatabaseType::SQLite, self.sqlite_table_parts().0, name)
+        quote_qualified(DatabaseType::SQLite, self.table_parts().0, name)
     }
 
     /// Generate CREATE INDEX for the current database type
@@ -251,7 +254,42 @@ impl FullTextIndex {
             DatabaseType::SQLite => self.to_sqlite_sql(),
         }
     }
+
+    /// The statements that drop the index [`to_sql`](Self::to_sql) creates,
+    /// for a migration's `down` or before indexing other columns. On SQLite
+    /// that is the table's `<table>_fts` and its maintenance triggers,
+    /// whatever columns they index.
+    pub fn to_drop_sql(&self, db_type: DatabaseType) -> Vec<String> {
+        let (schema, table) = self.table_parts();
+        match db_type {
+            // A PostgreSQL index lives in its table's schema.
+            DatabaseType::Postgres => vec![crate::migration::ddl::drop_index(
+                db_type, schema, table, &self.name, true,
+            )],
+            DatabaseType::MySQL | DatabaseType::MariaDB => vec![format!(
+                "DROP INDEX {} ON {}",
+                quote_ident(DatabaseType::MySQL, &self.name),
+                crate::query::db_sql::format_column(DatabaseType::MySQL, &self.table)
+            )],
+            DatabaseType::SQLite => {
+                let mut statements: Vec<String> = SQLITE_TRIGGERS
+                    .iter()
+                    .map(|(suffix, _)| {
+                        let trigger = self.sqlite_qualified(&format!("{table}_{suffix}"));
+                        format!("DROP TRIGGER IF EXISTS {trigger}")
+                    })
+                    .collect();
+                let fts_table = self.sqlite_qualified(&format!("{table}_fts"));
+                statements.push(format!("DROP TABLE IF EXISTS {fts_table}"));
+                statements
+            }
+        }
+    }
 }
+
+/// The suffix of each trigger that keeps an SQLite index current, after the
+/// table's name, and the event it follows.
+const SQLITE_TRIGGERS: [(&str, &str); 3] = [("ai", "INSERT"), ("ad", "DELETE"), ("au", "UPDATE")];
 
 /// Require the `rowid` spelling used by FTS content, triggers, and joins to
 /// identify the actual SQLite row. Other rowid aliases may themselves be

@@ -50,7 +50,7 @@ struct CiSoftDeleteUser {
     #[tideorm(primary_key, auto_increment)]
     id: i64,
     name: String,
-    deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
 }
 
 const CI_USERS_DDL: &str = "CREATE TABLE ci_users (

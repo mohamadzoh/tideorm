@@ -5,6 +5,8 @@ use tideorm::prelude::*;
 
 #[path = "migrations/runner.rs"]
 mod runner;
+#[path = "migrations/sync.rs"]
+mod sync;
 
 #[tokio::test]
 async fn schema_export_ignores_shadow_names_in_other_schemas() {
@@ -24,9 +26,7 @@ async fn schema_export_ignores_shadow_names_in_other_schemas() {
         .await
         .unwrap();
         let file = crate::fixtures::TempFile::new("shadow-export", "sql");
-        tideorm::schema::SchemaWriter::write_schema(&*file)
-            .await
-            .unwrap();
+        SchemaWriter::write_schema(&*file).await.unwrap();
         let sql = std::fs::read_to_string(&*file).unwrap();
         assert!(sql.contains("important_unique"), "{schema}: {sql}");
         assert!(sql.contains("important_trigger"), "{schema}: {sql}");
@@ -209,9 +209,7 @@ async fn sqlite_export_keeps_names_similar_to_reserved_prefix() {
     )
     .await;
     let path = crate::fixtures::TempFile::new("prefix", "sql");
-    tideorm::schema::SchemaWriter::write_schema(&*path)
-        .await
-        .unwrap();
+    SchemaWriter::write_schema(&*path).await.unwrap();
     let script = std::fs::read_to_string(&*path).unwrap();
     let restored = crate::fixtures::memory_database(&script).await;
     restored
@@ -638,7 +636,7 @@ async fn sqlite_drop_column_uses_the_index_owners_schema() {
             .await
             .unwrap();
         }
-        let mut schema = Schema::new(tideorm::config::DatabaseType::SQLite);
+        let mut schema = Schema::new(DatabaseType::SQLite);
         schema
             .alter_table("items", |table| {
                 table.drop_column("code");
@@ -669,7 +667,7 @@ async fn sqlite_drop_column_uses_the_index_owners_schema() {
         schema
             .alter_table("items", |table| {
                 table
-                    .add_column("added", tideorm::migration::ColumnType::Text)
+                    .add_column("added", ColumnType::Text)
                     .nullable()
                     .unique();
                 table.rename_column("added", "renamed");
@@ -700,9 +698,7 @@ async fn write_schema_keeps_what_sqlite_pragmas_leave_out() {
     )
     .await;
     let path = crate::fixtures::TempFile::new("pragmas", "sql");
-    tideorm::schema::SchemaWriter::write_schema(&*path)
-        .await
-        .unwrap();
+    SchemaWriter::write_schema(&*path).await.unwrap();
     let script = std::fs::read_to_string(&*path).unwrap();
     let restored = crate::fixtures::memory_database(&script).await;
 
@@ -749,23 +745,23 @@ async fn write_schema_keeps_what_sqlite_pragmas_leave_out() {
 async fn rolling_back_past_an_unregistered_migration_is_an_error() {
     struct Probe;
     #[tideorm::async_trait::async_trait]
-    impl tideorm::migration::Migration for Probe {
+    impl Migration for Probe {
         fn version(&self) -> &str {
             "001"
         }
         fn name(&self) -> &str {
             "probe"
         }
-        async fn up(&self, _: &mut tideorm::migration::Schema) -> tideorm::Result<()> {
+        async fn up(&self, _: &mut Schema) -> tideorm::Result<()> {
             Ok(())
         }
-        async fn down(&self, _: &mut tideorm::migration::Schema) -> tideorm::Result<()> {
+        async fn down(&self, _: &mut Schema) -> tideorm::Result<()> {
             Ok(())
         }
     }
 
     let _db = crate::fixtures::global_memory_database("").await;
-    let migrator = tideorm::migration::Migrator::new().add(Probe);
+    let migrator = Migrator::new().add(Probe);
     let pending = migrator.status().await.unwrap();
     assert!(!pending[0].applied);
     assert_eq!(pending[0].applied_at, None);
@@ -803,18 +799,15 @@ async fn rolling_back_past_an_unregistered_migration_is_an_error() {
 struct CreatePlayers;
 
 #[tideorm::async_trait::async_trait]
-impl tideorm::migration::Migration for CreatePlayers {
+impl Migration for CreatePlayers {
     fn version(&self) -> &str {
         "001"
     }
     fn name(&self) -> &str {
         "create_players"
     }
-    async fn up(&self, schema: &mut tideorm::migration::Schema) -> tideorm::Result<()> {
-        assert_eq!(
-            schema.database_type(),
-            tideorm::config::DatabaseType::SQLite
-        );
+    async fn up(&self, schema: &mut Schema) -> tideorm::Result<()> {
+        assert_eq!(schema.database_type(), DatabaseType::SQLite);
         assert!(!schema.has_table("teams").await?);
         schema
             .create_table("teams", |t| {
@@ -849,7 +842,7 @@ impl tideorm::migration::Migration for CreatePlayers {
             .drop_index_if_exists("players", "never_created")
             .await
     }
-    async fn down(&self, schema: &mut tideorm::migration::Schema) -> tideorm::Result<()> {
+    async fn down(&self, schema: &mut Schema) -> tideorm::Result<()> {
         schema.drop_table("players").await?;
         schema.drop_table("teams").await
     }
@@ -972,7 +965,7 @@ async fn sqlite_adds_a_column_with_its_foreign_key_and_refuses_the_rest() {
             .await
             .unwrap_err();
         assert!(
-            matches!(error, tideorm::Error::BackendNotSupported { .. }),
+            matches!(error, Error::BackendNotSupported { .. }),
             "{error}"
         );
     }

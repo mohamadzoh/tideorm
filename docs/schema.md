@@ -77,10 +77,7 @@ On an existing table sync only adds:
 - It logs a warning naming the columns the model no longer declares. Remove them with a migration.
 - A new non-`Option` field without a `#[tideorm(default = "..")]` can be added only while the table is empty, since its rows would otherwise hold `NULL`. With rows present, sync fails and names the column. Give the field a default, make it an `Option`, or add it with a migration that fills it in.
 
-SQLite adds columns under its own limits, and sync logs a warning for each:
-
-- It cannot add a `NOT NULL` column without a default at all, so sync adds such a column to an empty table as nullable.
-- It cannot add a column whose default is the current time (`CURRENT_TIMESTAMP`, `CURRENT_DATE`, `CURRENT_TIME`) or a parenthesized expression to an existing table, so sync adds it without the default. A migration that [rebuilds the table](migrations.md#rebuilding-a-sqlite-table) keeps it.
+SQLite adds a column whose default is the current time (`CURRENT_TIMESTAMP`, `CURRENT_DATE`, `CURRENT_TIME`) or a parenthesized expression only to an empty table. To a table with rows, sync adds such a column without the default and logs a warning, or fails for a `NOT NULL` one. A migration that [rebuilds the table](migrations.md#rebuilding-a-sqlite-table) keeps the default.
 
 ### Tables in Another Schema
 

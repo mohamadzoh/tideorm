@@ -395,15 +395,15 @@ struct StampedRow {
     #[tideorm(primary_key, auto_increment)]
     id: i64,
     name: String,
-    created_at: chrono::DateTime<chrono::Utc>,
-    updated_at: chrono::DateTime<chrono::Utc>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
 }
 
 thread_local! {
     static DELETED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-impl tideorm::callbacks::Callbacks for StampedRow {
+impl Callbacks for StampedRow {
     fn after_delete(&self) -> tideorm::Result<()> {
         DELETED.with(|deleted| deleted.set(deleted.get() + 1));
         Ok(())

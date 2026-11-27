@@ -47,7 +47,7 @@ pub(super) async fn stored_row<M: Model>(
 ) -> Result<M> {
     let model = row?.finish_load(connection);
     if explicit_key {
-        crate::internal::advance_key_sequence::<M>(executor, [model.primary_key()]).await?;
+        crate::internal::advance_key_sequence::<M>(executor, std::slice::from_ref(&model)).await?;
     }
     Ok(model)
 }
@@ -89,17 +89,20 @@ where
 
     let connection = writable_connection::<M>(&active)?;
     let executor = connection.executor();
-    let row = connection
-        .invalidating(crate::internal::run_statement(
-            active.update(&executor),
-            || {
-                crate::internal::primary_key_error_context::<M>(
-                    primary_key,
-                    format!("update where {}", M::primary_key_display(primary_key)),
-                )
-            },
-        ))
-        .await;
+    // With no column set the engine only reads the row back, which leaves
+    // every cached read as it was.
+    let writes = active.is_changed();
+    let update = crate::internal::run_statement(active.update(&executor), || {
+        crate::internal::primary_key_error_context::<M>(
+            primary_key,
+            format!("update where {}", M::primary_key_display(primary_key)),
+        )
+    });
+    let row = if writes {
+        connection.invalidating(update).await
+    } else {
+        update.await
+    };
     stored_row::<M>(&connection, &executor, row, false).await
 }
 
@@ -128,7 +131,7 @@ pub async fn __delete_row<M: Model>(model: &M) -> Result<u64> {
         ))
         .await;
     if result.as_ref().is_ok_and(|result| result.rows_affected > 0) {
-        connection.recording(|| super::__forget_dirty_snapshot(model));
+        connection.recording(|| super::dirty_tracking::forget_model(model));
     }
     Ok(result?.rows_affected)
 }

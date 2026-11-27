@@ -26,7 +26,9 @@ impl HavingClause {
             Self::Raw { sql, values } => {
                 sql.hash(hasher);
                 values.len().hash(hasher);
-                values.iter().for_each(|value| value.hash_binding(hasher));
+                for value in values {
+                    value.hash_binding(hasher);
+                }
             }
             Self::Aggregate {
                 aggregate,
@@ -124,7 +126,7 @@ impl<M: Model> QueryBuilder<M> {
                 self.invalidate_query(format!("having(): {}", reason));
                 return self;
             }
-            Ok(value) if crate::query::is_sql_null(value) || crate::query::is_json_null(value) => {
+            Ok(value) if is_sql_null(value) || is_json_null(value) => {
                 if !matches!(condition.operator, "=" | "<>") {
                     self.invalidate_query(
                         "HAVING ordering comparisons cannot use NULL".to_string(),

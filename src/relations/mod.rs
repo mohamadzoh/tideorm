@@ -73,7 +73,9 @@ pub use direct::{BelongsTo, HasMany, HasOne};
 // deliberately absent from the crate root and the prelude — see the matching
 // note in `lib.rs` — so do not "restore" it there for symmetry with the other
 // relation exports.
-pub use eager::{EagerLoadModel, EagerQueryBuilder, RelationPath, RelationTree};
+pub use eager::{
+    EagerLoadModel, EagerQueryBuilder, EagerRelation, Relation, RelationPath, RelationTree,
+};
 
 #[cfg(feature = "fulltext")]
 pub(crate) use helpers::soft_delete_clause;

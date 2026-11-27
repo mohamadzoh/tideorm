@@ -34,7 +34,9 @@ pub(crate) fn identify(connection: &InternalConnection) -> Option<Arc<str>> {
                 options.get_socket(),
                 options.get_host().to_ascii_lowercase(),
                 options.get_port(),
-                options.get_database().unwrap_or(options.get_username())
+                options
+                    .get_database()
+                    .unwrap_or_else(|| options.get_username())
             )
         }
         #[cfg(feature = "mysql")]

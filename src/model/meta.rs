@@ -38,6 +38,13 @@ impl IndexDefinition {
 /// See [`ModelMeta::relation_payload_filters`].
 pub type RelationPayloadFilter = fn(&mut serde_json::Value, &[String]);
 
+/// Where the field a field or column name names sits in `field_names()`. A
+/// field name wins over a column name spelled the same.
+pub(crate) fn field_position<M: ModelMeta>(name: &str) -> Option<usize> {
+    let position = |names: &[&str]| names.iter().position(|candidate| *candidate == name);
+    position(M::field_names()).or_else(|| position(M::column_names()))
+}
+
 /// Metadata trait for model information.
 pub trait ModelMeta: Sized + Send + Sync + Clone + 'static {
     /// The primary key's Rust type: the key field's type, or a tuple of the key
@@ -130,19 +137,7 @@ pub trait ModelMeta: Sized + Send + Sync + Clone + 'static {
     /// which is the key the model serializes under. A field name wins over a
     /// column name that happens to be spelled the same.
     fn canonical_field_name(name: &str) -> Option<&'static str> {
-        if let Some(field_name) = Self::field_names()
-            .iter()
-            .copied()
-            .find(|field| *field == name)
-        {
-            return Some(field_name);
-        }
-
-        Self::field_names()
-            .iter()
-            .copied()
-            .zip(Self::column_names().iter().copied())
-            .find_map(|(field_name, column_name)| (column_name == name).then_some(field_name))
+        field_position::<Self>(name).map(|position| Self::field_names()[position])
     }
 
     /// Split an optionally table-qualified column reference into its qualifier

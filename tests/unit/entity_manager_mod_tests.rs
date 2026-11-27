@@ -281,7 +281,7 @@ fn transaction_scope_is_restored_when_a_polled_future_panics() {
         &owner,
         PanickingFuture {
             owner: owner.clone(),
-            other: other.clone(),
+            other,
             scope_seen: scope_seen.clone(),
             other_in_scope: other_in_scope.clone(),
         },

@@ -11,7 +11,7 @@ cd tide-quickstart
 
 ```toml
 [dependencies]
-tideorm = { version = "0.18.2", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -212,7 +212,7 @@ cargo +1.94.0 run --no-default-features --features sqlite,runtime-tokio --exampl
 DATABASE_URL=postgres://user:password@localhost/database cargo +1.94.0 run --example postgres
 ```
 
-The [tideorm-examples](https://github.com/mohamadzoh/tideorm-examples) repository holds larger end-to-end applications, and `tideorm init` from the [TideORM CLI](https://github.com/mohamadzoh/tideorm-cli) scaffolds a project with models, migrations and seeders already wired up.
+The [tideorm-examples](https://github.com/mohamadzoh/tideorm-examples) repository has a runnable example of each feature (`cargo run --example crud`), and `tideorm init` from the [TideORM CLI](https://github.com/mohamadzoh/tideorm-cli) scaffolds a project with models, migrations and seeders already wired up.
 
 ## Where Next
 

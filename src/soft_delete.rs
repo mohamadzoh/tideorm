@@ -82,6 +82,9 @@ pub trait SoftDelete: Model {
 
     /// Clear the soft-delete timestamp and persist the restored record.
     async fn restore(mut self) -> Result<Self> {
+        // Written even when this copy's baseline already holds no stamp: the
+        // row may have been deleted since it was read.
+        self.forget_baseline();
         self.set_deleted_at(None);
         self.update().await
     }

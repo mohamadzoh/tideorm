@@ -28,7 +28,7 @@ struct SyncPost {
 /// Set to hold the next save of a `SyncUser` until told to go on.
 static PAUSE: Pause = Pause::new();
 
-impl tideorm::callbacks::Callbacks for SyncUser {
+impl Callbacks for SyncUser {
     fn before_save(&mut self) -> tideorm::Result<()> {
         PAUSE.wait();
         Ok(())
@@ -222,7 +222,7 @@ async fn a_rolled_back_flush_leaves_the_relations_to_flush_again() {
     let rolled_back = db
         .transaction(async move |_| {
             flushing.flush().await?;
-            Err::<(), _>(tideorm::Error::query("roll back"))
+            Err::<(), _>(Error::query("roll back"))
         })
         .await;
     assert!(rolled_back.is_err());
@@ -265,7 +265,7 @@ async fn another_databases_rollback_leaves_the_managers_work() {
             saving.save(&user).await?;
             let handle = saving.find_managed::<SyncPost>(1).await?;
             *keep.lock().unwrap() = handle;
-            Err::<(), _>(tideorm::Error::query("roll back"))
+            Err::<(), _>(Error::query("roll back"))
         })
         .await;
     assert!(rolled_back.is_err());
@@ -273,7 +273,7 @@ async fn another_databases_rollback_leaves_the_managers_work() {
     let user = manager.find::<SyncUser>(1).await.unwrap().unwrap();
     assert_eq!(user.name, "saved");
     let post = found.lock().unwrap().take().unwrap();
-    assert_eq!(post.state(), tideorm::entity_manager::EntityState::Managed);
+    assert_eq!(post.state(), EntityState::Managed);
     post.edit(|post| post.title = "edited".into());
     manager.flush().await.unwrap();
     assert_eq!(titles(&db).await, ["edited", "p2"]);

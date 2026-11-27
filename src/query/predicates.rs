@@ -123,7 +123,7 @@ impl<M: Model> QueryBuilder<M> {
         related_table: &str,
         foreign_key: &str,
         local_key: &str,
-        condition: Option<(&str, std::result::Result<crate::DbValue, String>)>,
+        condition: Option<(&str, Result<crate::DbValue, String>)>,
     ) -> Self {
         let condition = match condition {
             Some((column, Ok(value))) => Some((column, value)),
@@ -492,7 +492,7 @@ impl<M: Model> QueryBuilder<M> {
 
 impl<M: Model> crate::columns::ConditionOwner for QueryBuilder<M> {
     fn own_table() -> Option<(&'static str, Option<&'static str>)> {
-        crate::columns::model_table::<M>()
+        Some(crate::columns::model_table::<M>())
     }
 }
 

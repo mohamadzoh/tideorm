@@ -266,15 +266,12 @@ fn concurrent_first_uses_of_a_field_key_share_one_derivation() {
 #[test]
 fn sealed_payloads_open_only_under_the_same_key_and_aad() {
     let key = [7_u8; 32];
-    let sealed = super::seal(&key, b"secret", b"aad").expect("sealing should succeed");
+    let sealed = seal(&key, b"secret", b"aad").expect("sealing should succeed");
 
-    assert_eq!(
-        super::open(&key, &sealed, b"aad").as_deref(),
-        Some(&b"secret"[..])
-    );
-    assert_eq!(super::open(&[8_u8; 32], &sealed, b"aad"), None);
-    assert_eq!(super::open(&key, &sealed, b"other"), None);
-    assert_eq!(super::open(&key, &sealed[..24], b"aad"), None);
+    assert_eq!(open(&key, &sealed, b"aad").as_deref(), Some(&b"secret"[..]));
+    assert_eq!(open(&[8_u8; 32], &sealed, b"aad"), None);
+    assert_eq!(open(&key, &sealed, b"other"), None);
+    assert_eq!(open(&key, &sealed[..24], b"aad"), None);
 }
 
 /// An empty key, what an unset environment variable read with

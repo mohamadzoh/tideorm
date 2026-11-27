@@ -48,7 +48,7 @@ impl QueryExecutor {
 
         let pk_columns = M::primary_key_columns();
         if !pk_columns.is_empty() {
-            for pk_col in pk_columns {
+            for &pk_col in pk_columns {
                 select = select.order_by_desc(pk_col);
             }
             query_label = format!("last(order_by={} desc)", M::primary_key_names().join(", "));
@@ -128,7 +128,7 @@ impl QueryExecutor {
         )?;
         let total = Self::count::<M>().await?;
         let mut select = scoped_find::<M>().limit(per_page).offset(offset);
-        for pk_col in M::primary_key_columns() {
+        for &pk_col in M::primary_key_columns() {
             select = select.order_by_asc(pk_col);
         }
         let connection = crate::database::__current_connection()?;

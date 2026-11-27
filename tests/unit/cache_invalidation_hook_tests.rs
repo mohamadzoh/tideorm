@@ -17,7 +17,7 @@ fn the_hook_hears_each_invalidation_but_not_a_single_key() {
     cache.set("one", &1, None, "users").unwrap();
     assert!(cache.invalidate("one"));
     cache.invalidate_model("Users");
-    cache.invalidate_database("postgres:db".into());
+    cache.invalidate_database(&"postgres:db".into());
     cache.clear();
     assert_eq!(
         *events.lock(),

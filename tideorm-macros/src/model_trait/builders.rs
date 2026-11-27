@@ -19,17 +19,12 @@ pub(super) fn build_primary_key_value_impl(ctx: &BuildContext) -> TokenStream2 {
 
 /// The key values bind through `bindable_value`, so a `u64` key past `i64::MAX`
 /// matches nothing instead of panicking the SQLite and PostgreSQL drivers.
-pub(super) fn build_primary_key_condition_impl(ctx: &BuildContext) -> TokenStream2 {
-    let internal_entity_mod = &ctx.internal_entity_mod;
+pub(super) fn build_primary_key_values_impl(ctx: &BuildContext) -> TokenStream2 {
     let (bind, components) = ctx.primary_key_components();
-    let pk_column_variants = &ctx.pk_column_variants;
 
     quote! {
-        use ::tideorm::orm::ColumnTrait;
         #bind
-        ::tideorm::orm::Condition::all()
-            #(.add(#internal_entity_mod::Column::#pk_column_variants
-                .eq(::tideorm::internal::bindable_value(#components.clone()))))*
+        vec![#(::tideorm::internal::bindable_value(#components.clone())),*]
     }
 }
 
@@ -69,11 +64,18 @@ struct Reads {
     clock: bool,
     /// Whether the auto-increment key is still the unsaved default.
     key_is_new: bool,
+    /// Which columns an UPDATE writes.
+    update_columns: bool,
 }
 
 /// The variable holding whether an INSERT's auto-increment key is new.
 fn key_is_new_ident() -> Ident {
     format_ident!("__tideorm_key_is_new")
+}
+
+/// The variable holding which columns an UPDATE writes.
+fn update_columns_ident() -> Ident {
+    format_ident!("__tideorm_update")
 }
 
 /// The bindings and the `field: value` initializers of an INSERT or UPDATE
@@ -90,7 +92,11 @@ pub(super) fn write_conversion(
         let key_is_new = key_is_new_ident();
         quote!(let #key_is_new = <Self as ::tideorm::model::Model>::is_new(&self);)
     });
-    (quote!(#clock #key_is_new), initializers)
+    let update_columns = reads.update_columns.then(|| {
+        let update = update_columns_ident();
+        quote!(let #update = ::tideorm::model::__update_columns(&self);)
+    });
+    (quote!(#clock #key_is_new #update_columns), initializers)
 }
 
 /// The `field: value` initializers of one conversion, one per persisted column.
@@ -104,9 +110,10 @@ fn initializers(
 ) -> Vec<TokenStream2> {
     ctx.db_fields
         .iter()
-        .map(|field| {
+        .enumerate()
+        .map(|(position, field)| {
             let ident = field.ident();
-            let value = column_value(ctx, field, conversion, reads);
+            let value = column_value(ctx, field, position, conversion, reads);
             quote!(#ident: #value)
         })
         .collect()
@@ -115,6 +122,7 @@ fn initializers(
 fn column_value(
     ctx: &BuildContext,
     field: &ModelField,
+    position: usize,
     conversion: Conversion,
     reads: &mut Reads,
 ) -> TokenStream2 {
@@ -138,16 +146,22 @@ fn column_value(
                 set_value(field, encrypted)
             }
         }
+        // Only the columns that changed are written, and `updated_at` only
+        // when one did; without a baseline every column is.
         Conversion::Update => {
+            let update = update_columns_ident();
             if field.primary_key {
                 quote!(ActiveValue::Unchanged(self.#ident))
             } else if let Some(now) = auto_updated_at_value(field) {
                 reads.clock = true;
-                quote!(ActiveValue::Set(#now))
+                reads.update_columns = true;
+                quote!(if #update.writes_any() { ActiveValue::Set(#now) } else { ActiveValue::NotSet })
             } else if is_managed_created_at(field) {
                 quote!(ActiveValue::NotSet)
             } else {
-                set_value(field, encrypted)
+                reads.update_columns = true;
+                let value = set_value(field, encrypted);
+                quote!(if #update.writes(#position) { #value } else { ActiveValue::NotSet })
             }
         }
     }

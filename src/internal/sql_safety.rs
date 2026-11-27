@@ -97,7 +97,7 @@ fn bracket_holds_quote(sql: &str) -> bool {
         .any(|ch| matches!(ch, '\'' | '"' | '`'))
 }
 
-pub(crate) fn validate_raw_sql_fragment(kind: &str, sql: &str) -> std::result::Result<(), String> {
+pub(crate) fn validate_raw_sql_fragment(kind: &str, sql: &str) -> Result<(), String> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
         return Err(format!("unsafe {}: SQL fragment cannot be empty", kind));
@@ -200,8 +200,8 @@ enum SqlToken {
 fn scan_sql_tokens(
     sql: &str,
     kind: &str,
-    mut visit: impl FnMut(SqlToken) -> std::result::Result<(), String>,
-) -> std::result::Result<(), String> {
+    mut visit: impl FnMut(SqlToken) -> Result<(), String>,
+) -> Result<(), String> {
     let mut paren_depth = 0usize;
     let mut number_end = 0;
 
@@ -253,10 +253,7 @@ fn scan_sql_tokens(
 
 /// The lowercased words of `sql` outside any parentheses, each with whether a
 /// `(` follows it.
-fn collect_top_level_sql_words(
-    sql: &str,
-    kind: &str,
-) -> std::result::Result<Vec<(String, bool)>, String> {
+fn collect_top_level_sql_words(sql: &str, kind: &str) -> Result<Vec<(String, bool)>, String> {
     let mut words = Vec::new();
     scan_sql_tokens(sql, kind, |token| {
         if let SqlToken::Word {
@@ -296,15 +293,12 @@ fn is_forbidden_top_level_subquery_keyword(token: &str) -> bool {
     )
 }
 
-fn validate_subquery_sql_with_mode(
-    sql: &str,
-    allow_top_level_set_ops: bool,
-) -> std::result::Result<(), String> {
+fn validate_subquery_sql_with_mode(sql: &str, allow_top_level_set_ops: bool) -> Result<(), String> {
     validate_raw_sql_fragment("subquery", sql)?;
 
     let top_level_words = collect_top_level_sql_words(sql, "subquery")?;
     let first_word = top_level_words.first().map(|(word, _)| word.as_str());
-    let starts_like_subquery = matches!(first_word, Some("select") | Some("with"));
+    let starts_like_subquery = matches!(first_word, Some("select" | "with"));
 
     if !starts_like_subquery {
         return Err(
@@ -375,26 +369,23 @@ fn is_forbidden_having_keyword(token: &str) -> bool {
     )
 }
 
-pub(crate) fn validate_having_sql_fragment(
-    kind: &str,
-    sql: &str,
-) -> std::result::Result<(), String> {
+pub(crate) fn validate_having_sql_fragment(kind: &str, sql: &str) -> Result<(), String> {
     validate_raw_sql_fragment(kind, sql)?;
 
     scan_sql_tokens(sql, kind, |token| match token {
-        // `LEFT(name, 1)` and `RIGHT(..)` are string functions, not joins.
-        SqlToken::Word {
-            ref text,
-            called: true,
-            ..
-        } if matches!(text.to_ascii_lowercase().as_str(), "left" | "right") => Ok(()),
-        SqlToken::Word { text, .. } if is_forbidden_having_keyword(&text.to_ascii_lowercase()) => {
-            Err(format!(
-                "unsafe {}: keyword '{}' is not allowed in raw HAVING clauses",
-                kind, text
-            ))
+        SqlToken::Word { text, called, .. } => {
+            let word = text.to_ascii_lowercase();
+            // `LEFT(name, 1)` and `RIGHT(..)` are string functions, not joins.
+            let function = called && matches!(word.as_str(), "left" | "right");
+            if is_forbidden_having_keyword(&word) && !function {
+                Err(format!(
+                    "unsafe {}: keyword '{}' is not allowed in raw HAVING clauses",
+                    kind, text
+                ))
+            } else {
+                Ok(())
+            }
         }
-        SqlToken::Word { .. } => Ok(()),
         // `#` is deliberately absent: it introduces a line comment on
         // MySQL/MariaDB and is rejected by `validate_raw_sql_fragment` above.
         SqlToken::Symbol(
@@ -408,15 +399,15 @@ pub(crate) fn validate_having_sql_fragment(
     })
 }
 
-pub(crate) fn validate_subquery_sql(sql: &str) -> std::result::Result<(), String> {
+pub(crate) fn validate_subquery_sql(sql: &str) -> Result<(), String> {
     validate_subquery_sql_with_mode(sql, false)
 }
 
-pub(crate) fn validate_compound_subquery_sql(sql: &str) -> std::result::Result<(), String> {
+pub(crate) fn validate_compound_subquery_sql(sql: &str) -> Result<(), String> {
     validate_subquery_sql_with_mode(sql, true)
 }
 
-pub(crate) fn validate_identifier(kind: &str, value: &str) -> std::result::Result<(), String> {
+pub(crate) fn validate_identifier(kind: &str, value: &str) -> Result<(), String> {
     if !value.is_empty() && is_safe_identifier_segment(value) {
         return Ok(());
     }
@@ -427,10 +418,7 @@ pub(crate) fn validate_identifier(kind: &str, value: &str) -> std::result::Resul
     ))
 }
 
-pub(crate) fn validate_identifier_reference(
-    kind: &str,
-    value: &str,
-) -> std::result::Result<(), String> {
+pub(crate) fn validate_identifier_reference(kind: &str, value: &str) -> Result<(), String> {
     let parts: Vec<&str> = value.split('.').collect();
     if !parts.is_empty()
         && parts.len() <= 3
@@ -447,7 +435,7 @@ pub(crate) fn validate_identifier_reference(
     ))
 }
 
-pub(crate) fn validate_join_column(value: &str) -> std::result::Result<(), String> {
+pub(crate) fn validate_join_column(value: &str) -> Result<(), String> {
     let parts: Vec<&str> = value.split('.').collect();
     if parts.len() == 2 && parts.iter().all(|part| is_safe_identifier_segment(part)) {
         return Ok(());

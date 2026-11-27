@@ -92,7 +92,7 @@ impl AlterTableBuilder {
 
     /// The error for what SQLite's `ALTER TABLE` cannot do, with what to do
     /// instead besides rebuilding the table.
-    fn sqlite_cannot(&self, what: String, alternative: &str) -> Error {
+    fn sqlite_cannot(&self, what: &str, alternative: &str) -> Error {
         Error::backend_not_supported(
             format!(
                 "SQLite cannot {what} on table '{}'. Instead, {alternative}rebuild the table in \
@@ -175,7 +175,7 @@ impl AlterTableBuilder {
             AlterOperation::AddForeignKey(key) => {
                 if db_type == DatabaseType::SQLite {
                     return Err(self.sqlite_cannot(
-                        format!("add foreign key '{}'", key.name(self.table())),
+                        &format!("add foreign key '{}'", key.name(self.table())),
                         "add the key with a new column (`add_column(..).references(..)`) or ",
                     ));
                 }
@@ -197,7 +197,7 @@ impl AlterTableBuilder {
                     quote_ident(db_type, name)
                 ),
                 DatabaseType::SQLite => {
-                    return Err(self.sqlite_cannot(format!("drop foreign key '{name}'"), ""));
+                    return Err(self.sqlite_cannot(&format!("drop foreign key '{name}'"), ""));
                 }
             },
         };
@@ -284,7 +284,7 @@ impl AlterTableBuilder {
             // as applied while the column keeps its old definition.
             DatabaseType::SQLite => {
                 return Err(self.sqlite_cannot(
-                    format!("change the type, nullability or default of column '{name}'"),
+                    &format!("change the type, nullability or default of column '{name}'"),
                     "",
                 ));
             }

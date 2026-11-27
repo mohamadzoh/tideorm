@@ -382,46 +382,46 @@ async fn add_missing_column(
 ) -> Result<()> {
     let mut column = ColumnDefinition::new(&col.name, keyed_column_type(model, col, backend));
     column.default = col.default.clone();
-
-    if backend == DatabaseType::SQLite
+    let required = !col.nullable && !col.auto_increment;
+    // SQLite adds a column with a default it cannot compute for the rows
+    // already there (the current time, an expression) only to an empty table.
+    let computed_default = backend == DatabaseType::SQLite
         && col
             .default
             .as_deref()
-            .is_some_and(|default| !ddl::sqlite_can_add_with_default(default))
+            .is_some_and(|default| !ddl::sqlite_can_add_with_default(default));
+
+    if (computed_default || required && col.default.is_none())
+        && table_has_rows(conn, model, backend).await?
     {
-        tide_warn!(
-            "SQLite cannot add column '{}' to table '{}' with its default {}; \
-             adding it without one. Use a migration that rebuilds the table to \
-             keep the default.",
-            col.name,
-            model.table_name,
-            col.default.as_deref().unwrap_or_default()
-        );
-        column.default = None;
-    }
-    if !col.nullable && !col.auto_increment {
-        if column.default.is_some() {
-            column.nullable = false;
-        } else if table_has_rows(conn, model, backend).await? {
+        if required {
             // Added as nullable, its rows would hold NULL, which the model's
             // field cannot read.
+            let missing = if computed_default {
+                "SQLite cannot fill them with its default"
+            } else {
+                "there is no value for it"
+            };
             return Err(Error::configuration(format!(
-                "Sync cannot add the NOT NULL column '{}' to table '{}', which has rows \
-                 and no value for it. Give the field a default (#[tideorm(default = \"..\")]), \
-                 make it an Option, or add it with a migration that fills it in.",
+                "Sync cannot add the NOT NULL column '{}' to table '{}', which has rows, and \
+                 {missing}. Give the field a default (#[tideorm(default = \"..\")]), make it \
+                 an Option, or add it with a migration that fills it in.",
                 col.name, model.table_name
             ))
             .with_context(ErrorContext::new().table(model.table_name.as_str())));
-        } else if backend == DatabaseType::SQLite {
-            tide_warn!(
-                "SQLite adds a NOT NULL column only with a default; adding '{}' to the \
-                 empty table '{}' as nullable. Use a migration to keep the constraint.",
-                col.name,
-                model.table_name
-            );
-        } else {
-            column.nullable = false;
         }
+        tide_warn!(
+            "SQLite cannot add column '{}' with its default {} to table '{}', which has \
+             rows; adding it without one. Use a migration that rebuilds the table to \
+             keep the default.",
+            col.name,
+            col.default.as_deref().unwrap_or_default(),
+            model.table_name
+        );
+        column.default = None;
+    }
+    if required {
+        column.nullable = false;
     }
 
     let sql = ddl::add_column(backend, &table_reference(model, backend), &column);

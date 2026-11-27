@@ -110,7 +110,7 @@ fn column_checks(ctx: &BuildContext) -> Vec<TokenStream2> {
         let max = max as usize;
         checks.push(fail_on(
             ctx.struct_name.span(),
-            quote!(::tideorm::rules::__check_json_columns(#name, &[#(#kinds),*], #max)),
+            &quote!(::tideorm::rules::__check_json_columns(#name, &[#(#kinds),*], #max)),
         ));
     }
     for field in &ctx.db_fields {
@@ -119,14 +119,14 @@ fn column_checks(ctx: &BuildContext) -> Vec<TokenStream2> {
         if limits.forbid_float_columns {
             checks.push(fail_on(
                 field.ident().span(),
-                quote!(::tideorm::rules::__check_float_column(#name, #column, #kind)),
+                &quote!(::tideorm::rules::__check_float_column(#name, #column, #kind)),
             ));
         }
         if field.primary_key && !limits.primary_key_types.is_empty() {
             let allowed = &limits.primary_key_types;
             checks.push(fail_on(
                 field.ident().span(),
-                quote!(::tideorm::rules::__check_key_type(#name, #column, #kind, &[#(#allowed),*])),
+                &quote!(::tideorm::rules::__check_key_type(#name, #column, #kind, &[#(#allowed),*])),
             ));
         }
     }
@@ -143,21 +143,21 @@ fn relation_checks(ctx: &BuildContext) -> Vec<TokenStream2> {
     if limits.forbid_relation_cycles {
         checks.push(fail_on(
             model,
-            quote!(::tideorm::rules::__check_relation_cycles(<#struct_name>::__rules_node())),
+            &quote!(::tideorm::rules::__check_relation_cycles(<#struct_name>::__rules_node())),
         ));
     }
     if let Some(max) = limits.max_relation_depth {
         let max = max as usize;
         checks.push(fail_on(
             model,
-            quote!(::tideorm::rules::__check_relation_depth(<#struct_name>::__rules_node(), #max)),
+            &quote!(::tideorm::rules::__check_relation_depth(<#struct_name>::__rules_node(), #max)),
         ));
     }
     for field in &ctx.relation_fields {
         for (holder, column) in foreign_keys(ctx, field) {
             checks.push(fail_on(
                 field.ident().span(),
-                quote!(::tideorm::rules::__check_foreign_key(<#holder>::__rules_node(), #column)),
+                &quote!(::tideorm::rules::__check_foreign_key(<#holder>::__rules_node(), #column)),
             ));
         }
     }
@@ -166,7 +166,7 @@ fn relation_checks(ctx: &BuildContext) -> Vec<TokenStream2> {
 
 /// A `const` running `check`, which panics at `span` with the message of the
 /// rule `check` finds broken: in a `const` a panic is a compile error.
-fn fail_on(span: Span, check: TokenStream2) -> TokenStream2 {
+fn fail_on(span: Span, check: &TokenStream2) -> TokenStream2 {
     quote_spanned! {span=>
         const _: () = if let ::core::option::Option::Some(broken) = #check {
             ::core::panic!("{}", broken.as_str())

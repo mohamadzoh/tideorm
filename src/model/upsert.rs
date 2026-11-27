@@ -72,7 +72,7 @@ where
     // conflict on the key needs the key in the insert as well, and any other
     // conflict leaves an auto-increment key to the database.
     if auto_increment {
-        for key in M::primary_key_columns() {
+        for &key in M::primary_key_columns() {
             if include_pk {
                 active.set(key, lookup.get(key));
             } else {
@@ -220,8 +220,7 @@ where
             let connection = crate::database::__current_connection()?;
             validate_mysql_conflict_target::<M>(&connection, &conflict_columns).await?;
             let conflicts_on_null = conflict_columns.iter().any(|column| {
-                let value = lookup.get(*column);
-                value == value.as_null()
+                crate::query::is_sql_null(&lookup.get(*column))
             });
             let existing = if conflicts_on_null {
                 None
@@ -232,10 +231,19 @@ where
                         finder.filter(column.eq(lookup.get(*column)))
                     })
                     .lock_exclusive();
-                crate::internal::run_statement(finder.all(&connection.executor()), &error_context)
-                    .await?
-                    .into_iter()
-                    .next()
+                let mut rows =
+                    crate::internal::run_statement(finder.all(&connection.executor()), &error_context)
+                        .await?;
+                // The target was checked unique, but a key dropped since lets
+                // several rows match; updating one of them would be a guess.
+                if rows.len() > 1 {
+                    return Err(Error::query(format!(
+                        "upsert conflict columns match {} rows of {}; they no longer form a unique key",
+                        rows.len(),
+                        M::table_name()
+                    )));
+                }
+                rows.pop()
             };
 
             let Some(row) = existing else {
@@ -259,7 +267,8 @@ where
 
 /// MySQL's emulation must have the same full unique-key target as ON
 /// CONFLICT: a unique index whose key parts are the conflict columns, whole.
-/// A target found valid is remembered per pool, since only DDL changes it.
+/// A target found valid is remembered per pool; were its key dropped later,
+/// [`upsert_mysql`] refuses a conflict that matches several rows.
 async fn validate_mysql_conflict_target<M: Model>(
     connection: &crate::database::ConnectionRef,
     columns: &[<M::Entity as EntityTrait>::Column],
@@ -267,8 +276,6 @@ async fn validate_mysql_conflict_target<M: Model>(
     use crate::orm::sql_builder::Iden;
     use std::collections::{BTreeSet, HashSet};
     type Target = (u64, Option<&'static str>, &'static str, BTreeSet<String>);
-    // shortcut: a unique key dropped while the process runs goes unnoticed
-    // until it restarts; key the entries by a schema version if that matters.
     static VALID: std::sync::LazyLock<parking_lot::Mutex<HashSet<Target>>> =
         std::sync::LazyLock::new(Default::default);
 

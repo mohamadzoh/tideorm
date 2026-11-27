@@ -21,13 +21,13 @@ impl Seed for Step {
     }
     async fn run(&self, _db: &Database) -> tideorm::Result<()> {
         match self.1 {
-            Refuses::Run => Err(tideorm::Error::query("refused to run")),
+            Refuses::Run => Err(Error::query("refused to run")),
             _ => Ok(()),
         }
     }
     async fn rollback(&self, _db: &Database) -> tideorm::Result<()> {
         match self.1 {
-            Refuses::Rollback => Err(tideorm::Error::query("refused to roll back")),
+            Refuses::Rollback => Err(Error::query("refused to roll back")),
             _ => Ok(()),
         }
     }
@@ -74,7 +74,7 @@ async fn a_failed_seed_batch_reports_the_seeds_done_before_it() {
 
     let failure = seeder.rollback_steps(5).await.unwrap_err();
     assert!(failure.result.rolled_back.is_empty());
-    let error: tideorm::Error = failure.into();
+    let error: Error = failure.into();
     assert!(
         error.to_string().contains("refused to roll back"),
         "{error}"

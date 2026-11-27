@@ -424,7 +424,7 @@ mod stored {
                 .expect("reading the stored row should succeed")[0]["pin"],
         );
 
-        for (field, value) in [("pin", crate::DbValue::from("4321")), ("address", 5.into())] {
+        for (field, value) in [("pin", DbValue::from("4321")), ("address", 5.into())] {
             let refused = EncryptedProfile::update_all()
                 .set(field, value)
                 .where_eq("id", created.id)

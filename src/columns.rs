@@ -376,9 +376,8 @@ pub(crate) fn unqualified_own_column(
 
 /// The table, with its schema, of model `M`: what a builder of `M` passes to
 /// [`column_reference`] as its own.
-pub(crate) fn model_table<M: crate::model::ModelMeta>()
--> Option<(&'static str, Option<&'static str>)> {
-    Some((M::table_name(), M::schema_name()))
+pub(crate) fn model_table<M: crate::model::ModelMeta>() -> (&'static str, Option<&'static str>) {
+    (M::table_name(), M::schema_name())
 }
 
 /// The builders whose `where_*` methods [`column_reference`] qualifies for.

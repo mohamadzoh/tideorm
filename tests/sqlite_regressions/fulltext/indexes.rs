@@ -237,3 +237,41 @@ async fn proximity_counts_positions_as_the_other_backends_do() {
         assert_eq!(found, expected, "Proximity({distance})");
     }
 }
+
+#[tideorm::model(table = "reindexed_articles")]
+struct ReindexedArticle {
+    #[tideorm(primary_key)]
+    id: i64,
+    title: String,
+    body: String,
+}
+
+/// An index over other columns is refused while the old one stands, and
+/// replaces it once `to_drop_sql` has dropped it, indexing the rows there.
+#[tokio::test]
+async fn an_index_over_other_columns_replaces_the_dropped_one() {
+    let db = global_memory_database(
+        "CREATE TABLE reindexed_articles(id INTEGER PRIMARY KEY, title TEXT, body TEXT); \
+         INSERT INTO reindexed_articles VALUES(1, 'alpha', 'beta')",
+    )
+    .await;
+    let title = FullTextIndex::new("reindexed_search", "reindexed_articles", ["title"]);
+    let both = FullTextIndex::new("reindexed_search", "reindexed_articles", ["title", "body"]);
+    install(&db, &title).await.unwrap();
+    assert!(install(&db, &both).await.is_err());
+
+    for sql in title.to_drop_sql(DatabaseType::SQLite) {
+        db.exec_raw(&sql).await.unwrap();
+    }
+    install(&db, &both).await.unwrap();
+    db.exec_raw("INSERT INTO reindexed_articles VALUES(2, 'gamma', 'delta')")
+        .await
+        .unwrap();
+    for word in ["alpha", "beta", "delta"] {
+        let found = ReindexedArticle::search(["title", "body"], word)
+            .count()
+            .await
+            .unwrap();
+        assert_eq!(found, 1, "{word}");
+    }
+}

@@ -625,7 +625,6 @@ fn test_build_select_sql_with_params_quotes_reserved_identifiers() {
         .limit(5);
 
     let (postgres_sql, postgres_params) = query
-        .clone()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert_eq!(
@@ -651,7 +650,6 @@ fn test_build_select_sql_with_params_uses_escape_clause_for_typed_literal_like_h
     let pattern = vec![Value::String(Some(r"%100!%!_\done%".to_string()))];
 
     let (postgres_sql, postgres_params) = query
-        .clone()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(
@@ -662,7 +660,6 @@ fn test_build_select_sql_with_params_uses_escape_clause_for_typed_literal_like_h
 
     // SQLite tests the literal itself, unescaped, where `LIKE` stops at a NUL.
     let (sqlite_sql, sqlite_params) = query
-        .clone()
         .build_select_sql_with_params_for_db(DatabaseType::SQLite)
         .unwrap();
     assert!(
@@ -978,7 +975,7 @@ fn test_count_and_exists_ignore_an_ordering_they_do_not_render() {
         .select(vec!["name"])
         .distinct()
         .order_desc("id");
-    assert!(query.clone().ensure_query_is_valid().is_err());
+    assert!(query.ensure_query_is_valid().is_err());
     assert!(query.discarding_order().ensure_query_is_valid().is_ok());
 }
 

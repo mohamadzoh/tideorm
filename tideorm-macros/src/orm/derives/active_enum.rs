@@ -2,7 +2,7 @@ use super::case_style::CaseStyle;
 use crate::case::to_pascal_case;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
-use syn::{Expr, Lit, LitInt, LitStr, UnOp, parse};
+use syn::{Expr, Lit, LitInt, LitStr, UnOp};
 
 mod value;
 
@@ -226,13 +226,13 @@ impl ActiveEnum {
                             }));
                         }
                     }
-                    //rust doesn't provide negative variants in enums as a single LitInt, this workarounds that
+                    // A negative discriminant is a `-` before the literal, not one literal.
                     Some((_, Expr::Unary(exprnlit))) => {
                         if let UnOp::Neg(_) = exprnlit.op {
                             if let Expr::Lit(exprlit) = *exprnlit.expr {
                                 if let Lit::Int(litint) = exprlit.lit {
-                                    let negative_token = quote! { -#litint };
-                                    let litint = parse(negative_token.into()).unwrap();
+                                    let litint =
+                                        syn::parse2(quote!(-#litint)).map_err(Error::Syn)?;
 
                                     is_int = true;
                                     num_value = Some(litint);

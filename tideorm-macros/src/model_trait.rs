@@ -13,7 +13,7 @@ mod model_trait_impl;
 mod soft_delete;
 
 use builders::*;
-use eager_loader::generate_eager_loader_impl;
+use eager_loader::{generate_eager_loader_impl, generate_typed_relations};
 use entity_manager_support::generate_entity_manager_support_impl;
 use helper_methods::generate_helper_methods_impl;
 use internal_model::generate_internal_model_impl;
@@ -35,6 +35,7 @@ pub(crate) fn generate_model_support(ctx: &BuildContext) -> TokenStream2 {
     let model_trait_impl = generate_model_trait_impl(ctx);
     let soft_delete_impl = generate_soft_delete_impl(ctx);
     let eager_loader_impl = generate_eager_loader_impl(ctx);
+    let typed_relations = generate_typed_relations(ctx);
     let entity_manager_support_impl = generate_entity_manager_support_impl(ctx);
     quote! {
         #encrypted_feature_assert
@@ -43,6 +44,7 @@ pub(crate) fn generate_model_support(ctx: &BuildContext) -> TokenStream2 {
         #model_trait_impl
         #soft_delete_impl
         #eager_loader_impl
+        #typed_relations
         #entity_manager_support_impl
     }
 }

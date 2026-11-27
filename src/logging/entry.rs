@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -210,10 +210,10 @@ impl QueryLogEntry {
     pub fn format_console(&self) -> String {
         let mut output = super::format::format_summary(self);
 
-        output.push_str(&format!("\n  SQL: {}", self.sql));
+        let _ = write!(output, "\n  SQL: {}", self.sql);
 
         if !self.params.is_empty() {
-            output.push_str(&format!("\n  Params: {:?}", self.params));
+            let _ = write!(output, "\n  Params: {:?}", self.params);
         }
 
         output

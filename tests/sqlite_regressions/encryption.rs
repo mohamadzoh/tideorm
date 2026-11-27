@@ -17,5 +17,8 @@ mod self_joins_and_windows;
 #[path = "encryption/unions.rs"]
 mod unions;
 
+#[path = "encryption/updates.rs"]
+mod updates;
+
 #[path = "encryption/wildcards_and_aliases.rs"]
 mod wildcards_and_aliases;

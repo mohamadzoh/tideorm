@@ -144,7 +144,7 @@ impl Clauses {
             self.offset_value = other.offset_value;
         }
         if other.select_columns.is_some() {
-            self.select_columns = other.select_columns.clone();
+            self.select_columns.clone_from(&other.select_columns);
         }
 
         // The DISTINCT sentinel is a flag rather than an expression, so a
@@ -174,17 +174,18 @@ impl Clauses {
         self.ctes.extend_from_slice(&other.ctes);
 
         if other.cache_options.is_some() {
-            self.cache_options = other.cache_options.clone();
+            self.cache_options.clone_from(&other.cache_options);
         }
         if other.cache_key.is_some() {
-            self.cache_key = other.cache_key.clone();
+            self.cache_key.clone_from(&other.cache_key);
         }
 
         if self.invalid_query_reason.is_none() {
-            self.invalid_query_reason = other.invalid_query_reason.clone();
+            self.invalid_query_reason
+                .clone_from(&other.invalid_query_reason);
         }
         if self.invalid_page.is_none() {
-            self.invalid_page = other.invalid_page.clone();
+            self.invalid_page.clone_from(&other.invalid_page);
         }
 
         if other.only_trashed {

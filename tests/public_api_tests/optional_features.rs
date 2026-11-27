@@ -226,7 +226,7 @@ mod translations_extended_tests {
             .unwrap();
 
         let json = product.to_translated_json_in("ar");
-        let mut opts = std::collections::HashMap::new();
+        let mut opts = HashMap::new();
         opts.insert("language".to_string(), "ar".to_string());
         assert_eq!(json, product.to_translated_json(Some(opts)));
 

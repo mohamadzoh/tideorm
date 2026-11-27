@@ -309,7 +309,7 @@ fn exact_numeric_bounds_preserve_fractional_and_scientific_precision() {
         ("1e1000", "9e999", std::cmp::Ordering::Greater),
     ] {
         assert_eq!(
-            super::compare_decimal_text(left, right),
+            compare_decimal_text(left, right),
             Some(expected),
             "{left} vs {right}"
         );

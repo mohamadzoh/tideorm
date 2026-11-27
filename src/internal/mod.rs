@@ -25,7 +25,7 @@ mod topology;
 
 pub use column_values::__column_type_of;
 pub(crate) use column_values::{
-    array_element, column_type_of, column_value, is_integer, is_integer_value,
+    array_element, column_type_of, column_value, integer_value, is_integer, is_integer_value,
     json_to_column_value, value_document,
 };
 pub(crate) use error_translation::{reclassify_error, translate_connection_error, translate_error};
@@ -127,7 +127,7 @@ pub(crate) fn json_to_db_value(value: &serde_json::Value) -> Value {
 pub fn bindable_value(value: impl Into<Value>) -> Value {
     match value.into() {
         Value::BigUnsigned(Some(unsigned)) if i64::try_from(unsigned).is_err() => {
-            Value::Decimal(Some(rust_decimal::Decimal::from(unsigned)))
+            Value::Decimal(Some(Decimal::from(unsigned)))
         }
         value => value,
     }
@@ -153,7 +153,7 @@ pub(crate) fn ensure_active_values_storable<M: crate::model::Model>(
             _ => false,
         };
         if invalid {
-            let name = crate::orm::IdenStatic::as_str(&column);
+            let name = IdenStatic::as_str(&column);
             return Err(Error::query(format!(
                 "SQLite value for {name} must be finite and within its readable model range"
             )));
@@ -168,7 +168,7 @@ pub(crate) fn ensure_active_values_storable<M: crate::model::Model>(
 pub(crate) const SQLITE_DECIMAL_MAX: f64 = 79_228_162_514_264_337_593_543_950_336_f64.next_down();
 
 /// Whether SQLite can store `value` and read it back as a `Decimal`.
-pub(crate) fn sqlite_decimal_is_storable(value: rust_decimal::Decimal) -> bool {
+pub(crate) fn sqlite_decimal_is_storable(value: Decimal) -> bool {
     use rust_decimal::prelude::ToPrimitive;
     value
         .to_f64()
@@ -176,11 +176,7 @@ pub(crate) fn sqlite_decimal_is_storable(value: rust_decimal::Decimal) -> bool {
 }
 
 /// Bind `value` and return the placeholder that refers to it.
-pub(crate) fn push_param(
-    db_type: crate::config::DatabaseType,
-    params: &mut Vec<Value>,
-    value: Value,
-) -> String {
+pub(crate) fn push_param(db_type: DatabaseType, params: &mut Vec<Value>, value: Value) -> String {
     params.push(value);
     db_type.dialect().marker(params.len())
 }
@@ -220,7 +216,7 @@ pub trait InternalModel:
     /// a NaN float equals itself. Encrypted columns are compared in
     /// plaintext: two ciphertexts of a randomized cipher differ.
     fn same_columns(&self, other: &Self) -> bool {
-        <<Self::Entity as EntityTrait>::Column as crate::orm::Iterable>::iter()
+        <<Self::Entity as EntityTrait>::Column as Iterable>::iter()
             .all(|column| self.get(column) == other.get(column))
     }
 
@@ -229,17 +225,30 @@ pub trait InternalModel:
     /// resolves one.
     fn column_from_str(name: &str) -> Option<<Self::Entity as EntityTrait>::Column> {
         let column = Self::canonical_column_name(name)?;
-        <<Self::Entity as EntityTrait>::Column as crate::orm::Iterable>::iter()
-            .find(|candidate| crate::orm::IdenStatic::as_str(candidate) == column)
+        <<Self::Entity as EntityTrait>::Column as Iterable>::iter()
+            .find(|candidate| IdenStatic::as_str(candidate) == column)
     }
 
     /// Get entity primary key columns.
-    fn primary_key_columns() -> Vec<<Self::Entity as EntityTrait>::Column>;
+    fn primary_key_columns() -> &'static [<Self::Entity as EntityTrait>::Column];
 
-    /// Get the ORM condition for an exact primary key match.
+    /// `primary_key`'s values, one per [`primary_key_columns`](Self::primary_key_columns)
+    /// column, as a filter binds them.
+    fn primary_key_values(
+        primary_key: &<Self as crate::model::ModelMeta>::PrimaryKey,
+    ) -> Vec<Value>;
+
+    /// The condition matching the row whose key is `primary_key`.
     fn primary_key_condition(
         primary_key: &<Self as crate::model::ModelMeta>::PrimaryKey,
-    ) -> Condition;
+    ) -> Condition {
+        Self::primary_key_columns()
+            .iter()
+            .zip(Self::primary_key_values(primary_key))
+            .fold(Condition::all(), |condition, (column, value)| {
+                condition.add(column.eq(value))
+            })
+    }
 
     /// This model with its relation wrappers built from its own fields, as a
     /// load builds them; for a model read back from JSON, whose wrappers a
@@ -274,7 +283,7 @@ pub trait InternalModel:
         let Some(column) = Self::field_column(field) else {
             return Ok(false);
         };
-        let value = column_values::integer_as(value, Self::get_value_type(column));
+        let value = column_values::integer_as(value, &Self::get_value_type(column));
         self.try_set(column, value).map_err(|error| {
             Error::conversion(format!("Failed to set field '{field}': {error}"))
         })?;
@@ -415,7 +424,7 @@ where
 /// `context` builds.
 #[doc(hidden)]
 pub async fn run_statement<T>(
-    statement: impl std::future::Future<Output = std::result::Result<T, OrmError>>,
+    statement: impl Future<Output = std::result::Result<T, OrmError>>,
     context: impl FnOnce() -> crate::error::ErrorContext,
 ) -> Result<T> {
     statement
@@ -470,6 +479,19 @@ pub(crate) fn models_read_through<M: crate::model::Model>(
     let mut models: Vec<M> = rows.into_iter().map(M::__rebuild_relations).collect();
     crate::model::finish_loads(&mut models, connection);
     models
+}
+
+/// `model`'s primary key, a value per key column, compared by value:
+/// integers whatever their width.
+pub(crate) fn primary_key_of<M, K>(model: &M) -> K
+where
+    M: InternalModel,
+    K: FromIterator<crate::orm::sql_builder::ValueKey>,
+{
+    M::primary_key_columns()
+        .iter()
+        .map(|&column| crate::orm::sql_builder::ValueKey::new(model.get(column)))
+        .collect()
 }
 
 #[cfg(test)]

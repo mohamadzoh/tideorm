@@ -32,9 +32,9 @@ async fn review_postgres_complete_export_restores_cross_schema_dependencies() {
         &[DatabaseServer::YugabyteDb],
         "nondeterministic collation or CLUSTER",
     );
-    let admin = tideorm::require_db().unwrap();
-    let source_name = format!("review_source_{}", uuid::Uuid::new_v4().simple());
-    let destination_name = format!("review_destination_{}", uuid::Uuid::new_v4().simple());
+    let admin = require_db().unwrap();
+    let source_name = format!("review_source_{}", Uuid::new_v4().simple());
+    let destination_name = format!("review_destination_{}", Uuid::new_v4().simple());
     let restore = async {
         for name in [&source_name, &destination_name] {
             admin
@@ -244,7 +244,7 @@ async fn review_a_failure_on_the_raw_handle_is_seen_at_commit() {
     if !backend::connect().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("DROP TABLE IF EXISTS review_raw_handle")
         .await
         .unwrap();
@@ -540,7 +540,7 @@ async fn review_postgres_export_restores_types_identity_and_index_semantics() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     // The case-insensitive unique index alone needs a nondeterministic collation.
     let casefold = !super::parity::skip_on(
         &[DatabaseServer::YugabyteDb],
@@ -621,7 +621,7 @@ async fn review_mysql_export_keeps_on_update_timestamp() {
     {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("DROP TABLE IF EXISTS review_timestamp")
         .await
         .unwrap();
@@ -698,7 +698,7 @@ async fn review_postgres_column_collation_survives_export() {
     {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_column_collation CASCADE",
         "CREATE SCHEMA review_column_collation",
@@ -731,7 +731,7 @@ async fn review_postgres_partitions_survive_export_in_parent_order() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_partitions CASCADE",
         "CREATE SCHEMA review_partitions",
@@ -783,7 +783,7 @@ async fn review_postgres_deferred_unique_and_referenced_constraints_survive_expo
         &[DatabaseServer::YugabyteDb],
         "deferrable unique constraint",
     );
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_deferred CASCADE",
         "CREATE SCHEMA review_deferred",
@@ -837,7 +837,7 @@ async fn review_mysql_export_preserves_quotes_and_backslashes_in_expressions() {
     } else {
         ""
     };
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("DROP TABLE IF EXISTS review_expression_escaping")
         .await
         .unwrap();
@@ -921,7 +921,7 @@ async fn review_postgres_bulk_null_assignments_keep_parameter_types() {
     } else {
         ("JSONB", "NULL")
     };
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw(&format!("CREATE TABLE review_typed_nulls(id BIGINT PRIMARY KEY,payload JSONB,bytes BYTEA,ints INTEGER[],longs BIGINT[],flags BOOLEAN[],doubles DOUBLE PRECISION[],names TEXT[],documents {documents_type})")).await.unwrap();
     db.exec_raw(&format!("INSERT INTO review_typed_nulls VALUES(1,'{{}}','abc',ARRAY[1],ARRAY[2::bigint],ARRAY[true],ARRAY[1.5::float8],ARRAY['x'],{document})")).await.unwrap();
     for field in [
@@ -975,7 +975,7 @@ async fn review_postgres_empty_array_contains_excludes_sql_null() {
         id: i64,
         items: Option<Vec<i32>>,
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("CREATE TABLE review_empty_contains(id BIGINT PRIMARY KEY,items INTEGER[])")
         .await
         .unwrap();
@@ -997,7 +997,6 @@ async fn review_postgres_empty_array_contains_excludes_sql_null() {
         .unwrap();
 }
 
-#[cfg(feature = "dirty-tracking")]
 #[tokio::test]
 async fn review_postgres_failed_batch_commit_restores_snapshots() {
     if backend::DATABASE_TYPE != DatabaseType::Postgres
@@ -1012,7 +1011,7 @@ async fn review_postgres_failed_batch_commit_restores_snapshots() {
         id: i64,
         name: String,
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("DROP TABLE IF EXISTS review_batch_commit")
         .await
         .unwrap();
@@ -1048,7 +1047,7 @@ async fn review_postgres_failed_batch_commit_restores_snapshots() {
                 },
             ])
             .await?;
-            Err::<(), _>(tideorm::Error::query("rollback outer transaction"))
+            Err::<(), _>(Error::query("rollback outer transaction"))
         })
         .await;
     assert!(result.is_err());
@@ -1085,7 +1084,7 @@ async fn review_postgres_export_preserves_shared_sequences_and_ownership() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_sequences CASCADE",
         "CREATE SCHEMA review_sequences",
@@ -1140,7 +1139,7 @@ async fn review_postgres_export_preserves_partition_default_overrides() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_partition_defaults CASCADE",
         "CREATE SCHEMA review_partition_defaults",
@@ -1187,7 +1186,7 @@ async fn review_mysql_upsert_requires_a_complete_unique_target() {
         label: String,
         amount: i64,
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw(
         "CREATE TABLE review_unique_target(id BIGINT PRIMARY KEY,label VARCHAR(100),amount BIGINT)",
     )
@@ -1279,7 +1278,7 @@ async fn review_mysql_export_preserves_mixed_index_directions() {
     if backend::DATABASE_TYPE != DatabaseType::MySQL || !backend::connect().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("DROP TABLE IF EXISTS review_index_directions")
         .await
         .unwrap();
@@ -1309,7 +1308,7 @@ async fn review_postgres_export_preserves_rls_and_inheritance() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_security CASCADE",
         "CREATE SCHEMA review_security",
@@ -1366,7 +1365,7 @@ async fn review_mysql_native_table_definitions_round_trip() {
     } else {
         "secret INT INVISIBLE"
     };
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP TABLE IF EXISTS review_native_columns".to_owned(),
         "DROP TABLE IF EXISTS review_native_partition".to_owned(),
@@ -1432,7 +1431,7 @@ async fn review_postgres_jsonb_array_primitives_use_json_parameters() {
         id: i64,
         items: Vec<serde_json::Value>,
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("DROP TABLE IF EXISTS review_jsonb_elements")
         .await
         .unwrap();
@@ -1510,7 +1509,7 @@ async fn review_postgres_array_equality_uses_native_parameters() {
         id: i64,
         ints: Vec<i32>,
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("DROP TABLE IF EXISTS review_array_equality")
         .await
         .unwrap();
@@ -1561,7 +1560,7 @@ async fn review_postgres_export_preserves_trigger_functions_and_states() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_trigger_functions CASCADE",
         "CREATE SCHEMA review_trigger_functions",
@@ -1606,7 +1605,7 @@ async fn review_postgres_export_restores_function_backed_defaults() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_function_defaults CASCADE",
         "CREATE SCHEMA review_function_defaults",
@@ -1640,7 +1639,7 @@ async fn review_postgres_export_preserves_inherited_ownership() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_inherited_ownership CASCADE",
         "CREATE SCHEMA review_inherited_ownership",
@@ -1683,7 +1682,7 @@ async fn review_postgres_export_orders_tables_types_and_routines_together() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_object_order CASCADE",
         "CREATE SCHEMA review_object_order",
@@ -1747,7 +1746,7 @@ async fn review_postgres_export_resolves_conflicting_inherited_defaults() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_default_conflicts CASCADE",
         "CREATE SCHEMA review_default_conflicts",
@@ -1788,7 +1787,7 @@ async fn review_postgres_export_preserves_routine_execution_acl() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_routine_acl CASCADE",
         "DROP ROLE IF EXISTS \"review Routine Guest\", \"review Routine Allowed\"",
@@ -1865,7 +1864,7 @@ async fn review_postgres_domain_and_composite_collations_round_trip() {
     {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_type_collations CASCADE",
         "CREATE SCHEMA review_type_collations",
@@ -1911,7 +1910,7 @@ async fn review_postgres_table_owner_keeps_definer_access() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     let role = format!("review_table_owner_{}", std::process::id());
     db.exec_raw(&format!("CREATE ROLE {role}")).await.unwrap();
     for sql in [
@@ -1958,7 +1957,7 @@ async fn review_postgres_view_dependent_functions_restore_in_order() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_views CASCADE",
         "CREATE SCHEMA review_views",
@@ -2021,7 +2020,7 @@ async fn review_postgres_row_type_check_restores_after_its_function() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_row_check CASCADE",
         "CREATE SCHEMA review_row_check",
@@ -2080,7 +2079,7 @@ async fn review_mysql_array_filters_never_match_scalar_documents() {
         id: i64,
         payload: serde_json::Value,
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("CREATE TABLE review_array_shape(id BIGINT PRIMARY KEY,payload JSON)")
         .await
         .unwrap();
@@ -2135,7 +2134,7 @@ async fn review_postgres_restores_domain_partition_rule_and_replication_behavior
             6,
         )
     };
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_fidelity CASCADE",
         "CREATE SCHEMA review_fidelity",
@@ -2252,7 +2251,7 @@ async fn review_postgres_grant_chains_and_default_privileges_survive_export() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     let grantor = format!("review_grantor_{}", std::process::id());
     let reader = format!("review_reader_{}", std::process::id());
     for sql in [
@@ -2332,9 +2331,9 @@ async fn review_mysql_complete_export_is_portable_and_preserves_stored_objects()
     {
         return;
     }
-    let admin = tideorm::require_db().unwrap();
-    let source_name = format!("review_source_{}", uuid::Uuid::new_v4().simple());
-    let destination_name = format!("review_destination_{}", uuid::Uuid::new_v4().simple());
+    let admin = require_db().unwrap();
+    let source_name = format!("review_source_{}", Uuid::new_v4().simple());
+    let destination_name = format!("review_destination_{}", Uuid::new_v4().simple());
     for name in [&source_name, &destination_name] {
         admin
             .exec_raw(&format!("CREATE DATABASE `{name}`"))
@@ -2501,13 +2500,13 @@ async fn review_postgres_raw_select_mutations_flush_cached_queries() {
         id: i64,
         amount: i64,
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("CREATE TABLE review_raw_mutation(id BIGINT PRIMARY KEY,amount BIGINT); INSERT INTO review_raw_mutation VALUES(1,1)").await.unwrap();
     db.exec_raw("CREATE FUNCTION review_raw_mutate() RETURNS BIGINT LANGUAGE SQL VOLATILE AS 'UPDATE review_raw_mutation SET amount=amount+1 RETURNING amount'").await.unwrap();
     db.exec_raw("CREATE VIEW review_raw_view AS SELECT review_raw_mutate() AS amount")
         .await
         .unwrap();
-    let cache = tideorm::QueryCache::global();
+    let cache = QueryCache::global();
     cache.enable();
     cache.clear();
     for (sql, expected) in [
@@ -2541,7 +2540,7 @@ async fn review_postgres_export_preserves_namespace_context_and_collation_owner(
         .await
         .unwrap();
     Database::set_global(db.clone()).unwrap();
-    let role = format!("review_collation_{}", uuid::Uuid::new_v4().simple());
+    let role = format!("review_collation_{}", Uuid::new_v4().simple());
     for sql in [
         "DROP SCHEMA IF EXISTS pgapp_review CASCADE".to_string(),
         format!("CREATE ROLE {role}"),
@@ -2602,7 +2601,7 @@ async fn review_postgres18_export_preserves_not_null_no_inherit() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     let version = db
         .query_raw_json("SELECT current_setting('server_version_num')::integer AS version")
         .await
@@ -2649,7 +2648,7 @@ async fn review_postgres_replica_identity_finds_renamed_partition_index() {
     {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for sql in [
         "DROP SCHEMA IF EXISTS review_replica_partition CASCADE",
         "CREATE SCHEMA review_replica_partition",
@@ -2765,7 +2764,7 @@ async fn review_postgres_unsupported_dependencies_fail_before_writing_export() {
     if !postgres_export_review().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     for (fixture, object) in [
         (
             "CREATE FOREIGN DATA WRAPPER review_fdw; CREATE SERVER review_foreign FOREIGN DATA WRAPPER review_fdw",
@@ -2837,7 +2836,7 @@ async fn review_mysql_upsert_refuses_natural_and_composite_primary_key_changes()
         email: String,
         name: String,
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     db.exec_raw("CREATE TABLE review_upsert_key(id VARCHAR(50) PRIMARY KEY,email VARCHAR(50) UNIQUE,name TEXT); CREATE TABLE review_upsert_composite(tenant BIGINT,id VARCHAR(50),email VARCHAR(50) UNIQUE,name TEXT,PRIMARY KEY(tenant,id))").await.unwrap();
     db.exec_raw("INSERT INTO review_upsert_key VALUES('target_key','target','original'),('victim','other','untouched'); INSERT INTO review_upsert_composite VALUES(1,'target_key','target','original'),(2,'victim','other','untouched')").await.unwrap();
     for key in ["victim", "unused"] {
@@ -2892,7 +2891,7 @@ async fn private_table(prefix: &str) -> (Database, String) {
         .build()
         .await
         .unwrap();
-    let table = format!("{prefix}_{}", uuid::Uuid::new_v4().simple());
+    let table = format!("{prefix}_{}", Uuid::new_v4().simple());
     db.exec_raw(&format!("CREATE TABLE {table}(id BIGINT PRIMARY KEY)"))
         .await
         .unwrap();
@@ -3147,7 +3146,7 @@ async fn review_postgres_raw_rows_read_types_without_a_typed_decoder() {
         ("tstzrange", &["[2020-01-01 10:00+02,2020-01-02 00:00+00)"]),
     ];
     let checks = checks[..if cockroach { 3 } else { checks.len() }].to_vec();
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     let rows = db
         .transaction(async move |_| {
             Database::execute("SET LOCAL intervalstyle = 'iso_8601'").await?;
@@ -3264,7 +3263,7 @@ async fn review_postgres_raw_rows_read_types_without_a_typed_decoder() {
 struct ReviewSpecialMoment {
     #[tideorm(primary_key)]
     id: i64,
-    at: chrono::DateTime<chrono::Utc>,
+    at: DateTime<Utc>,
 }
 
 /// No Rust type holds a date or timestamp holding `infinity`, or `TIME
@@ -3275,7 +3274,7 @@ async fn review_postgres_special_dates_and_times_read_as_postgres_prints_them() 
     if backend::DATABASE_TYPE != DatabaseType::Postgres || !backend::connect().await {
         return;
     }
-    let db = tideorm::require_db().unwrap();
+    let db = require_db().unwrap();
     let rows = db
         .query_raw_json(
             "SELECT 'infinity'::date AS d, '-infinity'::timestamp AS t, \
@@ -3319,10 +3318,7 @@ async fn review_postgres_special_dates_and_times_read_as_postgres_prints_them() 
         ReviewSpecialMoment::query_with(&db).get().await.map(drop),
     ] {
         let error = result.unwrap_err();
-        assert!(
-            matches!(error, tideorm::Error::Conversion { .. }),
-            "{error:?}"
-        );
+        assert!(matches!(error, Error::Conversion { .. }), "{error:?}");
         assert!(error.to_string().contains("'at'"), "{error}");
     }
     assert_eq!(
@@ -3357,9 +3353,7 @@ async fn review_unencodable_raw_parameters_fail_their_statement() {
         if backend::DATABASE_TYPE == DatabaseType::Postgres {
             ("$1", || u64::MAX.into())
         } else {
-            ("?", || {
-                chrono::NaiveDate::from_ymd_opt(-1, 1, 1).unwrap().into()
-            })
+            ("?", || NaiveDate::from_ymd_opt(-1, 1, 1).unwrap().into())
         };
     let insert = format!("INSERT INTO {table}(id) VALUES ({marker})");
     let error = db

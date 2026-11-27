@@ -98,7 +98,7 @@ pub fn model(attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as DeriveInput);
 
     crate_name::resolve(
-        expand_model(model_attr, input).unwrap_or_else(|error| error.to_compile_error()),
+        expand_model(&model_attr, &input).unwrap_or_else(|error| error.to_compile_error()),
     )
     .into()
 }
@@ -108,12 +108,12 @@ pub fn scopes(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as syn::ItemImpl);
 
     crate_name::resolve(
-        generate_query_scope_support(input).unwrap_or_else(|error| error.to_compile_error()),
+        generate_query_scope_support(&input).unwrap_or_else(|error| error.to_compile_error()),
     )
     .into()
 }
 
-fn expand_model(model_attr: TokenStream2, input: DeriveInput) -> syn::Result<TokenStream2> {
+fn expand_model(model_attr: &TokenStream2, input: &DeriveInput) -> syn::Result<TokenStream2> {
     let name = &input.ident;
     let vis = &input.vis;
     let attrs = &input.attrs;
@@ -123,7 +123,7 @@ fn expand_model(model_attr: TokenStream2, input: DeriveInput) -> syn::Result<Tok
         syn::Data::Struct(data) => &data.fields,
         _ => {
             return Err(syn::Error::new_spanned(
-                &input,
+                input,
                 "#[tideorm::model] can only be applied to structs",
             ));
         }
@@ -134,7 +134,7 @@ fn expand_model(model_attr: TokenStream2, input: DeriveInput) -> syn::Result<Tok
 
     if has_inline_model_options && has_explicit_tide_attr {
         return Err(syn::Error::new_spanned(
-            &input,
+            input,
             "use either #[tideorm::model(...)] or a separate #[tideorm(...)] attribute, not both",
         ));
     }
@@ -208,7 +208,7 @@ fn struct_body_tokens(generics: &syn::Generics, fields: &syn::Fields) -> TokenSt
 #[doc = include_str!("../docs/derive_active_enum.md")]
 #[proc_macro_derive(DeriveActiveEnum, attributes(orm))]
 pub fn derive_active_enum(input: TokenStream) -> TokenStream {
-    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    let input = syn::parse_macro_input!(input as DeriveInput);
 
     crate_name::resolve(
         orm::derives::expand_derive_active_enum(input)
@@ -221,19 +221,19 @@ pub fn derive_active_enum(input: TokenStream) -> TokenStream {
 /// declaration order.
 #[proc_macro_derive(EnumIter)]
 pub fn enum_iter(input: TokenStream) -> TokenStream {
-    let ast = syn::parse_macro_input!(input as syn::DeriveInput);
+    let ast = syn::parse_macro_input!(input as DeriveInput);
 
     crate_name::resolve(orm::enum_iter::expand(&ast).unwrap_or_else(syn::Error::into_compile_error))
         .into()
 }
 
 /// Reads a struct from a raw result row, each named field from the column of
-/// its name, for `Database::raw_as`. An `Option` field reads SQL `NULL`, or a
-/// column the row does not have, as `None`; a name two result columns share
-/// fails rather than read either.
+/// its name, for `Database::raw_as`. An `Option` field reads SQL `NULL` as
+/// `None`; a column the row does not have, or a name two result columns
+/// share, fails the row.
 #[proc_macro_derive(FromQueryResult)]
 pub fn derive_from_query_result(input: TokenStream) -> TokenStream {
-    let ast = syn::parse_macro_input!(input as syn::DeriveInput);
+    let ast = syn::parse_macro_input!(input as DeriveInput);
 
     crate_name::resolve(
         orm::from_query_result::expand(&ast).unwrap_or_else(syn::Error::into_compile_error),
@@ -244,7 +244,7 @@ pub fn derive_from_query_result(input: TokenStream) -> TokenStream {
 #[doc = include_str!("../docs/derive_value_type.md")]
 #[proc_macro_derive(DeriveValueType, attributes(orm))]
 pub fn derive_value_type(input: TokenStream) -> TokenStream {
-    let derive_input = syn::parse_macro_input!(input as syn::DeriveInput);
+    let derive_input = syn::parse_macro_input!(input as DeriveInput);
     crate_name::resolve(
         orm::derives::expand_derive_value_type(derive_input)
             .unwrap_or_else(syn::Error::into_compile_error),

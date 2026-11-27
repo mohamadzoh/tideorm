@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use crate::error::{Error, Result};
 use crate::query::QueryBuilder;
 
-#[cfg(feature = "dirty-tracking")]
 use super::dirty_tracking;
 use super::{BatchUpdateBuilder, OnConflictBuilder, crud, serialization};
 
@@ -289,9 +288,11 @@ pub trait Model:
         }
     }
 
-    /// Update an existing record.
+    /// Update an existing record, found by the model's current primary key.
     ///
-    /// This always performs an `UPDATE` using the model's current primary key.
+    /// Writes the columns that differ from the baseline the current task read
+    /// or wrote, or every column when it has none. With no change it sends no
+    /// `UPDATE` and returns the row as stored.
     async fn update(self) -> Result<Self>;
 
     /// Delete this record's row.
@@ -356,7 +357,6 @@ pub trait Model:
     ///     Some(_) => model,
     /// };
     /// ```
-    #[cfg(feature = "dirty-tracking")]
     fn changed_fields(&self) -> Result<Option<Vec<&'static str>>> {
         Ok(dirty_tracking::changed_fields(self))
     }
@@ -376,7 +376,6 @@ pub trait Model:
     ///
     /// Returns an error when `field` names neither a field nor a column of this
     /// model, whether or not a baseline exists.
-    #[cfg(feature = "dirty-tracking")]
     fn original_value(&self, field: &str) -> Result<Option<Option<crate::DbValue>>> {
         dirty_tracking::original_value(self, field)
     }
@@ -390,7 +389,6 @@ pub trait Model:
     ///     model = model.save().await?;
     /// }
     /// ```
-    #[cfg(feature = "dirty-tracking")]
     fn is_dirty(&self) -> Result<Option<bool>> {
         Ok(self.changed_fields()?.map(|fields| !fields.is_empty()))
     }
@@ -401,9 +399,21 @@ pub trait Model:
     /// Accepts either the Rust field name or the database column name, as
     /// [`Model::original_value`] does, and a typed column such as `User::columns.email`.
     /// Returns an error when `field` names neither.
-    #[cfg(feature = "dirty-tracking")]
     fn is_field_dirty(&self, field: impl crate::columns::IntoColumnName) -> Result<Option<bool>> {
         dirty_tracking::is_field_dirty(self, field.column_name())
+    }
+
+    /// Forget the baseline the current task keeps of this model's row, so the
+    /// next [`update`](Model::update) writes every column, overwriting what
+    /// another writer stored since, and [`changed_fields`](Model::changed_fields)
+    /// returns `None` until the row is read or written again.
+    ///
+    /// ```ignore
+    /// user.forget_baseline();
+    /// let user = user.update().await?; // every column, as the model holds it
+    /// ```
+    fn forget_baseline(&self) {
+        dirty_tracking::forget_model(self);
     }
 
     /// Render this model as JSON for an API response.
@@ -467,7 +477,7 @@ pub trait Model:
         models: impl AsRef<[Self]>,
         options: Option<HashMap<String, String>>,
     ) -> serde_json::Value {
-        serialization::collection_to_json::<Self>(models.as_ref(), options)
+        serialization::collection_to_json::<Self>(models.as_ref(), options.as_ref())
     }
 
     /// Flatten this model into string key/value pairs.

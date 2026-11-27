@@ -241,7 +241,7 @@ TideConfig::init()
 | Setting | Effect |
 |---|---|
 | `encryption_key(key)` | The master key for [tokenization](tokenization.md) and [encrypted fields](encrypted-fields.md). Per-column keys are derived from it, so changing it makes every earlier ciphertext and token unreadable. Load it from the environment or a secret manager |
-| `token_encoder(f)`, `token_decoder(f)` | Replace how tokens are encoded and decoded, given the serialized key (or token) and the model name. Set both: a token the decoder rejects reads as `Ok(None)`, so a mismatched pair fails silently |
+| `token_encoder(f)`, `token_decoder(f)` | Replace how tokens are encoded and decoded, given the serialized key (or token) and the model name. `to_token()` reads each token back through the decoder (the default one if only the encoder is set) and fails when the key does not come back, so a mismatched pair is an error where tokens are made |
 | `hidden_attributes([..])` | Fields left out of every model's `to_json()`, on top of each model's own hidden fields. A direct `serde_json::to_value` still sees them |
 | `languages([..])`, `fallback_language(..)` | The languages translated fields accept, `["en"]` by default, and the one read when a translation is missing, `"en"` by default. See [Translations](translations.md) |
 | `file_base_url(url)`, `file_base_url_for(field, url)` | The prefix of attachment URLs, for every field or for one field; with none, the stored key is the URL. See [File Attachments](attachments.md) |

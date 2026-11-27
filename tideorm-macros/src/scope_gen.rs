@@ -201,7 +201,7 @@ pub(crate) const QUERY_BUILDER_METHODS: &[&str] = &[
     "with_trashed",
 ];
 
-pub(crate) fn generate_query_scope_support(item_impl: ItemImpl) -> syn::Result<TokenStream2> {
+pub(crate) fn generate_query_scope_support(item_impl: &ItemImpl) -> syn::Result<TokenStream2> {
     if item_impl.trait_.is_some() {
         return Err(syn::Error::new_spanned(
             &item_impl.self_ty,

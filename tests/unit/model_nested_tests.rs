@@ -1,7 +1,7 @@
 use super::{NestedSave, NestedSaveBuilder, SavedRelation, apply_foreign_key};
 use crate::internal::ConnectionTrait;
 use crate::model::Model;
-use crate::{Database, GlobalProfiler, TideConfig};
+use crate::{Database, DbValue, GlobalProfiler, TideConfig};
 
 #[derive(tideorm::Model, PartialEq)]
 #[tideorm(table = "nested_test_parents")]
@@ -318,15 +318,15 @@ async fn nested_save_builder_returns_the_saved_models_themselves() {
 
 #[test]
 fn apply_foreign_key_resolves_the_db_column_or_rust_field_name_and_rejects_others() {
-    let by_column = apply_foreign_key(aliased_child("alpha"), "parent_id", &serde_json::json!(7))
+    let by_column = apply_foreign_key(aliased_child("alpha"), "parent_id", &DbValue::from(7_i64))
         .expect("the DB column name should resolve");
     assert_eq!(by_column.owner_id, 7);
 
-    let by_field = apply_foreign_key(aliased_child("alpha"), "owner_id", &serde_json::json!(9))
+    let by_field = apply_foreign_key(aliased_child("alpha"), "owner_id", &DbValue::from(9_i64))
         .expect("the Rust field name should resolve");
     assert_eq!(by_field.owner_id, 9);
 
-    let error = apply_foreign_key(aliased_child("alpha"), "parnt_id", &serde_json::json!(1))
+    let error = apply_foreign_key(aliased_child("alpha"), "parnt_id", &DbValue::from(1_i64))
         .expect_err("a typo must not be silently ignored");
     assert!(error.to_string().contains("parnt_id"), "{error}");
 }
@@ -339,7 +339,7 @@ fn apply_foreign_key_does_not_coerce_a_string_primary_key_to_an_integer() {
         name: "alpha".to_string(),
     };
 
-    let applied = apply_foreign_key(child, "parent_id", &serde_json::json!("00420"))
+    let applied = apply_foreign_key(child, "parent_id", &DbValue::from("00420"))
         .expect("a string parent key should apply verbatim");
     assert_eq!(applied.parent_id, "00420");
 }

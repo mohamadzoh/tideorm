@@ -313,6 +313,31 @@ fn test_fulltext_index_sql_per_backend() {
 }
 
 #[test]
+fn a_fulltext_index_drops_what_it_created() {
+    let index = FullTextIndex::new("posts_search", "tenant.posts", ["body"]);
+
+    assert_eq!(
+        index.to_drop_sql(DatabaseType::Postgres),
+        [r#"DROP INDEX IF EXISTS "tenant"."posts_search""#]
+    );
+    for db_type in [DatabaseType::MySQL, DatabaseType::MariaDB] {
+        assert_eq!(
+            index.to_drop_sql(db_type),
+            ["DROP INDEX `posts_search` ON `tenant`.`posts`"]
+        );
+    }
+    assert_eq!(
+        index.to_drop_sql(DatabaseType::SQLite),
+        [
+            r#"DROP TRIGGER IF EXISTS "tenant"."posts_ai""#,
+            r#"DROP TRIGGER IF EXISTS "tenant"."posts_ad""#,
+            r#"DROP TRIGGER IF EXISTS "tenant"."posts_au""#,
+            r#"DROP TABLE IF EXISTS "tenant"."posts_fts""#,
+        ]
+    );
+}
+
+#[test]
 fn a_fulltext_index_names_a_qualified_table_part_by_part() {
     let index = FullTextIndex::new("posts_search", "tenant.posts", ["body"]);
 
@@ -922,7 +947,7 @@ fn test_search_leaves_soft_deleted_rows_out_unless_asked() {
         DatabaseType::MySQL,
         DatabaseType::SQLite,
     ] {
-        let deleted_at = crate::query::db_sql::quote_ident(db_type, "deleted_at");
+        let deleted_at = quote_ident(db_type, "deleted_at");
         let rendered = |builder: FullTextSearchBuilder<FullTextTestNote>| {
             [
                 builder.build_sql(db_type).unwrap().0,

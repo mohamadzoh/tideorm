@@ -44,9 +44,9 @@ impl Drop for ResetEntityManagerTransactionScope {
 pub(super) fn with_entity_manager_transaction_scope<F>(
     entity_manager: &EntityManager,
     future: F,
-) -> impl std::future::Future<Output = F::Output> + use<F>
+) -> impl Future<Output = F::Output> + use<F>
 where
-    F: std::future::Future,
+    F: Future,
 {
     let owner = scope_owner(entity_manager);
     crate::internal::per_poll(future, move || {
@@ -113,7 +113,7 @@ pub(super) async fn in_unit_of_work<T, Fut>(
     work: impl FnOnce() -> Fut + Send + 'static,
 ) -> Result<T>
 where
-    Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    Fut: Future<Output = Result<T>> + Send + 'static,
     T: Send + 'static,
 {
     let _running = entity_manager.unit_of_work.lock().await;
@@ -133,11 +133,8 @@ where
     T: ManagedModel,
 {
     let mut aggregate = entity.clone();
-    let persisted = with_entity_manager_db(
-        entity_manager,
-        <T as crate::model::Model>::save(entity.clone()),
-    )
-    .await?;
+    let persisted =
+        with_entity_manager_db(entity_manager, <T as Model>::save(entity.clone())).await?;
     aggregate.tide_merge_persisted(persisted);
     let aggregate = sync_aggregate(aggregate, entity_manager).await?;
     // A managed handle to the same row now loaded older values; one flushed
@@ -276,7 +273,7 @@ pub(crate) async fn with_entity_manager_db<F, T>(
     future: F,
 ) -> Result<T>
 where
-    F: std::future::Future<Output = Result<T>>,
+    F: Future<Output = Result<T>>,
 {
     if in_entity_manager_transaction_scope(entity_manager) {
         return future.await;

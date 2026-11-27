@@ -20,7 +20,6 @@
 //! | Models, typed columns, queries, relations, scopes, migrations | No module flag |
 //! | PostgreSQL / MySQL and MariaDB / SQLite | `postgres` / `mysql` / `sqlite` |
 //! | Tokio / async-std | `runtime-tokio` / `runtime-async-std` |
-//! | `changed_fields()`, `original_value()` | `dirty-tracking` |
 //! | `EntityManager` and managed persistence | `entity-manager` |
 //! | Attachments / translations / full-text search | `attachments` / `translations` / `fulltext` |
 //! | Automatic model field encryption | `encrypted-fields` |

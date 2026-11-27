@@ -207,7 +207,7 @@ fn test_cache_tags_cover_joined_and_union_operand_tables() {
         "cache_key_test_posts.id",
         "cache_key_test_users.id",
     );
-    assert_eq!(joined.cache_tables(), vec![posts.clone(), users.clone()]);
+    assert_eq!(joined.cache_tables(), vec![posts, users.clone()]);
 
     for composed in [
         CacheKeyTestPost::query().union(CacheKeyTestUser::query()),

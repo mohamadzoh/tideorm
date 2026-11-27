@@ -214,7 +214,8 @@ impl<M: Model> QueryBuilder<M> {
         self
     }
 
-    /// Promote this query into the eager-loading builder and batch-load a relation.
+    /// Promote this query into the eager-loading builder and batch-load a relation,
+    /// named or typed; see [`EagerQueryBuilder::with`](crate::relations::EagerQueryBuilder::with).
     ///
     /// This preserves any filters, ordering, pagination, cache settings, and explicit
     /// database handle already attached to the query.
@@ -226,10 +227,13 @@ impl<M: Model> QueryBuilder<M> {
     /// # #[tideorm::model(table = "posts")]
     /// # struct Post { #[tideorm(primary_key)] id: i64, user_id: i64 }
     /// # fn main() {
-    /// let query = User::query().with(User::POSTS);
+    /// let query = User::query().with(User::relations.posts);
     /// # }
     /// ```
-    pub fn with(self, relation: &str) -> crate::relations::EagerQueryBuilder<M> {
+    pub fn with(
+        self,
+        relation: impl crate::relations::EagerRelation<M>,
+    ) -> crate::relations::EagerQueryBuilder<M> {
         crate::relations::EagerQueryBuilder::from_query(self).with(relation)
     }
 

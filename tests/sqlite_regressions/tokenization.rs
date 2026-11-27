@@ -211,3 +211,20 @@ fn global_codecs_may_capture_their_settings() {
     assert_eq!(token.unwrap(), "tenant-9.8");
     assert_eq!(decoded.unwrap(), 8);
 }
+
+/// An encoder without a decoder that reads it fails where the token is
+/// made; one that writes what the default decoder reads needs no decoder.
+#[test]
+fn a_token_the_decoder_cannot_read_back_is_not_issued() {
+    configure_key();
+    TokenConfig::set_encoder(|id, _model| Ok(format!("plain.{id}")));
+    let unreadable = Voucher::tokenize_id(8);
+    TokenConfig::set_encoder(default_encode);
+    let wrapped = Voucher::tokenize_id(8).and_then(|token| Voucher::decode_token(&token));
+    TokenConfig::reset();
+    configure_key();
+    let error = unreadable.unwrap_err();
+    assert!(matches!(error, Error::Tokenization { .. }), "{error}");
+    assert!(error.to_string().contains("read back"), "{error}");
+    assert_eq!(wrapped.unwrap(), 8);
+}

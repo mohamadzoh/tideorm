@@ -125,7 +125,7 @@ struct Row {
     #[tideorm(primary_key)]
     id: i64,
     label: String,
-    token: Option<uuid::Uuid>,
+    token: Option<Uuid>,
     day: Option<NaiveDate>,
     time: Option<NaiveTime>,
     local: Option<NaiveDateTime>,
@@ -193,7 +193,7 @@ async fn invalid_assignments_and_defaults_leave_every_row_unchanged() {
 #[tokio::test]
 async fn valid_strings_typed_values_and_nulls_round_trip() {
     let db = database().await;
-    let uuid = uuid::Uuid::from_u128(1);
+    let uuid = Uuid::from_u128(1);
     let day = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
     let time = NaiveTime::from_hms_micro_opt(23, 59, 59, 123456).unwrap();
     let local = day.and_time(time);
@@ -259,7 +259,7 @@ async fn valid_strings_typed_values_and_nulls_round_trip() {
     Row::query_with(&db)
         .where_eq("id", 2)
         .update_all()
-        .set("token", None::<uuid::Uuid>)
+        .set("token", None::<Uuid>)
         .set("day", None::<NaiveDate>)
         .set("time", None::<NaiveTime>)
         .set("local", None::<NaiveDateTime>)
@@ -543,7 +543,7 @@ async fn assignments_reject_invalid_boolean_bytes_and_float_width() {
 async fn prebuilt_assignments_apply_like_their_setters() {
     let db = items_database().await;
     for (id, change) in [
-        (1, UpdateValue::Increment(5)),
+        (1, UpdateValue::Increment(5.into())),
         (2, UpdateValue::Value(7.into())),
     ] {
         let updated = Item::query_with(&db)
@@ -569,7 +569,7 @@ async fn prebuilt_assignments_apply_like_their_setters() {
     let foreign = Item::query_with(&db)
         .where_eq(Item::ID, 3)
         .update_all()
-        .set_value(ChunkProjection::RANK, UpdateValue::Increment(1))
+        .set_value(ChunkProjection::RANK, UpdateValue::Increment(1.into()))
         .execute()
         .await;
     assert!(foreign.is_err());

@@ -23,7 +23,7 @@ use super::Model;
 /// One type-erased `with_one` / `with_many` relation of a [`NestedSaveBuilder`].
 #[async_trait]
 trait RelationSaveOp: Send {
-    async fn run(self: Box<Self>, parent_pk_value: serde_json::Value) -> Result<SavedRelation>;
+    async fn run(self: Box<Self>, parent_pk_value: crate::DbValue) -> Result<SavedRelation>;
 }
 
 struct OneRelationSaveFn<R> {
@@ -38,7 +38,7 @@ struct ManyRelationSaveFn<R> {
 
 #[async_trait]
 impl<R: Model> RelationSaveOp for OneRelationSaveFn<R> {
-    async fn run(self: Box<Self>, parent_pk_value: serde_json::Value) -> Result<SavedRelation> {
+    async fn run(self: Box<Self>, parent_pk_value: crate::DbValue) -> Result<SavedRelation> {
         let Self {
             related,
             foreign_key,
@@ -52,7 +52,7 @@ impl<R: Model> RelationSaveOp for OneRelationSaveFn<R> {
 
 #[async_trait]
 impl<R: Model> RelationSaveOp for ManyRelationSaveFn<R> {
-    async fn run(self: Box<Self>, parent_pk_value: serde_json::Value) -> Result<SavedRelation> {
+    async fn run(self: Box<Self>, parent_pk_value: crate::DbValue) -> Result<SavedRelation> {
         let Self {
             related,
             foreign_key,
@@ -161,23 +161,17 @@ fn downcast_saved<T: Clone + Send + Sync + 'static>(
     Ok(Arc::try_unwrap(saved).unwrap_or_else(|shared| (*shared).clone()))
 }
 
-fn require_scalar_primary_key<M: Model>(
-    primary_key: &M::PrimaryKey,
-    context: &str,
-) -> Result<serde_json::Value> {
-    let value = serde_json::to_value(primary_key)
-        .map_err(|e| Error::conversion(format!("Failed to serialize primary key: {}", e)))?;
-    // A single binary or JSON key can serialize as an array or object.
-    // Composite keys are determined by model columns, not JSON shape.
-    if M::primary_key_names().len() != 1 {
+/// The value of `parent`'s one key column, which its children's foreign
+/// keys take.
+fn require_scalar_primary_key<M: Model>(parent: &M, context: &str) -> Result<crate::DbValue> {
+    let &[column] = M::primary_key_columns() else {
         return Err(Error::query(format!(
             "{} does not support composite primary keys for {}",
             context,
             M::table_name()
         )));
-    }
-
-    Ok(value)
+    };
+    Ok(crate::orm::ModelTrait::get(parent, column))
 }
 
 /// Resolve a caller-supplied foreign-key name to the related model's Rust field
@@ -201,12 +195,18 @@ fn resolve_foreign_key_field<R: Model>(foreign_key: &str) -> Result<&'static str
 fn apply_foreign_key<R: Model>(
     mut related: R,
     foreign_key: &str,
-    parent_pk_value: &serde_json::Value,
+    parent_pk_value: &crate::DbValue,
 ) -> Result<R> {
     let foreign_key = resolve_foreign_key_field::<R>(foreign_key)?;
-    // Set in place rather than through the model's serde, whose derive may
-    // write the field under a renamed key the parent's value would miss.
-    if related.set_field_json(foreign_key, parent_pk_value.clone())? {
+    // Read as the foreign key's column holds it: a UUID key as text for a
+    // text column, and any key as its document for a JSON one.
+    let value = match crate::internal::column_type_of::<R>(foreign_key) {
+        Some(crate::orm::ColumnType::Json | crate::orm::ColumnType::JsonBinary) => {
+            crate::DbValue::from(crate::internal::value_document(parent_pk_value))
+        }
+        kind => crate::internal::column_value(parent_pk_value, kind.as_ref()),
+    };
+    if related.set_field_value(foreign_key, value)? {
         Ok(related)
     } else {
         Err(Error::conversion(format!(
@@ -222,7 +222,7 @@ fn apply_foreign_key<R: Model>(
 async fn save_related<R: Model>(
     related: Vec<R>,
     foreign_key: &str,
-    parent_pk_value: &serde_json::Value,
+    parent_pk_value: &crate::DbValue,
 ) -> Result<Vec<R>> {
     let mut saved = Vec::with_capacity(related.len());
     for item in related {
@@ -249,7 +249,7 @@ async fn save_parent_then<M: Model, R: Model>(
 
     super::crud::transaction(async move |_| {
         let parent = parent.save().await?;
-        let pk_value = require_scalar_primary_key::<M>(&parent.primary_key(), context)?;
+        let pk_value = require_scalar_primary_key(&parent, context)?;
         let children = save_related(children, foreign_key, &pk_value).await?;
 
         Ok((parent, children))
@@ -400,8 +400,7 @@ impl<M: Model> NestedSaveBuilder<M> {
 
         super::crud::transaction(async move |_| {
             let parent = parent.save().await?;
-            let pk_value =
-                require_scalar_primary_key::<M>(&parent.primary_key(), "nested save builder")?;
+            let pk_value = require_scalar_primary_key(&parent, "nested save builder")?;
 
             let mut saved_relations = Vec::with_capacity(relations.len());
             for relation in relations {

@@ -1,39 +1,50 @@
 # TideORM
 
-An async ActiveRecord ORM for Rust: plain-struct models, relations declared as fields, and a fluent query builder, on PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB, TiDB and Vitess.
+**Database code for Rust without the boilerplate.** A TideORM model is your own struct: one attribute maps it to a table, its relations are fields, and its typed columns turn a misspelled column or a wrong-typed value into a compile error. The same code runs on PostgreSQL, MySQL, MariaDB and SQLite, and on CockroachDB, YugabyteDB, TiDB and Vitess.
 
 [![CI](https://github.com/mohamadzoh/tideorm/actions/workflows/ci.yml/badge.svg)](https://github.com/mohamadzoh/tideorm/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-tideorm.com-blue.svg)](https://tideorm.com)
 [![Rust](https://img.shields.io/badge/rust-1.94+-orange.svg)](https://www.rust-lang.org)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Features
+```rust,ignore
+#[tideorm::model(table = "users")]
+pub struct User {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    pub email: String,
+    pub active: bool,
 
-- **Clean Model Definitions** - Simple `#[tideorm::model(table = "...")]` attribute macro
-- **Field-Declared Relations** - `HasOne`, `HasMany`, `BelongsTo`, and `HasManyThrough` relations are defined directly on the model
-- **Eager Loading** - Batch relation loading with `query().with(...)` and nested eager paths to avoid N+1 lookups
-- **Chunked Reads** - Process large result sets with `query().chunk(...)` instead of loading every row at once, and page an API by key with `cursor_paginate()`
-- **Named Query Scopes** - Declare model-local `#[tideorm::scopes]` methods for chains like `User::query().active().verified()`
-- **Optional Dirty Tracking** - Enable `dirty-tracking` only when you want `changed_fields()` and `original_value()` model inspection helpers
-- **Async-First** - Built for modern async/await workflows
-- **Auto Schema Sync** - Automatic table management during development
-- **Multi-Database** - PostgreSQL, MySQL, MariaDB and SQLite, plus CockroachDB, YugabyteDB, TiDB and Vitess through the PostgreSQL and MySQL drivers ([Compatible Servers](docs/compatible-servers.md))
-- **Several Databases at Once** - The global connection is only the default: `Database::connect(url)` opens more, and `db.scope(async { .. })` runs every model call inside it on that database, for tenants and replicas
-- **Query Builder** - Fluent filtering, OR groups, joins, unions, CTEs, and window functions
-- **Typed Results** - Aggregates read as the type you ask for (`sum::<Decimal>`, `min::<DateTime<Utc>>`), `pluck`/`value` read one column, `get_as::<T>()` reads rows into your own struct, and `paginate()` returns a page with its total
-- **Project Rules** - Opt-in limits in `tideorm.toml` (`max_columns = 20`, `max_json_columns = 2`, `forbid_raw_sql = true`, ..) that every model (as `cargo check` compiles it) and query is held to, with per-model exceptions
-- **Profiling & Logging** - Built-in query logging plus execution counters and slow-query stats
-- **Data Lifecycle Tools** - Migrations, seeding, validation, callbacks, soft deletes, and transactions
-- **Entity Manager** - Optional persistence context for aggregate workflows and managed entity lifecycles
-- **Optional Modules** - Attachments, translations, and full-text search are available behind feature flags
-- **Field Encryption** - Optional `encrypted-fields` feature for model-level encrypted columns that automatically encrypt on write and decrypt on load using TideORM's configured encryption key
-- **Tokenization** - Secure record ID encoding/decoding helpers
+    #[tideorm(has_many = "Post", foreign_key = "user_id")]
+    pub posts: HasMany<Post>,
+}
+
+// Active users and their posts: one query for the users, one for all their posts
+let users = User::query()
+    .where_eq(User::ACTIVE, true)
+    .with(User::POSTS)
+    .order_desc(User::ID)
+    .limit(10)
+    .get()
+    .await?;
+```
+
+## Why TideORM
+
+- **Models are plain structs.** No separate entity, active-model or column types to write and keep in step.
+- **Relations are fields.** `HasOne`, `HasMany`, `BelongsTo` and `HasManyThrough` load lazily, or in batches with `with(..)` so a list never costs a query per row.
+- **Mistakes fail to compile.** Typed columns check column names and value types, and opt-in project rules in `tideorm.toml` check your models as they compile.
+- **Updates write what changed.** Loaded models track their changes, and `update()` sends only those columns.
+- **Everything around the queries.** Migrations, seeding, validation, callbacks, soft deletes, transactions, and the [`tideorm` CLI](https://github.com/mohamadzoh/tideorm-cli) that scaffolds them.
+- **One codebase, many databases.** The dialect comes from the connection URL.
+
+The [Quick Start](#quick-start) is a complete program; [Features](#features) lists everything else.
 
 ## Quick Start
 
 ```toml
 [dependencies]
-tideorm = { version = "0.18.2", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -124,7 +135,7 @@ async fn main() -> tideorm::Result<()> {
     let profile = users[0].profile.get_cached();
     println!("bio: {:?}", profile.map(|profile| profile.bio.as_str()));
 
-    // Update writes every column of the model
+    // Update writes the columns that changed
     let mut user = User::find(user.id).await?.expect("Jane exists");
     user.name = "Jane Doe".into();
     let user = user.update().await?;
@@ -170,6 +181,28 @@ For tests and reconfiguration-heavy workflows, TideORM's global state is resetta
 
 For aggregate workflows with an explicit persistence context, enable the `entity-manager` feature and see [docs/entity-manager.md](docs/entity-manager.md).
 
+## Features
+
+- **Clean Model Definitions** - Simple `#[tideorm::model(table = "...")]` attribute macro
+- **Field-Declared Relations** - `HasOne`, `HasMany`, `BelongsTo`, and `HasManyThrough` relations are defined directly on the model
+- **Eager Loading** - Batch relation loading with `query().with(...)` and nested eager paths to avoid N+1 lookups
+- **Chunked Reads** - Process large result sets with `query().chunk(...)` instead of loading every row at once, and page an API by key with `cursor_paginate()`
+- **Named Query Scopes** - Declare model-local `#[tideorm::scopes]` methods for chains like `User::query().active().verified()`
+- **Dirty Tracking** - Loaded models report `changed_fields()` and `original_value()`, and `update()` writes only the columns that changed
+- **Async-First** - Built for modern async/await workflows
+- **Auto Schema Sync** - Automatic table management during development
+- **Multi-Database** - PostgreSQL, MySQL, MariaDB and SQLite, plus CockroachDB, YugabyteDB, TiDB and Vitess through the PostgreSQL and MySQL drivers ([Compatible Servers](docs/compatible-servers.md))
+- **Several Databases at Once** - The global connection is only the default: `Database::connect(url)` opens more, and `db.scope(async { .. })` runs every model call inside it on that database, for tenants and replicas
+- **Query Builder** - Fluent filtering, OR groups, joins, unions, CTEs, and window functions
+- **Typed Results** - Aggregates read as the type you ask for (`sum::<Decimal>`, `min::<DateTime<Utc>>`), `pluck`/`value` read one column, `get_as::<T>()` reads rows into your own struct, and `paginate()` returns a page with its total
+- **Project Rules** - Opt-in limits in `tideorm.toml` (`max_columns = 20`, `max_json_columns = 2`, `forbid_raw_sql = true`, ..) that every model (as `cargo check` compiles it) and query is held to, with per-model exceptions
+- **Profiling & Logging** - Built-in query logging plus execution counters and slow-query stats
+- **Data Lifecycle Tools** - Migrations, seeding, validation, callbacks, soft deletes, and transactions
+- **Entity Manager** - Optional persistence context for aggregate workflows and managed entity lifecycles
+- **Optional Modules** - Attachments, translations, and full-text search are available behind feature flags
+- **Field Encryption** - Optional `encrypted-fields` feature for model-level encrypted columns that automatically encrypt on write and decrypt on load using TideORM's configured encryption key
+- **Tokenization** - Secure record ID encoding/decoding helpers
+
 ## Encrypted Fields
 
 Enable the `encrypted-fields` Cargo feature before using model-level auto-encryption.
@@ -178,7 +211,7 @@ Use model-level encrypted fields when you want selected persisted columns, such 
 
 ```toml
 [dependencies]
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
 ```
 
 ```rust,ignore
@@ -224,31 +257,28 @@ driver stack.
 ```toml
 [dependencies]
 # PostgreSQL
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 
 # MySQL / MariaDB
-tideorm = { version = "0.18.2", default-features = false, features = ["mysql", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["mysql", "runtime-tokio"] }
 
 # SQLite
-tideorm = { version = "0.18.2", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 
 # Enable attachments support explicitly
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
 
 # Enable translations support explicitly
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
 
 # Enable full-text search support explicitly
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio", "fulltext"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext"] }
 
 # Enable the entity manager explicitly
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
-
-# Enable model dirty tracking explicitly
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio", "dirty-tracking"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
 
 # Enable model encrypted fields explicitly
-tideorm = { version = "0.18.2", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
+tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
 ```
 
 Swap `runtime-tokio` for `runtime-async-std` if you run on async-std.
@@ -276,7 +306,6 @@ works without it.
 | `translations` | Compile-time-only feature gate for the translations API and translation-specific benchmarks/tests; adds no extra dependencies |
 | `fulltext` | Compile-time-only feature gate for the full-text search API and fulltext-specific benchmarks/tests; adds no extra dependencies |
 | `entity-manager` | Enables the `EntityManager` facade (`find`, `find_managed`, `load`, `save`, `persist`, `merge`, `remove`, `detach`, `flush`), entity-manager-aware relation loads, and aggregate synchronization for loaded `HasOne`, `HasMany`, and `HasManyThrough` relations |
-| `dirty-tracking` | Enables the model-level `changed_fields()` and `original_value()` helpers and their persisted-state tracking hooks |
 | `encrypted-fields` | Enables `#[tideorm(encrypted = "...")]` model auto-encrypt/decrypt hooks for persisted columns of any serializable type |
 
 Attachments are opt-in. Enable the `attachments` feature when you want to use `tideorm::attachments`, `HasAttachments`, or attachment URL generation helpers. This is a compile-time API gate only; it does not pull in additional crates.
@@ -286,8 +315,6 @@ Translations are opt-in. Enable the `translations` feature when you want to use 
 Full-text search is opt-in. Enable the `fulltext` feature when you want to use `tideorm::fulltext`, `FullTextSearch`, or the highlighting helpers. This is a compile-time API gate only; it does not pull in additional crates.
 
 The entity manager is opt-in. Enable the `entity-manager` feature when you want an explicit persistence context for aggregate workflows: `entity_manager.find::<Model>(...)`, `entity_manager.find_managed::<Model>(...)`, `entity_manager.load(&mut relation)`, `entity_manager.save(&model)`, and managed lifecycle operations such as `persist`, `merge`, `remove`, `detach`, and `flush`. See [docs/entity-manager.md](docs/entity-manager.md) for the full workflow.
-
-Dirty tracking is opt-in. Enable the `dirty-tracking` feature when you want model instances to expose `changed_fields()` and `original_value()` based on the latest persisted snapshot TideORM loaded or saved.
 
 Model encrypted fields are opt-in. Enable the `encrypted-fields` feature when you want `#[tideorm(encrypted = "...")]` to automatically encrypt configured columns on writes and decrypt them on model loads.
 
@@ -302,6 +329,8 @@ Schema sync can also register compiled models by source path with glob-style pat
 `#[tideorm::model]` generates typed constants such as `User::ACTIVE` and relation
 names such as `User::POSTS`. `where_eq(User::ACTIVE, true)` checks the value's
 Rust type; passing `"yes"` fails to compile. String column names remain supported.
+`with(User::relations.posts.then(Post::relations.comments))` loads a typed relation
+path, and a relation of another model fails to compile.
 Use `.auto_models()` to discover linked models without depending on file layout,
 or `.models::<User>()` / `.models::<(User, Post)>()` to select a subset for schema sync.
 
@@ -340,11 +369,11 @@ Core chapters:
 This repository is the core TideORM library. Related projects live separately:
 
 - **[TideORM CLI](https://github.com/mohamadzoh/tideorm-cli)** - External command-line tooling for TideORM
-- **[TideORM Examples](https://github.com/mohamadzoh/tideorm-examples)** - End-to-end example applications and demos
+- **[TideORM Examples](https://github.com/mohamadzoh/tideorm-examples)** - A runnable, self-checking example of each feature
 
 ## Examples
 
-For runnable applications and broader demos, see **[tideorm-examples](https://github.com/mohamadzoh/tideorm-examples)**.
+For a runnable example of each feature, see **[tideorm-examples](https://github.com/mohamadzoh/tideorm-examples)**.
 
 ## Testing
 

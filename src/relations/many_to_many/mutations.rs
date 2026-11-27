@@ -77,22 +77,26 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
         self.parent_key("HasManyThrough::attach_many")?;
         let ids = linkable_ids(related_ids, "HasManyThrough::attach_many")?;
         let db = self.state.source.database()?;
-        db.atomically(async {
-            match exact_keys::<Pivot>(self.related_key, &ids) {
-                Some(keys) if keys.len() > 1 => {
-                    for chunk in keys.chunks(PIVOT_ROWS_PER_STATEMENT) {
-                        self.attach_together(&db, chunk).await?;
-                    }
-                }
-                _ => {
-                    for id in ids {
-                        self.attach(id).await?;
-                    }
+        db.atomically(self.attach_ids(&db, ids)).await
+    }
+
+    /// [`attach`](Self::attach) each of `ids`, already checked and without
+    /// repeats: integer and UUID keys a few hundred to a statement, others
+    /// one at a time.
+    async fn attach_ids(&self, db: &crate::database::Database, ids: Vec<Value>) -> Result<()> {
+        match exact_keys::<Pivot>(self.related_key, &ids) {
+            Some(keys) if keys.len() > 1 => {
+                for chunk in keys.chunks(PIVOT_ROWS_PER_STATEMENT) {
+                    self.attach_together(db, chunk).await?;
                 }
             }
-            Ok(())
-        })
-        .await
+            _ => {
+                for id in ids {
+                    self.attach(id).await?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// [`attach`](Self::attach) `keys`, values of the pivot's related key
@@ -182,20 +186,15 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
         pivot_pair(query, self.foreign_key, self.related_key, parent, related)
     }
 
-    /// Replace the whole association set with exactly `related_ids`.
-    ///
-    /// Delete-then-reinsert, not a diff: every existing pivot row for this owner
-    /// is removed, soft-deleted ones included, and the wanted ids are inserted
-    /// fresh, so any extra columns on a pivot row are lost. Passing no ids
-    /// detaches everything.
+    /// Replace the whole association set with exactly `related_ids`: the pivot
+    /// rows of pairs not among them are deleted for good, trashed ones
+    /// included, and the missing pairs [attached](Self::attach), so a pivot row
+    /// the set keeps is left as it is, extra columns included, and a trashed
+    /// one is restored. Passing no ids detaches everything.
     /// Duplicates in `related_ids` are collapsed, and every id is validated up
     /// front so a bad one cannot be discovered halfway through.
     ///
-    /// The delete and the re-inserts run as one transaction — a failure part way
-    /// through would otherwise leave the associations permanently deleted. It
-    /// joins an ambient transaction as a SAVEPOINT rather than opening a second
-    /// top-level one. Integer and UUID keys are inserted a few hundred to a
-    /// statement, other keys one at a time.
+    /// Both steps run as one transaction, a SAVEPOINT inside the caller's.
     pub async fn sync<V: Into<Value>>(
         &self,
         related_ids: impl IntoIterator<Item = V>,
@@ -203,44 +202,19 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
         let pk = linkable_key(
             self.parent_key("HasManyThrough::sync")?,
             "HasManyThrough::sync",
-        )?
-        .clone();
+        )?;
         let wanted = linkable_ids(related_ids, "HasManyThrough::sync")?;
-
         let db = self.state.source.database()?;
-        let foreign_key = self.foreign_key;
-        let related_key = self.related_key;
-        let scoped_db = db.clone();
-
-        // `Database::transaction` defers to an ambient transaction installed by
-        // the caller, so this nests as a SAVEPOINT instead of opening a second,
-        // independent top-level transaction.
-        db.transaction(async move |_| {
-            // A trashed pivot row left behind would keep a wanted pair
-            // from being inserted again.
-            Pivot::query_with(&scoped_db)
-                .where_eq(foreign_key, pk.clone())
-                .force_delete()
-                .await?;
-
-            match exact_keys::<Pivot>(related_key, &wanted) {
-                Some(keys) => {
-                    insert_pivot_pairs::<Pivot>(&scoped_db, foreign_key, related_key, &pk, &keys)
-                        .await?;
-                }
-                None => {
-                    for id in wanted.chunks(1) {
-                        insert_pivot_pairs::<Pivot>(&scoped_db, foreign_key, related_key, &pk, id)
-                            .await?;
-                    }
-                }
+        db.atomically(async {
+            let mut unwanted = where_key(self.state.source.query::<Pivot>(), self.foreign_key, pk);
+            if !wanted.is_empty() {
+                let column = Pivot::column_named(self.related_key);
+                unwanted = unwanted.where_not_in(column, wanted.clone());
             }
-
-            Ok(())
+            unwanted.force_delete().await?;
+            self.attach_ids(&db, wanted).await
         })
-        .await?;
-
-        Ok(())
+        .await
     }
 }
 
@@ -250,7 +224,7 @@ fn linkable_ids<V: Into<Value>>(
     related_ids: impl IntoIterator<Item = V>,
     context: &str,
 ) -> Result<Vec<Value>> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut ids = Vec::new();
     for id in related_ids.into_iter().map(Into::into) {
         linkable_key(

@@ -71,8 +71,8 @@ mod uuid_columns {
     struct UuidToken {
         #[tideorm(primary_key)]
         id: i64,
-        token: uuid::Uuid,
-        spare: Option<uuid::Uuid>,
+        token: Uuid,
+        spare: Option<Uuid>,
     }
 
     #[tokio::test]
@@ -93,7 +93,7 @@ mod uuid_columns {
         .await
         .expect("failed to create mariadb_uuid_tokens");
 
-        let token = uuid::Uuid::parse_str("0193a5b0-7c1e-7d2f-8a3b-4c5d6e7f8091").unwrap();
+        let token = Uuid::parse_str("0193a5b0-7c1e-7d2f-8a3b-4c5d6e7f8091").unwrap();
         let created = UuidToken::create(UuidToken {
             id: 1,
             token,

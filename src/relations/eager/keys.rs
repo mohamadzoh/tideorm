@@ -207,9 +207,7 @@ fn distinct_by_primary_key<M: Model>(models: Vec<&M>) -> Vec<M> {
     let mut seen = HashSet::new();
     models
         .into_iter()
-        .filter(|model| {
-            seen.insert(serde_json::to_string(&model.primary_key()).unwrap_or_default())
-        })
+        .filter(|model| seen.insert(crate::internal::primary_key_of::<_, Vec<_>>(*model)))
         .cloned()
         .collect()
 }

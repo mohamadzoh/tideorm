@@ -1,5 +1,6 @@
 use super::*;
 
+use quote::format_ident;
 use syn::Ident;
 
 use crate::parse::{ModelField, RelationKind};
@@ -94,24 +95,7 @@ fn build_relation_arm(ctx: &BuildContext, field: &ModelField) -> TokenStream2 {
     let kind = field
         .relation_kind()
         .expect("relation fields have a relation wrapper type");
-    let related_types = field.related_types();
-    let Some(related_ty) = related_types.first() else {
-        return unsupported_relation_arm(&ctx.struct_name, &relation_name, kind);
-    };
-    // Resolve the related rows of every parent in one query, as `Vec<Vec<R>>` for a
-    // to-many relation or `Vec<Option<R>>` for a to-one one.
-    let lookup = match kind {
-        RelationKind::HasManyThrough => through_lookup(ctx, field, related_ty),
-        RelationKind::HasMany
-        | RelationKind::HasOne
-        | RelationKind::BelongsTo
-        | RelationKind::MorphOne
-        | RelationKind::MorphMany => keyed_lookup(ctx, field, related_ty, kind),
-        // `MorphTo` resolves a different target type per row, and a self-referencing
-        // relation nests to any depth, which no fixed set of batched queries covers.
-        RelationKind::MorphTo | RelationKind::SelfRef | RelationKind::SelfRefMany => None,
-    };
-    let Some(related) = lookup else {
+    let Some((_, related)) = eager_lookup(ctx, field) else {
         return unsupported_relation_arm(&ctx.struct_name, &relation_name, kind);
     };
     let is_many = matches!(
@@ -133,6 +117,81 @@ fn build_relation_arm(ctx: &BuildContext, field: &ModelField) -> TokenStream2 {
                 model.#ident.set_cached(related);
             }
         }
+    }
+}
+
+/// The related type of `field` and the lookup that resolves the related rows
+/// of every parent in one query, as `Vec<Vec<R>>` for a to-many relation or
+/// `Vec<Option<R>>` for a to-one one; `None` for a relation `with(..)` has no
+/// eager path for.
+fn eager_lookup(ctx: &BuildContext, field: &ModelField) -> Option<(syn::Type, TokenStream2)> {
+    let kind = field.relation_kind()?;
+    let related_ty = field.related_types().into_iter().next()?;
+    let lookup = match kind {
+        RelationKind::HasManyThrough => through_lookup(ctx, field, &related_ty),
+        RelationKind::HasMany
+        | RelationKind::HasOne
+        | RelationKind::BelongsTo
+        | RelationKind::MorphOne
+        | RelationKind::MorphMany => keyed_lookup(ctx, field, &related_ty, kind),
+        // `MorphTo` resolves a different target type per row, and a self-referencing
+        // relation nests to any depth, which no fixed set of batched queries covers.
+        RelationKind::MorphTo | RelationKind::SelfRef | RelationKind::SelfRefMany => None,
+    }?;
+    Some((related_ty, lookup))
+}
+
+/// `Model::relations`: a typed `tideorm::relations::Relation` per relation
+/// `with(..)` loads, in a struct an anonymous block holds, so its name meets
+/// no other item.
+pub(super) fn generate_typed_relations(ctx: &BuildContext) -> TokenStream2 {
+    let struct_name = &ctx.struct_name;
+    let (fields, relations): (Vec<_>, Vec<_>) = ctx
+        .relation_fields
+        .iter()
+        .filter_map(|field| {
+            let (related_ty, _) = eager_lookup(ctx, field)?;
+            // Inside the struct below, `Self` would be that struct.
+            let related_ty = match &related_ty {
+                syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("Self") => {
+                    quote!(#struct_name)
+                }
+                _ => quote!(#related_ty),
+            };
+            let ident = field.ident();
+            let name = field.name();
+            Some((
+                quote!(pub #ident: ::tideorm::relations::Relation<#struct_name, #related_ty>),
+                quote!(#ident: ::tideorm::relations::Relation::__field(#name)),
+            ))
+        })
+        .unzip();
+    if fields.is_empty() {
+        return quote! {};
+    }
+    let relations_struct = format_ident!("{}Relations", struct_name);
+    let doc = format!(
+        "The relations `with()` loads on `{}`, typed: one field per relation \
+         field, of the same name, so `{}::relations.<field>` names it checked \
+         as it compiles.",
+        ctx.struct_name_str, ctx.struct_name_str
+    );
+    quote! {
+        const _: () = {
+            // Its fields are the model's, which may be `camelCase`.
+            #[allow(non_snake_case)]
+            pub struct #relations_struct {
+                #(#fields),*
+            }
+
+            impl #struct_name {
+                #[doc = #doc]
+                #[allow(non_upper_case_globals)]
+                pub const relations: #relations_struct = #relations_struct {
+                    #(#relations),*
+                };
+            }
+        };
     }
 }
 

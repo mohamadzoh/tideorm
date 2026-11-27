@@ -96,7 +96,7 @@ pub struct TestSoftDelete {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub name: String,
-    pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Model, PartialEq)]
@@ -107,8 +107,8 @@ pub struct TimestampUser {
     pub email: String,
     pub name: String,
     pub login_count: i32,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[tideorm::model(table = "test_products")]
@@ -444,8 +444,8 @@ async fn builders_take_iterables_bound_raw_sql_typed_having_and_reorder() {
 pub struct JoinedOwner {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
-    pub token: uuid::Uuid,
-    pub joined_at: chrono::DateTime<chrono::Utc>,
+    pub token: Uuid,
+    pub joined_at: DateTime<Utc>,
 }
 
 #[tideorm::model(table = "joined_pets")]
@@ -477,12 +477,12 @@ async fn filters_on_a_joined_table_bind_its_column_types() {
     })
     .await;
 
-    let joined_at = chrono::Utc::now() - chrono::Duration::days(1);
+    let joined_at = Utc::now() - chrono::Duration::days(1);
     let mut tokens = Vec::new();
     for name in ["Rex", "Tom"] {
         let owner = JoinedOwner {
             id: 0,
-            token: uuid::Uuid::new_v4(),
+            token: Uuid::new_v4(),
             joined_at,
         }
         .save()
@@ -520,7 +520,7 @@ async fn filters_on_a_joined_table_bind_its_column_types() {
     assert_eq!(by_alias, ["Rex"]);
 
     // Another model's typed column reads that model's column in an aggregate.
-    let latest: Option<chrono::DateTime<chrono::Utc>> = JoinedPet::query()
+    let latest: Option<DateTime<Utc>> = JoinedPet::query()
         .inner_join("joined_owners", "joined_pets.owner_id", "joined_owners.id")
         .max(JoinedOwner::columns.joined_at)
         .await
@@ -572,7 +572,7 @@ async fn filters_on_a_joined_table_bind_its_column_types() {
     #[derive(Debug, PartialEq, serde::Deserialize)]
     struct PetToken {
         name: String,
-        token: uuid::Uuid,
+        token: Uuid,
     }
     let linked: Vec<PetToken> = JoinedPet::query()
         .select_with_linked(
@@ -695,7 +695,7 @@ pub struct HasPost {
     pub id: i64,
     pub user_id: i64,
     pub published: bool,
-    pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// `where_has` and `where_doesnt_have` read the related model's own query, so
@@ -822,7 +822,7 @@ async fn where_has_filters_by_the_related_models_own_query() {
 /// Whether the connected server is `server`: CockroachDB and YugabyteDB run
 /// the PostgreSQL suites, TiDB and Vitess the MySQL ones.
 pub fn on(server: DatabaseServer) -> bool {
-    tideorm::require_db().ok().and_then(|db| db.server()) == Some(server)
+    require_db().ok().and_then(|db| db.server()) == Some(server)
 }
 
 /// Whether to stop a scenario because the connected server is one of
@@ -841,7 +841,7 @@ async fn the_connection_names_its_server() {
     if !setup().await {
         return;
     }
-    let db = tideorm::require_db().expect("global database should be installed");
+    let db = require_db().expect("global database should be installed");
     let server = db.server().expect("a connected handle names its server");
     assert_eq!(server.backend(), backend::DATABASE_TYPE);
     let sql = match backend::DATABASE_TYPE {
@@ -886,7 +886,7 @@ async fn connection_reports_backend_and_runs_raw_sql() {
         return;
     }
 
-    let db = tideorm::require_db().expect("global database should be installed");
+    let db = require_db().expect("global database should be installed");
     db.ping().await.expect("database ping failed");
     assert_eq!(db.backend(), backend::DATABASE_TYPE);
     Database::execute("SELECT 1")
@@ -1032,23 +1032,22 @@ async fn one_statement_takes_values_of_either_integer_width() {
     }
     seed_users(3).await;
 
-    tideorm::db()
-        .transaction(async |_tx| {
-            for (label, filtered) in [
-                ("i32", TestUser::query().where_gt("id", 0_i32)),
-                ("i64", TestUser::query().where_gt("id", 0_i64)),
-                ("i32 again", TestUser::query().where_gt("id", 0_i32)),
-            ] {
-                let users = filtered
-                    .get()
-                    .await
-                    .unwrap_or_else(|error| panic!("{label} failed: {error}"));
-                assert_eq!(users.len(), 3, "{label}");
-            }
-            Ok(())
-        })
-        .await
-        .expect("the transaction commits");
+    db().transaction(async |_tx| {
+        for (label, filtered) in [
+            ("i32", TestUser::query().where_gt("id", 0_i32)),
+            ("i64", TestUser::query().where_gt("id", 0_i64)),
+            ("i32 again", TestUser::query().where_gt("id", 0_i32)),
+        ] {
+            let users = filtered
+                .get()
+                .await
+                .unwrap_or_else(|error| panic!("{label} failed: {error}"));
+            assert_eq!(users.len(), 3, "{label}");
+        }
+        Ok(())
+    })
+    .await
+    .expect("the transaction commits");
 }
 
 #[tokio::test]
@@ -1137,15 +1136,14 @@ async fn transactions_commit_and_roll_back() {
         return;
     }
 
-    tideorm::db()
-        .transaction(async move |_tx| {
-            let saved = user("tx_commit@example.com", "Transaction User", 25, true)
-                .save()
-                .await?;
-            Ok(saved.id)
-        })
-        .await
-        .expect("Transaction should succeed");
+    db().transaction(async move |_tx| {
+        let saved = user("tx_commit@example.com", "Transaction User", 25, true)
+            .save()
+            .await?;
+        Ok(saved.id)
+    })
+    .await
+    .expect("Transaction should succeed");
     let committed = TestUser::query()
         .where_eq("email", "tx_commit@example.com")
         .first()
@@ -1153,7 +1151,7 @@ async fn transactions_commit_and_roll_back() {
         .expect("Query failed");
     assert!(committed.is_some(), "User should exist after commit");
 
-    let db = tideorm::require_db().expect("global database should be installed");
+    let db = require_db().expect("global database should be installed");
     let raw_insert: tideorm::Result<()> = db
         .transaction(async move |tx| {
             tx.connection()
@@ -1265,7 +1263,7 @@ async fn transactions_begin_with_their_options() {
             ..TransactionOptions::default()
         }
     };
-    let db = tideorm::require_db().expect("global database should be installed");
+    let db = require_db().expect("global database should be installed");
 
     // MySQL reports the open transaction's level and mode only through
     // performance_schema, which MariaDB leaves off and TiDB lacks: there the
@@ -1974,8 +1972,8 @@ pub struct TypedValueRow {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub uid: Uuid,
-    pub day: chrono::NaiveDate,
-    pub at: chrono::DateTime<chrono::Utc>,
+    pub day: NaiveDate,
+    pub at: DateTime<Utc>,
     pub amount: Decimal,
     pub note: Option<String>,
     pub data: Vec<u8>,
@@ -1999,7 +1997,7 @@ async fn typed_value_rows() -> Vec<TypedValueRow> {
         .into_iter()
         .enumerate()
     {
-        let at = chrono::NaiveDate::from_ymd_opt(year, 7, 20)
+        let at = NaiveDate::from_ymd_opt(year, 7, 20)
             .unwrap()
             .and_hms_micro_opt(20, 17, 40, 123_456)
             .unwrap()
@@ -2095,6 +2093,37 @@ async fn typed_values_round_trip_and_filter() {
         .expect("row should exist");
     assert_eq!(updated.uid, Uuid::nil());
     assert_eq!(updated.amount, Decimal::new(99, 1));
+}
+
+/// A decimal column steps by a fraction, a `Decimal` or an `f64`, exactly
+/// and in one statement, so a guarded decrement cannot overdraw it.
+#[tokio::test]
+async fn a_decimal_column_steps_by_a_fraction() {
+    if !setup().await {
+        return;
+    }
+    let rows = typed_value_rows().await;
+    let charge = || {
+        TypedValueRow::update_all()
+            .decrement(TypedValueRow::AMOUNT, Decimal::new(675, 2))
+            .where_eq(TypedValueRow::ID, rows[0].id)
+            .where_gte(TypedValueRow::AMOUNT, Decimal::new(675, 2))
+            .execute()
+    };
+    assert_eq!(charge().await.expect("decimal decrement failed"), 1);
+    // 3.25 left: the guard keeps a second charge from running.
+    assert_eq!(charge().await.expect("decimal decrement failed"), 0);
+    TypedValueRow::update_all()
+        .increment(TypedValueRow::AMOUNT, 0.5)
+        .where_eq(TypedValueRow::ID, rows[0].id)
+        .execute()
+        .await
+        .expect("float increment failed");
+    let row = TypedValueRow::find(rows[0].id)
+        .await
+        .expect("find failed")
+        .expect("row should exist");
+    assert_eq!(row.amount, Decimal::new(375, 2));
 }
 
 #[tokio::test]
@@ -2252,8 +2281,8 @@ pub struct NaiveTimestampRow {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub name: String,
-    pub created_at: chrono::NaiveDateTime,
-    pub updated_at: chrono::NaiveDateTime,
+    pub created_at: NaiveDateTime,
+    pub updated_at: NaiveDateTime,
 }
 
 #[tokio::test]
@@ -2268,7 +2297,7 @@ async fn naive_timestamps_are_managed_like_utc_ones() {
         t.timestamps_naive();
     })
     .await;
-    let before = chrono::Utc::now().naive_utc() - chrono::TimeDelta::seconds(5);
+    let before = Utc::now().naive_utc() - chrono::TimeDelta::seconds(5);
     let saved = NaiveTimestampRow {
         id: 0,
         name: "a".into(),
@@ -2325,18 +2354,12 @@ async fn constraint_failures_keep_their_kind() {
     let orphan = insert("1, 999, 1")
         .await
         .expect_err("an orphan row inserted");
-    assert_eq!(
-        orphan.failure_kind(),
-        tideorm::error::DbFailureKind::ForeignKeyViolation
-    );
+    assert_eq!(orphan.failure_kind(), DbFailureKind::ForeignKeyViolation);
     // TiDB parses a CHECK but enforces none unless `tidb_enable_check_constraint`
     // is set globally (off by default)
     if !skip_on(&[DatabaseServer::TiDb], "CHECK enforcement by default") {
         let zero = insert("2, 1, 0").await.expect_err("qty 0 passed its CHECK");
-        assert_eq!(
-            zero.failure_kind(),
-            tideorm::error::DbFailureKind::CheckViolation
-        );
+        assert_eq!(zero.failure_kind(), DbFailureKind::CheckViolation);
     }
     Database::execute("DROP TABLE constraint_children")
         .await
@@ -2494,7 +2517,7 @@ async fn a_locked_read_check_write_does_not_oversell() {
     // Two requests each take 3 of the 4 at once. Unlocked, both read 4 and
     // both succeed; locked, the second waits for the first to commit.
     let take = move || {
-        tideorm::db().transaction(async move |_tx| {
+        db().transaction(async move |_tx| {
             let mut row = TestUser::query()
                 .where_eq("id", id)
                 .lock_for_update()
@@ -2547,7 +2570,7 @@ async fn a_held_row_lock_is_skipped_or_refused_at_once() {
 
     let (locked, on_locked) = tokio::sync::oneshot::channel();
     let (release, on_release) = tokio::sync::oneshot::channel::<()>();
-    let holder = tokio::spawn(tideorm::db().transaction(async move |_tx| {
+    let holder = tokio::spawn(db().transaction(async move |_tx| {
         TestUser::query()
             .where_eq("id", held)
             .lock_for_update()
@@ -2581,17 +2604,16 @@ async fn a_held_row_lock_is_skipped_or_refused_at_once() {
 
     // In a transaction: TiDB's locking read outside one takes no lock.
     let locked = |share: bool| async move {
-        tideorm::db()
-            .transaction(async move |_tx| {
-                let query = TestUser::query().where_eq("id", held);
-                let query = if share {
-                    query.lock_for_share()
-                } else {
-                    query.lock_for_update()
-                };
-                query.nowait().first().await
-            })
-            .await
+        db().transaction(async move |_tx| {
+            let query = TestUser::query().where_eq("id", held);
+            let query = if share {
+                query.lock_for_share()
+            } else {
+                query.lock_for_update()
+            };
+            query.nowait().first().await
+        })
+        .await
     };
     let mut refusals = vec![("lock_for_update", locked(false).await)];
     // TiDB refuses a shared lock outright unless its no-op functions are on,
@@ -2603,7 +2625,7 @@ async fn a_held_row_lock_is_skipped_or_refused_at_once() {
         let error = refused.expect_err(lock);
         assert_eq!(
             error.failure_kind(),
-            tideorm::error::DbFailureKind::LockNotAvailable,
+            DbFailureKind::LockNotAvailable,
             "{lock}: {error}"
         );
         assert!(error.is_retryable(), "{lock}: {error}");
@@ -2622,8 +2644,8 @@ pub struct StampedAccount {
     pub id: i64,
     pub email: String,
     pub plan: String,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[tideorm::model(table = "stamped_settings")]
@@ -2631,8 +2653,8 @@ pub struct StampedSetting {
     #[tideorm(primary_key)]
     pub key: String,
     pub value: String,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[tokio::test]
@@ -2708,7 +2730,7 @@ async fn managed_timestamps_survive_upserts_and_request_bodies() {
     let first = StampedSetting::insert_or_update(setting("dark"), vec!["key"])
         .await
         .expect("upsert failed");
-    assert_ne!(first.created_at, chrono::DateTime::<chrono::Utc>::default());
+    assert_ne!(first.created_at, DateTime::<Utc>::default());
     pause().await;
     let second = StampedSetting::insert_or_update(setting("light"), vec!["key"])
         .await
@@ -2746,7 +2768,7 @@ async fn a_cached_read_does_not_outlive_a_commit() {
     };
     assert_eq!(cached_name().await, "Before");
 
-    let writer = tokio::spawn(tideorm::db().transaction(async move |_tx| {
+    let writer = tokio::spawn(db().transaction(async move |_tx| {
         let mut row = TestUser::find(id).await?.expect("row should exist");
         row.name = "After".into();
         row.update().await?;
@@ -3503,7 +3525,7 @@ pub struct BinnedArticleLabel {
     pub id: i64,
     pub article_id: i64,
     pub label_id: i64,
-    pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// A soft-deleted pivot row unlinks its pair for every read, `attach()`
@@ -4420,7 +4442,7 @@ async fn write_schema_exports_a_table_that_can_be_recreated_from_the_file() {
         .await
         .expect("drop failed");
     if backend::DATABASE_TYPE == DatabaseType::Postgres {
-        let left = tideorm::require_db()
+        let left = require_db()
             .unwrap()
             .query_raw_json(
                 "SELECT relname FROM pg_catalog.pg_class WHERE relname = 'exported_rows_id_seq'",
@@ -4712,7 +4734,7 @@ pub struct CodedTag {
     #[tideorm(primary_key)]
     pub code: String,
     pub name: String,
-    pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// `save()` over a trashed row of a model keyed by the client updates it: the
@@ -4776,7 +4798,8 @@ async fn saving_a_trashed_row_of_a_client_keyed_model_updates_it() {
 
 /// Without callbacks, `save()` of a key the client sets sends the `UPDATE`
 /// first and inserts only when it matched no row: nothing asks for the row
-/// beforehand. A row saved unchanged is still a match, on MySQL too.
+/// beforehand. A row saved unchanged writes nothing: it is only read back,
+/// which finds it, so nothing is inserted either.
 #[tokio::test]
 async fn saving_a_client_keyed_model_updates_first_and_inserts_on_a_miss() {
     use tideorm::logging::{LogLevel, QueryLogEntry, QueryLogger};
@@ -4818,12 +4841,12 @@ async fn saving_a_client_keyed_model_updates_first_and_inserts_on_a_miss() {
     QueryLogger::clear_history();
     QueryLogger::disable();
 
-    for history in [&inserted, &unchanged] {
-        assert!(history[0].sql.starts_with("UPDATE"), "{history:#?}");
-        assert_eq!(count(history, "UPDATE"), 1, "{history:#?}");
-    }
+    assert!(inserted[0].sql.starts_with("UPDATE"), "{inserted:#?}");
+    assert_eq!(count(&inserted, "UPDATE"), 1, "{inserted:#?}");
     assert_eq!(count(&inserted, "INSERT"), 1, "{inserted:#?}");
+    assert_eq!(count(&unchanged, "UPDATE"), 0, "{unchanged:#?}");
     assert_eq!(count(&unchanged, "INSERT"), 0, "{unchanged:#?}");
+    assert_eq!(count(&unchanged, "SELECT"), 1, "{unchanged:#?}");
     assert_eq!(CodedTag::query().count().await.expect("count failed"), 1);
 }
 
@@ -4926,8 +4949,8 @@ async fn an_upsert_with_nothing_to_update_keeps_the_stored_row() {
                 email: email.into(),
                 name: name.into(),
                 login_count: 0,
-                created_at: chrono::Utc::now(),
-                updated_at: chrono::Utc::now(),
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
             })
             .await
             .expect("upsert with no update columns failed");
@@ -5239,7 +5262,7 @@ pub struct TreeNode {
     pub id: i64,
     pub parent_id: Option<i64>,
     pub name: String,
-    pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// A `where_has` of a model on itself reads the related rows under an alias of
@@ -5447,9 +5470,9 @@ async fn unions_empty_documents_and_trashed_rows_keep_their_meaning() {
     TestSoftDelete::create(soft_deletable("live"))
         .await
         .expect("create failed");
-    let stamp = chrono::DateTime::parse_from_rfc3339("2001-01-01T00:00:00Z")
+    let stamp = DateTime::parse_from_rfc3339("2001-01-01T00:00:00Z")
         .expect("valid timestamp")
-        .with_timezone(&chrono::Utc);
+        .with_timezone(&Utc);
     TestSoftDelete::update_all()
         .with_trashed()
         .set("deleted_at", stamp)
@@ -5542,11 +5565,11 @@ async fn a_transaction_a_failed_statement_aborted_does_not_report_a_commit() {
         email: "same@example.com".into(),
         name: name.into(),
         login_count: 0,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
     };
     let (first, duplicate) = (user("first"), user("duplicate"));
-    let result: tideorm::Result<()> = tideorm::db()
+    let result: tideorm::Result<()> = db()
         .transaction(async move |_tx| {
             TimestampUser::create(first).await?;
             let refused = TimestampUser::create(duplicate).await;
@@ -5587,7 +5610,7 @@ async fn a_nested_transaction_cancelled_anywhere_leaves_a_consistent_outcome() {
         .build()
         .await
         .unwrap();
-    let table = format!("cancelled_nested_{}", uuid::Uuid::new_v4().simple());
+    let table = format!("cancelled_nested_{}", Uuid::new_v4().simple());
     db.exec_raw(&format!("CREATE TABLE {table}(id BIGINT PRIMARY KEY)"))
         .await
         .unwrap();
@@ -5679,7 +5702,7 @@ async fn a_transaction_cancelled_anywhere_is_all_or_nothing() {
             .build()
     };
     let (db, observer) = (pool().await.unwrap(), pool().await.unwrap());
-    let table = format!("cancelled_outer_{}", uuid::Uuid::new_v4().simple());
+    let table = format!("cancelled_outer_{}", Uuid::new_v4().simple());
     db.exec_raw(&format!("CREATE TABLE {table}(id BIGINT PRIMARY KEY)"))
         .await
         .unwrap();
@@ -5741,7 +5764,7 @@ async fn a_transaction_cancelled_anywhere_is_all_or_nothing() {
 struct NamedSeed(&'static str);
 
 #[tideorm::async_trait::async_trait]
-impl tideorm::seeding::Seed for NamedSeed {
+impl Seed for NamedSeed {
     fn name(&self) -> &str {
         self.0
     }
@@ -5765,13 +5788,13 @@ async fn a_rollback_names_the_recorded_seed_it_cannot_find() {
         .await
         .expect("failed to drop the seed ledger");
     let registered = || {
-        tideorm::seeding::Seeder::new()
+        Seeder::new()
             .add(NamedSeed("first"))
             .add(NamedSeed("renamed"))
     };
     registered().run().await.expect("seeding failed");
 
-    let current = tideorm::seeding::Seeder::new().add(NamedSeed("first"));
+    let current = Seeder::new().add(NamedSeed("first"));
     let error = current
         .rollback()
         .await
@@ -5808,7 +5831,7 @@ pub struct SeededNote {
 struct SeededNoteSeed;
 
 #[tideorm::async_trait::async_trait]
-impl tideorm::seeding::Seed for SeededNoteSeed {
+impl Seed for SeededNoteSeed {
     fn name(&self) -> &str {
         "seeded_notes"
     }
@@ -5859,12 +5882,12 @@ pub struct StampedEntry {
     pub id: i64,
     pub name: String,
     #[tideorm(default = "CURRENT_TIMESTAMP")]
-    pub stamped_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub stamped_at: Option<DateTime<Utc>>,
 }
 
 /// Sync adds a column with a current-time default to a table that has rows.
-/// SQLite cannot `ADD COLUMN` with such a default, so there it adds the
-/// column without one, and warns, where it failed `connect()`.
+/// SQLite cannot `ADD COLUMN` with such a default to a table with rows, so
+/// there it adds the column without one, and warns, where it failed `connect()`.
 #[tokio::test]
 async fn sync_adds_a_current_time_column_to_a_table_with_rows() {
     if !setup().await {
@@ -5931,7 +5954,7 @@ async fn recreate_sync_drops_a_referencing_table_first() {
         ],
     )
     .await;
-    let db = tideorm::require_db().expect("global database should be installed");
+    let db = require_db().expect("global database should be installed");
     SyncRegistry::clear();
     SyncRegistry::register_schema(sync_table("sync_parents"));
     SyncRegistry::register_schema(
@@ -5951,7 +5974,7 @@ async fn recreate_sync_drops_a_referencing_table_first() {
 
 /// `Additive` refuses a `NOT NULL` column without a default on a table with
 /// rows, which it added as nullable, leaving rows the model cannot read; an
-/// empty table takes the column.
+/// empty table takes the column, `NOT NULL` (SQLite added it as nullable).
 #[tokio::test]
 async fn additive_sync_refuses_a_required_column_on_a_table_with_rows() {
     use tideorm::sync::{ColumnDef, SyncMode, SyncRegistry, sync_database_with};
@@ -5967,7 +5990,7 @@ async fn additive_sync_refuses_a_required_column_on_a_table_with_rows() {
         ],
     )
     .await;
-    let db = tideorm::require_db().expect("global database should be installed");
+    let db = require_db().expect("global database should be installed");
     let code = || ColumnDef::new("code", ColumnType::Text).not_null();
     SyncRegistry::clear();
     SyncRegistry::register_schema(sync_table("sync_empty").column(code()));
@@ -5979,12 +6002,16 @@ async fn additive_sync_refuses_a_required_column_on_a_table_with_rows() {
         message.contains("'code'") && message.contains("sync_filled"),
         "{message}"
     );
-    let has_code = async |table: &str| {
+    let code = async |table: &str| {
         let columns = db.catalog().columns(table).await.expect("columns failed");
-        columns.iter().any(|column| column.name == "code")
+        columns.into_iter().find(|column| column.name == "code")
     };
-    assert!(has_code("sync_empty").await);
-    assert!(!has_code("sync_filled").await);
+    assert!(
+        code("sync_empty")
+            .await
+            .is_some_and(|column| !column.nullable)
+    );
+    assert!(code("sync_filled").await.is_none());
 }
 
 /// Re-running `create_table_if_not_exists`, as after a half-applied
@@ -6257,7 +6284,7 @@ async fn write_schema_of_cockroachdb_restores_into_another_database() {
     );
     assert!(!file.contains("CREATE SCHEMA public"), "{file}");
 
-    let restored = format!("tideorm_restored_{}", uuid::Uuid::new_v4().simple());
+    let restored = format!("tideorm_restored_{}", Uuid::new_v4().simple());
     Database::execute(&format!("CREATE DATABASE {restored}"))
         .await
         .expect("create database failed");
@@ -6567,7 +6594,7 @@ async fn pivots_resolve_renamed_keys_and_other_key_types() {
 #[tideorm::model(table = "natural_accounts")]
 pub struct NaturalAccount {
     #[tideorm(primary_key)]
-    pub id: uuid::Uuid,
+    pub id: Uuid,
     pub email: String,
     pub role: String,
     pub name: String,
@@ -6589,7 +6616,7 @@ async fn update_all_except_keeps_the_stored_key() {
     })
     .await;
     let first = NaturalAccount::create(NaturalAccount {
-        id: uuid::Uuid::new_v4(),
+        id: Uuid::new_v4(),
         email: "a@example.com".into(),
         role: "admin".into(),
         name: "first".into(),
@@ -6600,7 +6627,7 @@ async fn update_all_except_keeps_the_stored_key() {
     NaturalAccount::on_conflict(vec!["email"])
         .update_all_except(vec!["role"])
         .insert(NaturalAccount {
-            id: uuid::Uuid::new_v4(),
+            id: Uuid::new_v4(),
             email: "a@example.com".into(),
             role: "user".into(),
             name: "second".into(),
@@ -6755,7 +6782,7 @@ pub struct GuardedRow {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub name: String,
-    pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 impl Callbacks for GuardedRow {
@@ -6844,7 +6871,7 @@ async fn save_with_many_updates_stored_children() {
 pub struct TimedEvent {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
-    pub at: chrono::DateTime<chrono::Utc>,
+    pub at: DateTime<Utc>,
 }
 
 /// Aggregates read as the columns they summarize: a second MAX of a
@@ -6860,7 +6887,7 @@ async fn aggregates_decode_each_value_by_its_column() {
         t.timestamptz("at").not_null();
     })
     .await;
-    let now = chrono::Utc::now();
+    let now = Utc::now();
     for at in [now - chrono::Duration::hours(1), now] {
         TimedEvent::create(TimedEvent {
             at,
@@ -6869,10 +6896,7 @@ async fn aggregates_decode_each_value_by_its_column() {
         .await
         .expect("create failed");
     }
-    let (first, last): (
-        Option<chrono::DateTime<chrono::Utc>>,
-        Option<chrono::DateTime<chrono::Utc>>,
-    ) = TimedEvent::query()
+    let (first, last): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = TimedEvent::query()
         .aggregates(&[Aggregate::min("at"), Aggregate::max("at")])
         .await
         .expect("aggregates failed");
@@ -7808,4 +7832,51 @@ async fn a_failed_migration_takes_its_ddl_back() {
         "the failed migration's table survived it"
     );
     fresh_tables(&[ledger], &[]).await;
+}
+
+/// `update()` writes only the columns that changed since the row was read:
+/// a column another writer changed in the meantime keeps that writer's
+/// value. A model with no change sends no UPDATE, so `updated_at` stays, and
+/// it comes back as the row is stored.
+#[tokio::test]
+async fn update_writes_only_the_changed_columns() {
+    if !setup().await {
+        return;
+    }
+    let created = TimestampUser::create(TimestampUser {
+        id: 0,
+        email: "partial@example.com".into(),
+        name: "first".into(),
+        login_count: 0,
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+    })
+    .await
+    .expect("create failed");
+    let set_by_another_writer = |sql: &str, value: DbValue| {
+        let sql = format!("UPDATE timestamp_users SET {sql} = {}", param(1));
+        async move {
+            Database::execute_with_params(&sql, vec![value])
+                .await
+                .expect("raw update failed");
+        }
+    };
+
+    let mut user = TimestampUser::find(created.id)
+        .await
+        .expect("find failed")
+        .expect("the row exists");
+    set_by_another_writer("login_count", 5.into()).await;
+    user.name = "second".into();
+    let user = user.update().await.expect("update failed");
+    assert_eq!((user.name.as_str(), user.login_count), ("second", 5));
+
+    let long_ago = DateTime::from_timestamp(1_000_000_000, 0).unwrap();
+    set_by_another_writer("updated_at", long_ago.into()).await;
+    let unchanged = user
+        .update()
+        .await
+        .expect("an update with no change failed");
+    assert_eq!(unchanged.updated_at, long_ago, "no UPDATE ran");
+    assert_eq!(unchanged.name, "second");
 }

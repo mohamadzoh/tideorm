@@ -278,5 +278,5 @@ impl<M: Model> QueryBuilder<M> {
 
 /// Whether `value` is SQL NULL or the JSON `null`, which no ordering compares.
 fn is_null_value(value: &Value) -> bool {
-    crate::query::is_sql_null(value) || crate::query::is_json_null(value)
+    is_sql_null(value) || is_json_null(value)
 }

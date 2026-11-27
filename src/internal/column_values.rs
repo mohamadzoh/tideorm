@@ -64,7 +64,7 @@ fn array_value(value: &serde_json::Value, element: &ColumnType) -> Option<Value>
                 item if crate::query::is_sql_null(&item) => {
                     narrow_null(&array_type).unwrap_or(item)
                 }
-                item => integer_as(item, array_type.clone()),
+                item => integer_as(item, &array_type),
             };
             (item.array_type() == array_type).then_some(item)
         })
@@ -186,17 +186,23 @@ fn typed_null(column_type: &ColumnType) -> Value {
 
 /// Whether `value` is a non-NULL integer, signed or not.
 pub(crate) fn is_integer_value(value: &Value) -> bool {
-    matches!(
-        value,
-        Value::TinyInt(Some(_))
-            | Value::SmallInt(Some(_))
-            | Value::Int(Some(_))
-            | Value::BigInt(Some(_))
-            | Value::TinyUnsigned(Some(_))
-            | Value::SmallUnsigned(Some(_))
-            | Value::Unsigned(Some(_))
-            | Value::BigUnsigned(Some(_))
-    )
+    integer_value(value).is_some()
+}
+
+/// The integer `value` holds, signed or not, widened; `None` for NULL or a
+/// value of another type.
+pub(crate) fn integer_value(value: &Value) -> Option<i128> {
+    match *value {
+        Value::TinyInt(value) => value.map(i128::from),
+        Value::SmallInt(value) => value.map(i128::from),
+        Value::Int(value) => value.map(i128::from),
+        Value::BigInt(value) => value.map(i128::from),
+        Value::TinyUnsigned(value) => value.map(i128::from),
+        Value::SmallUnsigned(value) => value.map(i128::from),
+        Value::Unsigned(value) => value.map(i128::from),
+        Value::BigUnsigned(value) => value.map(i128::from),
+        _ => None,
+    }
 }
 
 /// Whether `column_type` holds integers, signed or not.
@@ -353,7 +359,7 @@ fn holds(column_type: &ColumnType, value: &Value) -> bool {
 /// `value` as the integer of type `field` when both are integers and it
 /// fits, so a key read from one model's field can be set on another's of
 /// another width; anything else as it is.
-pub(crate) fn integer_as(value: Value, field: ArrayType) -> Value {
+pub(crate) fn integer_as(value: Value, field: &ArrayType) -> Value {
     let integer = match value {
         Value::TinyInt(Some(n)) => i128::from(n),
         Value::SmallInt(Some(n)) => i128::from(n),
@@ -382,28 +388,5 @@ pub(crate) fn integer_as(value: Value, field: ArrayType) -> Value {
 /// `value` as a JSON document: a JSON value as itself, SQL NULL as `null`,
 /// and anything else as the JSON its Rust type serializes to.
 pub(crate) fn value_document(value: &Value) -> serde_json::Value {
-    use serde_json::to_value;
-
-    if *value == value.as_null() {
-        return serde_json::Value::Null;
-    }
-    let document = match value {
-        Value::Json(Some(json)) => return json.as_ref().clone(),
-        Value::ChronoDate(Some(date)) => to_value(date),
-        Value::ChronoTime(Some(time)) => to_value(time),
-        Value::ChronoDateTime(Some(moment)) => to_value(moment),
-        Value::ChronoDateTimeUtc(Some(moment)) => to_value(moment),
-        Value::ChronoDateTimeLocal(Some(moment)) => to_value(moment),
-        Value::ChronoDateTimeWithTimeZone(Some(moment)) => to_value(moment),
-        Value::Decimal(Some(decimal)) => to_value(decimal),
-        Value::Bytes(Some(bytes)) => to_value(bytes),
-        Value::Array(_, Some(items)) => {
-            return serde_json::Value::Array(items.iter().map(value_document).collect());
-        }
-        other => {
-            return crate::orm::sql_builder::value_to_json_value(other)
-                .unwrap_or_else(|_| serde_json::Value::String(other.to_string()));
-        }
-    };
-    document.unwrap_or(serde_json::Value::Null)
+    crate::orm::sql_builder::value_to_json_value(value).unwrap_or(serde_json::Value::Null)
 }

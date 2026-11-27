@@ -255,7 +255,7 @@ async fn a_failed_batch_reports_the_migrations_done_before_it() {
     let failure = migrator.run().await.unwrap_err();
     assert!(failure.to_string().contains("first"), "{failure}");
     assert_eq!(versions(&failure.result.applied), ["001", "002"]);
-    let error: tideorm::Error = failure.into();
+    let error: Error = failure.into();
     assert!(error.to_string().contains("first"), "{error}");
 
     let failure = migrator.refresh().await.unwrap_err();
@@ -292,12 +292,12 @@ async fn connect_only_runs_none_of_the_startup_work() {
     struct Refused;
 
     #[tideorm::async_trait::async_trait]
-    impl tideorm::seeding::Seed for Refused {
+    impl Seed for Refused {
         fn name(&self) -> &str {
             "refused"
         }
         async fn run(&self, _db: &Database) -> tideorm::Result<()> {
-            Err(tideorm::Error::query("the seed ran"))
+            Err(Error::query("the seed ran"))
         }
     }
 
@@ -388,7 +388,7 @@ async fn a_transaction_keeps_the_migration_lock_until_it_ends() {
                 );
                 match commit {
                     true => Ok(()),
-                    false => Err(tideorm::Error::query("roll the migration back")),
+                    false => Err(Error::query("roll the migration back")),
                 }
             })
             .await;

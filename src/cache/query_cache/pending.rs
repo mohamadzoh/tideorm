@@ -126,7 +126,7 @@ impl PendingInvalidations {
             cache.clear();
         } else {
             for database in &self.databases {
-                cache.invalidate_database(database.clone());
+                cache.invalidate_database(database);
             }
             for table in &self.tables {
                 cache.invalidate_model(table);
@@ -159,9 +159,13 @@ pub(crate) fn replace(record: Option<Record>) -> PendingGuard {
 
 /// Run `undo` if the innermost open transaction does not commit. Outside a
 /// transaction nothing can roll back, and `undo` is dropped unrun.
-#[cfg(any(feature = "entity-manager", feature = "dirty-tracking"))]
 pub(crate) fn undo_on_rollback(undo: impl FnOnce() + Send + 'static) {
     record(|pending| pending.undo.push(Box::new(undo)));
+}
+
+/// Whether a transaction is open in the current poll.
+pub(crate) fn in_transaction() -> bool {
+    CURRENT.with(|slot| slot.borrow().is_some())
 }
 
 /// Note an invalidation against the innermost open transaction, if any.

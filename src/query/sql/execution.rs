@@ -31,9 +31,9 @@ impl<M: Model> QueryBuilder<M> {
     /// The direction `chunk()` pages in: the query's ordering, which may only
     /// be by the model's primary key, using its Rust field or database column
     /// name, optionally qualified by the model's table; otherwise ascending.
-    fn chunk_order(&self, primary_key: &str) -> Result<crate::query::Order> {
+    fn chunk_order(&self, primary_key: &str) -> Result<Order> {
         match self.clauses.order_by.as_slice() {
-            [] => Ok(crate::query::Order::Asc),
+            [] => Ok(Order::Asc),
             [(column, direction)] if M::own_column_name(column) == Some(primary_key) => {
                 Ok(*direction)
             }
@@ -200,7 +200,7 @@ impl<M: Model> QueryBuilder<M> {
 
         // An embedded query's tables are among the dependencies already.
         for union in &self.clauses.unions {
-            if let crate::query::Operand::Sql { sql, .. } = &union.operand {
+            if let Operand::Sql { sql, .. } = &union.operand {
                 collect_tables_from_sql(sql, &mut tables);
             }
         }
@@ -215,12 +215,12 @@ impl<M: Model> QueryBuilder<M> {
             collect_tables_from_sql(expression, &mut tables);
         }
         for having in &self.clauses.having_conditions {
-            if let crate::query::HavingClause::Raw { sql, .. } = having {
+            if let HavingClause::Raw { sql, .. } = having {
                 collect_tables_from_sql(sql, &mut tables);
             }
         }
         for (column, _) in &self.clauses.order_by {
-            if let Some(expression) = crate::query::builder::raw_order_by_expression(column) {
+            if let Some(expression) = builder::raw_order_by_expression(column) {
                 collect_tables_from_sql(expression, &mut tables);
             }
         }
@@ -315,13 +315,13 @@ impl<M: Model> QueryBuilder<M> {
     /// the database may have applied a cancelled one.
     pub(crate) async fn invalidating_model_state<T>(
         db: &crate::database::Database,
-        future: impl std::future::Future<Output = Result<T>>,
+        future: impl Future<Output = Result<T>>,
         rows: impl FnOnce(&T) -> u64,
     ) -> Result<T> {
         struct Snapshots<'a, M: Model> {
             db: &'a crate::database::Database,
             wrote: bool,
-            model: std::marker::PhantomData<M>,
+            model: PhantomData<M>,
         }
 
         impl<M: Model> Drop for Snapshots<'_, M> {
@@ -336,7 +336,7 @@ impl<M: Model> QueryBuilder<M> {
         let mut snapshots = Snapshots::<M> {
             db,
             wrote: true,
-            model: std::marker::PhantomData,
+            model: PhantomData,
         };
         // Every table in this database is invalidated: cascades and triggers can write other tables,
         // even when a trigger suppresses every directly affected row.
@@ -507,15 +507,15 @@ fn sql_tokens(sql: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Collect the tables named inside a condition's SQL-carrying operands.
-fn collect_condition_tables(condition: &crate::query::WhereCondition, tables: &mut Vec<String>) {
+fn collect_condition_tables(condition: &WhereCondition, tables: &mut Vec<String>) {
     match &condition.value {
-        crate::query::ConditionValue::RawExpr(query_sql) => {
+        ConditionValue::RawExpr(query_sql) => {
             collect_tables_from_sql(query_sql, tables);
         }
-        crate::query::ConditionValue::RawTemplate { sql, .. } => {
+        ConditionValue::RawTemplate { sql, .. } => {
             collect_tables_from_sql(sql, tables);
         }
-        crate::query::ConditionValue::Subquery(subquery) => {
+        ConditionValue::Subquery(subquery) => {
             if let Some(table) = subquery.named_table() {
                 push_table_tag(tables, table);
             }

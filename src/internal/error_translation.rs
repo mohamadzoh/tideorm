@@ -136,7 +136,7 @@ pub(crate) fn translate_connection_error(err: OrmError) -> Error {
 /// SQLSTATE and no source chain.
 pub(crate) fn reclassify_error(
     err: OrmError,
-    class: impl FnOnce(String, Option<Box<crate::error::DbFailure>>) -> Error,
+    class: impl FnOnce(String, Option<Box<DbFailure>>) -> Error,
 ) -> Error {
     match translate_error(err) {
         connection @ Error::Connection { .. } => connection,

@@ -28,7 +28,7 @@ struct Link {
 }
 
 async fn database() -> Database {
-    tideorm::tokenization::TokenConfig::set_encryption_key("boundary-audit-key");
+    TokenConfig::set_encryption_key("boundary-audit-key");
     let db = global_memory_database("CREATE TABLE boundary_links(id INTEGER PRIMARY KEY,secret_id INTEGER); INSERT INTO boundary_links VALUES(1,1),(2,2); CREATE TABLE boundary_hosts(id INTEGER PRIMARY KEY,secret_id INTEGER,secret TEXT); CREATE TABLE boundary_secrets(id INTEGER PRIMARY KEY,group_id INTEGER,secret TEXT,plain TEXT); INSERT INTO boundary_hosts VALUES(1,1,'plain'),(2,2,'plain')").await;
     for id in [1, 2] {
         Secret::create(Secret {
@@ -242,7 +242,7 @@ struct Named {
 /// as a conflict target.
 #[tokio::test]
 async fn a_column_named_like_an_encrypted_field_stays_plaintext() {
-    tideorm::tokenization::TokenConfig::set_encryption_key("boundary-audit-key");
+    TokenConfig::set_encryption_key("boundary-audit-key");
     let db = global_memory_database(
         "CREATE TABLE boundary_named(id INTEGER PRIMARY KEY, token_enc TEXT, token TEXT UNIQUE)",
     )

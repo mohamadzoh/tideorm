@@ -228,7 +228,7 @@ async fn load() -> tideorm::Result<Option<UserRole>> {
 The derive also emits:
 
 - A typed column constant per column (`User::EMAIL`, a `Column<String>`) and the `User::columns` struct with one field per column (`User::columns.email`). See [Typed Columns](typed-columns.md).
-- A constant per relation field holding its name (`User::POSTS` is `"posts"`), for eager loading.
+- A constant per relation field holding its name (`User::POSTS` is `"posts"`), for eager loading, and the `User::relations` struct with a typed `Relation` per relation `with()` loads (`User::relations.posts`). See [Eager Loading](relations.md#eager-loading).
 - `ModelMeta`, whose associated functions describe the model: `table_name()`, `schema_name()`, `primary_key_names()`, `primary_key_name()`, `primary_key_auto_increment()`, `column_names()`, `field_names()`, `hidden_attributes()`, `searchable_fields()`, `translatable_fields()`, `encrypted_fields()`, `soft_delete_enabled()`, `deleted_at_column()`, `has_timestamps()`, `indexes()` and `unique_indexes()`, among others.
 - `Validate` from the `#[validate(..)]` rules (see [Validation](validation.md)), and `Tokenizable` when `tokenize` is set.
 - A registration that lets `TideConfig::auto_models()` and `models_matching(..)` find the model (see [Schema Sync and Export](schema.md)).

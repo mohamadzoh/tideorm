@@ -123,16 +123,18 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn find_or_fail(self, id: M::PrimaryKey) -> Result<M> {
-        self.find(id).await?.ok_or_else(|| {
-            Error::not_found(format!(
-                "No {} found with that key matching the query",
-                M::table_name()
-            ))
-        })
+        self.find(id).await?.ok_or_else(Self::no_row_with_key)
     }
 
-    /// Filter by primary key, one condition per key column; a key whose shape
-    /// does not match the declared columns is refused.
+    /// What a `find_or_fail` reports when no row the query reads has the key.
+    pub(crate) fn no_row_with_key() -> Error {
+        Error::not_found(format!(
+            "No {} found with that key matching the query",
+            M::table_name()
+        ))
+    }
+
+    /// Filter by primary key, one condition per key column.
     pub(crate) fn where_primary_key(mut self, primary_key: &M::PrimaryKey) -> Result<Self> {
         if !self.clauses.unions.is_empty() {
             return Err(Error::query(format!(
@@ -140,25 +142,12 @@ impl<M: Model> QueryBuilder<M> {
                 M::table_name()
             )));
         }
-        let columns = M::primary_key_names();
-        let values = match serde_json::to_value(primary_key)
-            .map_err(|e| Error::conversion(format!("Failed to serialize primary key: {}", e)))?
+        for (column, value) in M::primary_key_names()
+            .iter()
+            .zip(M::primary_key_values(primary_key))
         {
-            serde_json::Value::Array(values) if columns.len() != 1 => values,
-            value => vec![value],
-        };
-
-        if values.len() != columns.len() {
-            return Err(Error::query(format!(
-                "Primary key value for {} did not match declared key columns",
-                M::table_name()
-            )));
-        }
-
-        for (column, value) in columns.iter().zip(values) {
             self = self.where_eq(*column, value);
         }
-
         Ok(self)
     }
 
@@ -317,7 +306,7 @@ impl<M: Model> QueryBuilder<M> {
                             output, row
                         ))
                     })?;
-                Self::read_cell(&column, value).map_err(|error| {
+                Self::read_cell(&column, &value).map_err(|error| {
                     Error::conversion(format!(
                         "pluck() could not read {}.{} as {}: {error}",
                         M::table_name(),
@@ -334,9 +323,9 @@ impl<M: Model> QueryBuilder<M> {
     /// `string_value`) reads as its field: stored value, field, then `T`.
     fn read_cell<T: serde::de::DeserializeOwned>(
         column: &str,
-        cell: serde_json::Value,
+        cell: &serde_json::Value,
     ) -> std::result::Result<T, serde_json::Error> {
-        T::deserialize(&cell).or_else(|error| match Self::column_document(column, &cell) {
+        T::deserialize(cell).or_else(|error| match Self::column_document(column, cell) {
             Some(document) => T::deserialize(document),
             None => Err(error),
         })
@@ -398,17 +387,16 @@ impl<M: Model> QueryBuilder<M> {
             // A window may reorder its input; repeat the compound query's
             // ordering on the outer SELECT, which sees output names only.
             for (column, direction) in &self.clauses.order_by {
-                let (expression, direction) =
-                    match crate::query::builder::raw_order_by_expression(column) {
-                        Some(raw) => (
-                            self.raw_order_output(raw, &outputs, db_type).map_or_else(
-                                || raw.to_string(),
-                                |output| db_sql::quote_ident(db_type, &output),
-                            ),
-                            *direction,
+                let (expression, direction) = match builder::raw_order_by_expression(column) {
+                    Some(raw) => (
+                        self.raw_order_output(raw, &outputs, db_type).map_or_else(
+                            || raw.to_string(),
+                            |output| db_sql::quote_ident(db_type, &output),
                         ),
-                        None => self.order_term(db_type, column, *direction),
-                    };
+                        *direction,
+                    ),
+                    None => self.order_term(db_type, column, *direction),
+                };
                 select.order_by_expr(Expr::cust(expression), direction.to_builder());
             }
             db_sql::built(db_type, &select)?

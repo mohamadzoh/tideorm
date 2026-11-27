@@ -135,7 +135,7 @@ Tokens use the base64url alphabet (`A-Z a-z 0-9 - _`) plus the `v2.` prefix, so 
 
 The default tokens suit most applications. When you need another format, override the encoder and decoder for one model or for all of them. TideORM picks, for each model, the model's own codec first, then the global one, then the default.
 
-An encoder receives the serialized primary key (its JSON text, such as `42`) and the model name, and returns the token. A decoder receives the token and the model name, and returns the serialized key, `Ok(None)` for a token it does not accept, or `Err` when it cannot decode at all. Pair every encoder with a decoder that accepts what it writes: a token the decoder rejects reads as invalid (`Ok(None)` from `find_by_token`), not as a configuration error, so a mismatched pair fails silently.
+An encoder receives the serialized primary key (its JSON text, such as `42`) and the model name, and returns the token. A decoder receives the token and the model name, and returns the serialized key, `Ok(None)` for a token it does not accept, or `Err` when it cannot decode at all. Pair every encoder with a decoder that accepts what it writes. `to_token()` and `tokenize_id()` read each token back through the decoder (the default one when only the encoder is replaced) and fail with a tokenization error when the key does not come back, so a mismatched pair fails where tokens are made, not as an invalid token later; keep decoders free of side effects.
 
 An override replaces the default encryption: the token's security is then yours. Overriding either codec also drops the table binding: an override receives the model name, and a default codec left on the other side binds to that name.
 

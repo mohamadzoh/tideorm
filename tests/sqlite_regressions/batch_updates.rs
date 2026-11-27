@@ -9,3 +9,6 @@ mod arithmetic;
 
 #[path = "batch_updates/json.rs"]
 mod json;
+
+#[path = "batch_updates/steps.rs"]
+mod steps;

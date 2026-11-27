@@ -17,7 +17,7 @@ struct DirectEntityManagerRelationUser {
         has_one = "DirectEntityManagerRelationProfile",
         foreign_key = "user_id"
     )]
-    profile: tideorm::relations::HasOne<DirectEntityManagerRelationProfile>,
+    profile: HasOne<DirectEntityManagerRelationProfile>,
 }
 
 #[tideorm::model(table = "direct_entity_manager_relation_test_profiles")]
@@ -38,7 +38,7 @@ struct DirectEntityManagerRelationPost {
         belongs_to = "DirectEntityManagerRelationUser",
         foreign_key = "user_id"
     )]
-    user: tideorm::relations::BelongsTo<DirectEntityManagerRelationUser>,
+    user: BelongsTo<DirectEntityManagerRelationUser>,
 }
 
 #[test]

@@ -293,17 +293,12 @@ fn process_file_for_json(
 
 pub(crate) fn collection_to_json<M>(
     models: &[M],
-    options: Option<HashMap<String, String>>,
+    options: Option<&HashMap<String, String>>,
 ) -> serde_json::Value
 where
     M: Model,
 {
-    serde_json::Value::Array(
-        models
-            .iter()
-            .map(|model| to_json(model, options.as_ref()))
-            .collect(),
-    )
+    serde_json::Value::Array(models.iter().map(|model| to_json(model, options)).collect())
 }
 
 pub(crate) fn to_hash_map<M>(model: &M) -> HashMap<String, String>
@@ -323,9 +318,7 @@ where
         .collect()
 }
 
-fn model_to_object<M>(
-    model: &M,
-) -> std::result::Result<serde_json::Map<String, serde_json::Value>, String>
+fn model_to_object<M>(model: &M) -> Result<serde_json::Map<String, serde_json::Value>, String>
 where
     M: Model,
 {
