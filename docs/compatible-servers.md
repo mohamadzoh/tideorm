@@ -138,7 +138,8 @@ are unique but not consecutive, and not in insertion order across servers.
 inside [a transaction](transactions.md); there `nowait()` fails with `LockNotAvailable` as on MySQL.
 TiDB parses `SKIP LOCKED` but ignores it, returning rows other transactions hold, so
 `skip_locked()` fails the query on TiDB. `lock_for_share()` fails unless
-`tidb_enable_noop_functions` is on, and then takes no lock.
+`tidb_enable_noop_functions` is on, and then takes no lock; `first_or_create()` and
+`update_or_create()`, which read with a shared lock on MySQL, read with `FOR UPDATE` on TiDB.
 
 **Not available on TiDB:** `SERIALIZABLE` transactions (error 8048), `FULLTEXT` indexes and so
 full-text search, `JSON_TABLE` and so `array_remove` on a JSON array column, invisible columns,

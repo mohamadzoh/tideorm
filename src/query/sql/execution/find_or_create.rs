@@ -50,12 +50,12 @@ impl<M: Model> QueryBuilder<M> {
     /// callers can both create one. `create()` runs the model's callbacks and
     /// validation as it always does.
     ///
-    /// Inside a MySQL or MariaDB transaction that read takes a shared lock,
-    /// as a plain read would see the transaction's snapshot, from before the
-    /// other row was committed. TiDB refuses that lock unless
-    /// `tidb_enable_noop_functions` is on, and MariaDB 11.6+ (with its default
-    /// `innodb_snapshot_isolation`) reports the row changed: run such a call
-    /// in a retried transaction there. A PostgreSQL `REPEATABLE READ`
+    /// Inside a MySQL or MariaDB transaction that read takes a shared lock
+    /// (`FOR UPDATE` on TiDB, which has no shared lock), as a plain read would
+    /// see the transaction's snapshot, from before the other row was
+    /// committed. MariaDB 11.6+ (with its default `innodb_snapshot_isolation`)
+    /// reports the row changed: run such a call in a retried transaction
+    /// there. A PostgreSQL `REPEATABLE READ`
     /// transaction, or YugabyteDB's snapshot isolation, cannot see the other
     /// row at all and returns the unique violation, which
     /// [`transaction_retrying`](crate::Database::transaction_retrying) does
@@ -242,14 +242,20 @@ impl<M: Model> QueryBuilder<M> {
     /// lock is shared: the refused insert already holds one on the key, and
     /// two losers each upgrading theirs to `FOR UPDATE` would deadlock. A
     /// query's own `lock_for_update()` is kept, so two such losers can still
-    /// deadlock, which `transaction_retrying` retries.
+    /// deadlock, which `transaction_retrying` retries. TiDB refuses a shared
+    /// lock, and its `FOR UPDATE` reads the latest row (pessimistic mode, its
+    /// default), taking only exclusive locks, so there is no upgrade to deadlock on.
     async fn current_match(&self) -> Result<Option<M>> {
         let query = self.clone();
-        let in_transaction = matches!(
-            self.current_db()?.__get_connection()?,
-            crate::database::ConnectionRef::Transaction(..)
-        );
+        let (in_transaction, tidb) = {
+            let connection = self.current_db()?.__get_connection()?;
+            (
+                matches!(connection, crate::database::ConnectionRef::Transaction(..)),
+                connection.server() == Some(crate::config::DatabaseServer::TiDb),
+            )
+        };
         match self.view().db_type_for_sql()? {
+            DatabaseType::MySQL if in_transaction && tidb => query.lock_for_update().first().await,
             DatabaseType::MySQL | DatabaseType::MariaDB if in_transaction => {
                 query.lock_for_share().first().await
             }
