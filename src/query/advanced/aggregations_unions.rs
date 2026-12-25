@@ -4,6 +4,8 @@ use crate::config::DatabaseType;
 use crate::error::Error;
 use crate::internal::Value;
 
+mod cells;
+mod grouped;
 mod terminals;
 mod unions;
 
@@ -20,38 +22,47 @@ const AGGREGATE_SUBQUERY_ALIAS: &str = "tideorm_aggregate_subquery";
 ///
 /// Drivers hand back an exact numeric result (PostgreSQL `numeric`, MySQL
 /// `DECIMAL`, which `SUM` and `AVG` of an integer column produce) as text, so a
-/// result that does not decode as it is is retried as `retry`: the same value
-/// with its numeric text read as the numbers it spells.
+/// result that does not decode as it is is retried as `retry` gives it: the
+/// same value with its numeric text read as the numbers it spells. `retry`
+/// runs only then, so a result that decodes as it is builds no second copy.
 fn decode_aggregate<T: serde::de::DeserializeOwned>(
     value: &serde_json::Value,
-    retry: Option<serde_json::Value>,
+    retry: impl FnOnce() -> Option<serde_json::Value>,
     what: &str,
 ) -> Result<T> {
     let error = match T::deserialize(value) {
         Ok(decoded) => return Ok(decoded),
         Err(error) => error,
     };
-    if let Some(decoded) = retry.and_then(|value| serde_json::from_value::<T>(value).ok()) {
+    if let Some(decoded) = retry().and_then(|value| serde_json::from_value::<T>(value).ok()) {
         return Ok(decoded);
     }
+    Err(aggregate_decode_error::<T>(value, error, what))
+}
 
+/// Why `value`, what `what` returned, does not decode as `T`.
+fn aggregate_decode_error<T>(
+    value: &serde_json::Value,
+    error: serde_json::Error,
+    what: &str,
+) -> Error {
     let hint = if value.is_null()
         || value
             .as_array()
             .is_some_and(|v| v.iter().any(|v| v.is_null()))
     {
-        "; an aggregate over no rows is NULL, so read it as an Option"
+        "; a NULL reads only as an Option: an AVG, MIN or MAX over no rows or only NULL values is NULL, and so is a group column for the rows that hold NULL there"
     } else {
         ""
     };
-    Err(Error::query(format!(
+    Error::query(format!(
         "{} returned {}, which does not decode as {}: {}{}",
         what,
         value,
         std::any::type_name::<T>(),
         error,
         hint
-    )))
+    ))
 }
 
 /// The number a numeric text spells: an integer when it is one, so an exact
@@ -70,13 +81,14 @@ fn number_from_text(value: &serde_json::Value) -> Option<serde_json::Value> {
         })
 }
 
-/// One aggregate that [`QueryBuilder::aggregates`] computes.
+/// One aggregate that [`QueryBuilder::aggregates`] computes over all the
+/// rows, or [`QueryBuilder::aggregates_per_group`] for each group.
 ///
 /// The constructors take a column name or a typed column, as the
 /// single-aggregate terminals do.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-#[must_use = "an aggregate computes nothing until `aggregates()` or `having()` takes it"]
+#[must_use = "an aggregate computes nothing until `aggregates()`, `aggregates_per_group()` or `having()` takes it"]
 pub enum Aggregate {
     /// `COUNT(*)`: the number of rows.
     Count,
@@ -245,56 +257,14 @@ impl<M: Model> QueryBuilder<M> {
     /// User::query().group_by(User::ACTIVE).validate().unwrap();
     /// ```
     pub fn group_by(mut self, column: impl crate::columns::IntoColumnName) -> Self {
-        self.clauses.group_by.push(Self::own_column(&column));
+        self.clauses.group_by.push(self.view().own_column(&column));
         self
     }
 
     /// Render the column an aggregate takes, qualified on a query with joins.
     fn format_aggregate_column(&self, db_type: DatabaseType, column: &str) -> String {
-        self.strict_column_sql(db_type, column, !self.clauses.joins.is_empty())
-    }
-
-    /// The name a derived table over this query exposes `column` under, or
-    /// `None` when the query's projection leaves it out.
-    ///
-    /// A selected column is exposed under the name it is selected as
-    /// (`amount AS total` exposes `amount` as `total`), and a result column
-    /// can be named directly. A query that keeps the model's projection, or
-    /// selects a wildcard, exposes a model column under its database name.
-    pub(in crate::query) fn derived_output_name(&self, column: &str) -> Option<String> {
-        let column = column.trim();
-        let (table, name) = match M::canonical_column_parts(column) {
-            (Some(table), name) => (table, name),
-            (None, name) => (M::table_name(), name),
-        };
-        let outputs = self.projection_outputs();
-        if !column.contains('.')
-            && let Some((output, _)) = outputs.iter().find(|(output, _)| output == column)
-        {
-            return Some(output.clone());
-        }
-        let selected = outputs.iter().find(|(_, source)| {
-            source
-                .as_ref()
-                .is_some_and(|(source_table, source_column)| {
-                    let source_column = match source_table == M::table_name() {
-                        true => M::column_named(source_column),
-                        false => source_column,
-                    };
-                    source_table == table && source_column == name
-                })
-        });
-        if let Some((output, _)) = selected {
-            return Some(output.clone());
-        }
-        (!self.projection_is_closed() && table == M::table_name()).then(|| name.to_string())
-    }
-
-    /// Whether the query's rows are defined by what it selects: DISTINCT and
-    /// UNION preserve the projection, so an aggregate over them reads its
-    /// output names, which take precedence over model fields.
-    fn rows_fixed_by_projection(&self) -> bool {
-        self.is_distinct() || !self.clauses.unions.is_empty()
+        self.view()
+            .strict_column_sql(db_type, column, !self.clauses.joins.is_empty())
     }
 
     /// Reject builder state that a single-scalar aggregate cannot represent.
@@ -305,20 +275,54 @@ impl<M: Model> QueryBuilder<M> {
     /// name the incompatible modifier and fail loudly rather than silently
     /// answering with the ungrouped aggregate.
     fn ensure_scalar_aggregate_is_representable(&self, terminal: &str) -> Result<()> {
-        let modifier = if !self.clauses.group_by.is_empty() {
-            "group_by()"
+        let (modifier, instead) = if !self.clauses.group_by.is_empty() {
+            (
+                "group_by()",
+                "it makes one row per group, so read those rows with aggregates_per_group()",
+            )
         } else if !self.clauses.having_conditions.is_empty() {
-            "having()"
+            (
+                "having()",
+                "it keeps or drops groups, so group_by() the rows and read one row per group with aggregates_per_group()",
+            )
         } else if !self.clauses.window_functions.is_empty() {
-            "window()"
+            (
+                "window()",
+                "it adds a value to every input row, so read those rows with get_json() or get_as()",
+            )
         } else {
             return Ok(());
         };
 
         Err(Error::query(format!(
-            "{} returns a single scalar and does not support {}; that modifier produces one row per group or per input row, so read those rows with select_raw() and get() instead",
-            terminal, modifier
+            "{} returns a single scalar and does not support {}; {}",
+            terminal, modifier, instead
         )))
+    }
+
+    /// Why `column`, the column an aggregate takes, cannot be read; `None`
+    /// for a column the query resolves, or for an output of a `distinct()`
+    /// or `union()` query, whose aggregates read what it selects by name.
+    fn aggregate_column_refusal(&self, column: &str) -> Option<String> {
+        let column = column.trim();
+        let is_output_alias = self.view().rows_fixed_by_projection()
+            && !column.contains('.')
+            && self
+                .view()
+                .projection_outputs()
+                .iter()
+                .any(|(name, _)| name == column);
+        if is_output_alias {
+            return None;
+        }
+        self.view()
+            .validate_order_or_group_value(
+                "aggregate column",
+                column,
+                false,
+                Some(&self.view().known_qualifiers()),
+            )
+            .err()
     }
 
     /// True when modifiers shape the aggregate's *input rows* and therefore have to
@@ -334,7 +338,7 @@ impl<M: Model> QueryBuilder<M> {
             || self.clauses.limit_value.is_some()
             || self.clauses.offset_value.is_some()
             || self.clauses.lock.is_some()
-            || self.is_distinct()
+            || self.view().is_distinct()
     }
 
     /// Render a scalar aggregate through the same pipeline `count()` uses, so
@@ -372,26 +376,11 @@ impl<M: Model> QueryBuilder<M> {
         db_type: DatabaseType,
         projections: impl Fn(&dyn Fn(&str) -> String) -> Vec<String>,
     ) -> Result<(String, Vec<Value>)> {
-        let rows_fixed_by_projection = self.rows_fixed_by_projection();
+        let rows_fixed_by_projection = self.view().rows_fixed_by_projection();
         let invalid = std::cell::RefCell::new(None);
         projections(&|column| {
-            let column = column.trim();
-            let is_output_alias = rows_fixed_by_projection
-                && !column.contains('.')
-                && self
-                    .projection_outputs()
-                    .iter()
-                    .any(|(name, _)| name == column);
-            if !is_output_alias {
-                let result = Self::validate_order_or_group_value(
-                    "aggregate column",
-                    column,
-                    false,
-                    Some(&self.known_qualifiers()),
-                );
-                if let Err(reason) = result {
-                    invalid.borrow_mut().get_or_insert(reason);
-                }
+            if let Some(reason) = self.aggregate_column_refusal(column) {
+                invalid.borrow_mut().get_or_insert(reason);
             }
             String::new()
         });
@@ -402,7 +391,7 @@ impl<M: Model> QueryBuilder<M> {
             let select_list = projections(&|column| self.format_aggregate_column(db_type, column));
             return db_sql::built(
                 db_type,
-                &self.plain_select(db_type, select_list.join(", "))?,
+                &self.view().plain_select(db_type, select_list.join(", "))?,
             );
         }
 
@@ -410,7 +399,7 @@ impl<M: Model> QueryBuilder<M> {
             let unselected = std::cell::RefCell::new(None::<String>);
             let select_list = projections(&|column| {
                 let column = column.trim();
-                let Some(name) = self.derived_output_name(column) else {
+                let Some(name) = self.view().derived_output_name(column) else {
                     unselected
                         .borrow_mut()
                         .get_or_insert_with(|| column.to_string());
@@ -424,9 +413,9 @@ impl<M: Model> QueryBuilder<M> {
                     column
                 )));
             }
-            (select_list, self.select_statement(db_type)?)
+            (select_list, self.view().select_statement(db_type)?)
         } else {
-            let occupied = self.projection_outputs();
+            let occupied = self.view().projection_outputs();
             let input_alias = |index: usize| {
                 db_sql::unused_name(&format!("tideorm_aggregate_input_{index}"), |name| {
                     occupied.iter().any(|(output, _)| output == name)
@@ -463,10 +452,149 @@ impl<M: Model> QueryBuilder<M> {
                         )
                     }),
             );
-            (select_list, inner.select_statement(db_type)?)
+            (select_list, inner.view().select_statement(db_type)?)
         };
         let select =
             db_sql::select_from_derived(select_list.join(", "), inner, AGGREGATE_SUBQUERY_ALIAS);
         db_sql::built(db_type, &select)
+    }
+
+    /// Read the outputs `aliases` name, in that order, off one row of
+    /// aggregate results, as `T`.
+    ///
+    /// Each cell is read as its part of `T` asks: numeric text as the number
+    /// it spells only where a number is asked for, and never for a text
+    /// column's value (the `MIN` of a text column is text, even when it
+    /// spells a number), so an exact decimal beside an integer stays exact;
+    /// a boolean or an enum that `sources` reads off one of the model's
+    /// columns as that column's field writes it, so an enum's stored
+    /// `string_value` reads as its variant.
+    fn decode_aggregate_row<T: serde::de::DeserializeOwned>(
+        &self,
+        row: Option<&serde_json::Value>,
+        aliases: &[String],
+        output_types: &[(String, crate::orm::ColumnType)],
+        sources: &[(String, String)],
+        terminal: &str,
+    ) -> Result<T> {
+        let values = aliases
+            .iter()
+            .map(|alias| {
+                row.and_then(|row| row.get(alias.as_str()))
+                    .cloned()
+                    .ok_or_else(|| {
+                        Error::query(format!(
+                            "Database returned no '{}' column for {}",
+                            alias, terminal
+                        ))
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let documents: Vec<_> = aliases
+            .iter()
+            .map(|alias| {
+                move |value: &serde_json::Value| self.model_column_document(alias, value, sources)
+            })
+            .collect();
+        let numbers: Vec<bool> = aliases
+            .iter()
+            .map(|alias| {
+                !matches!(
+                    output_types
+                        .iter()
+                        .find(|(output, _)| output == alias)
+                        .map(|(_, column_type)| column_type),
+                    Some(
+                        crate::orm::ColumnType::String(_)
+                            | crate::orm::ColumnType::Text
+                            | crate::orm::ColumnType::Char(_)
+                            | crate::orm::ColumnType::Enum { .. }
+                    )
+                )
+            })
+            .collect();
+        let decode =
+            |any_as_number: bool| {
+                let cells = values.iter().zip(&numbers).zip(&documents).map(
+                    |((value, &numbers), document)| cells::Cell {
+                        raw: value.clone(),
+                        numbers,
+                        any_as_number,
+                        document,
+                    },
+                );
+                T::deserialize(cells::Row(cells))
+            };
+        // A target taking any value (`serde_json::Number`, an untagged enum)
+        // is retried with numeric text read as the number it spells.
+        decode(false)
+            .or_else(|error| decode(true).map_err(|_| error))
+            .map_err(|error| {
+                aggregate_decode_error::<T>(
+                    &serde_json::Value::Array(values.clone()),
+                    error,
+                    terminal,
+                )
+            })
+    }
+
+    /// `value`, the output `alias` names, as the field of the model's column
+    /// that `sources` reads it off writes it; `None` for any other output.
+    fn model_column_document(
+        &self,
+        alias: &str,
+        value: &serde_json::Value,
+        sources: &[(String, String)],
+    ) -> Option<serde_json::Value> {
+        let (_, column) = sources.iter().find(|(output, _)| output == alias)?;
+        let (table, column) = self.view().aggregate_source(column)?;
+        (table == M::table_name())
+            .then(|| Self::column_document(&column, value))
+            .flatten()
+    }
+}
+
+impl<'a> QueryView<'a> {
+    /// The name a derived table over this query exposes `column` under, or
+    /// `None` when the query's projection leaves it out.
+    ///
+    /// A selected column is exposed under the name it is selected as
+    /// (`amount AS total` exposes `amount` as `total`), and a result column
+    /// can be named directly. A query that keeps the model's projection, or
+    /// selects a wildcard, exposes a model column under its database name.
+    pub(in crate::query) fn derived_output_name(&self, column: &str) -> Option<String> {
+        let column = column.trim();
+        let (table, name) = match self.model.canonical_column_parts(column) {
+            (Some(table), name) => (table, name),
+            (None, name) => (self.model.table_name(), name),
+        };
+        let outputs = self.projection_outputs();
+        if !column.contains('.')
+            && let Some((output, _)) = outputs.iter().find(|(output, _)| output == column)
+        {
+            return Some(output.clone());
+        }
+        let selected = outputs.iter().find(|(_, source)| {
+            source
+                .as_ref()
+                .is_some_and(|(source_table, source_column)| {
+                    let source_column = match source_table == self.model.table_name() {
+                        true => self.model.column_named(source_column),
+                        false => source_column,
+                    };
+                    source_table == table && source_column == name
+                })
+        });
+        if let Some((output, _)) = selected {
+            return Some(output.clone());
+        }
+        (!self.projection_is_closed() && table == self.model.table_name()).then(|| name.to_string())
+    }
+
+    /// Whether the query's rows are defined by what it selects: DISTINCT and
+    /// UNION preserve the projection, so an aggregate over them reads its
+    /// output names, which take precedence over model fields.
+    fn rows_fixed_by_projection(&self) -> bool {
+        self.is_distinct() || !self.clauses.unions.is_empty()
     }
 }

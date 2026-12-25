@@ -11,13 +11,16 @@ require_foreign_key_index = true
 max_relation_depth = 1
 forbid_relation_cycles = true
 snake_case_names = true
+forbid_implicit_column_renames = true
 max_rows = 3
 max_joins = 1
 max_in_values = 2
 max_eager_depth = 1
 max_eager_relations = 1
 forbid_raw_sql = true
+forbid_lazy_loading = true
 
 [rules.allow]
 AuditLog = ["forbid_raw_sql", "max_rows"]
+Post = ["forbid_lazy_loading"]
 Legacy = ["max_columns"]

@@ -28,7 +28,7 @@ pub struct ColumnInfo {
     /// Whether it is part of the primary key.
     pub primary_key: bool,
     /// Whether a unique index other than the primary key holds this column
-    /// alone.
+    /// alone, over every row (not a partial one).
     pub unique: bool,
     /// Whether it is part of a foreign key.
     pub foreign_key: bool,
@@ -52,6 +52,9 @@ pub struct IndexInfo {
     /// Whether every key part is a whole column: not when one is an
     /// expression or, on MySQL and MariaDB, a column's prefix.
     pub whole_columns: bool,
+    /// Whether it holds only the rows a `WHERE` predicate matches (PostgreSQL
+    /// and SQLite): a unique one leaves its columns free to repeat elsewhere.
+    pub partial: bool,
 }
 
 /// One column of a foreign key, as [`Catalog::foreign_keys`] reads it.
@@ -137,7 +140,10 @@ impl Catalog<'_> {
                     default: get(row, "default_value")?,
                     primary_key: flag(row, "primary_key")?,
                     unique: indexes.iter().any(|index| {
-                        index.unique && !index.primary && index.columns == [name.as_str()]
+                        index.unique
+                            && !index.primary
+                            && !index.partial
+                            && index.columns == [name.as_str()]
                     }),
                     foreign_key: foreign_keys.iter().any(|key| key.column == name),
                     extra: get(row, "extra")?,
@@ -338,6 +344,7 @@ pub(crate) async fn table_indexes(
                 unique: flag(&row, "is_unique")?,
                 primary: flag(&row, "is_primary")?,
                 whole_columns: whole,
+                partial: flag(&row, "is_partial")?,
             }),
         }
     }

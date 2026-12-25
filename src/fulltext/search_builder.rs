@@ -440,7 +440,7 @@ impl<T: Model> FullTextSearchBuilder<T> {
     fn select_where(&self, db_type: DatabaseType, predicate: BoundSql) -> (String, Vec<Value>) {
         let mut sql = BoundSql::sql(format!(
             "SELECT {} FROM {} WHERE ",
-            crate::query::db_sql::model_columns_sql::<T>(db_type, None),
+            crate::query::db_sql::model_columns_sql(T::column_names(), db_type, None),
             crate::query::db_sql::quote_table::<T>(db_type)
         ));
         sql.push(predicate)

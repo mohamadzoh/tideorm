@@ -61,7 +61,9 @@ impl AlterTableBuilder {
                         }
                     }
                 }
-                AlterOperation::AddIndex(index) if index.columns.len() == 1 => {
+                // A partial one is never dropped with its column, as in
+                // `Schema::sqlite_column_indexes`: SQLite refuses the drop.
+                AlterOperation::AddIndex(index, None) if index.columns.len() == 1 => {
                     indexes.push((index.columns[0].clone(), index.name.clone()));
                 }
                 AlterOperation::DropIndex(name) => indexes.retain(|(_, index)| index != name),
@@ -160,14 +162,9 @@ impl AlterTableBuilder {
             AlterOperation::ChangeColumn(name, change) => {
                 return self.change_column_sql(&table, name, change);
             }
-            AlterOperation::AddIndex(index) => ddl::create_index(
-                db_type,
-                &index.name,
-                &table,
-                &index.columns,
-                index.unique,
-                false,
-            ),
+            AlterOperation::AddIndex(index, predicate) => {
+                ddl::create_index_where(db_type, &table, index, predicate.as_deref(), false)?
+            }
             AlterOperation::DropIndex(name) => {
                 let (schema, table) = ddl::table_parts(db_type, &self.name);
                 ddl::drop_index(db_type, schema, table, name, false)

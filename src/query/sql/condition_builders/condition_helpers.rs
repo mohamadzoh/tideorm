@@ -1,6 +1,6 @@
 use super::*;
 
-impl<M: Model> QueryBuilder<M> {
+impl<'a> QueryView<'a> {
     pub(crate) fn build_condition_for_db(&self, db_type: DatabaseType) -> Condition {
         let mut condition = self.filter_condition(db_type);
         if let Some(soft_delete_expression) = self.build_soft_delete_expression(db_type) {
@@ -32,7 +32,8 @@ impl<M: Model> QueryBuilder<M> {
     /// The type a model declares for a filter's column: the query's own
     /// model's, else a joined model's.
     pub(in crate::query) fn column_type(&self, column: &str) -> Option<crate::orm::ColumnType> {
-        crate::internal::column_type_of::<M>(column)
+        self.model
+            .column_type(column)
             .or_else(|| self.joined_model_column_type(column))
     }
 
@@ -70,12 +71,12 @@ impl<M: Model> QueryBuilder<M> {
         // Validation already resolves a self-qualified reference through the
         // field-name map, so rendering has to agree or a name that validates
         // would be emitted as a column that does not exist.
-        match M::canonical_column_parts(column) {
+        match self.model.canonical_column_parts(column) {
             (Some(table), field)
                 if db_sql::is_safe_identifier_segment(table)
                     && db_sql::is_safe_identifier_segment(field) =>
             {
-                let table = if table == M::table_name() {
+                let table = if table == self.model.table_name() {
                     self.own_table_ref()
                 } else {
                     std::borrow::Cow::Borrowed(table)
@@ -97,9 +98,9 @@ impl<M: Model> QueryBuilder<M> {
         Expr::cust(self.format_column_for_db(db_type, column))
     }
 
-    pub(in crate::query::sql) fn condition_spec<'a>(
-        condition: &'a WhereCondition,
-    ) -> Option<ConditionSpec<'a>> {
+    pub(in crate::query::sql) fn condition_spec<'c>(
+        condition: &'c WhereCondition,
+    ) -> Option<ConditionSpec<'c>> {
         let operator = &condition.operator;
         match (operator, &condition.value) {
             (Operator::Raw, ConditionValue::RawExpr(raw_sql)) => Some(ConditionSpec::Raw {
@@ -206,7 +207,7 @@ impl<M: Model> QueryBuilder<M> {
     /// filter from ever becoming a missing filter.
     pub(in crate::query::sql) fn ensure_conditions_are_representable(&self) -> Result<()> {
         for condition in self.all_conditions() {
-            Self::ensure_condition_is_representable(condition)?;
+            self.ensure_condition_is_representable(condition)?;
         }
         Ok(())
     }
@@ -218,7 +219,7 @@ impl<M: Model> QueryBuilder<M> {
     /// `condition_spec`; `>`, `>=`, `<`, `<=` and `BETWEEN` have no null-safe
     /// reading at all, so they are refused instead of quietly emptying a result
     /// set.
-    fn ensure_condition_has_no_null_bound(condition: &WhereCondition) -> Result<()> {
+    fn ensure_condition_has_no_null_bound(&self, condition: &WhereCondition) -> Result<()> {
         let has_null_bound = match (&condition.operator, &condition.value) {
             (Operator::Gt | Operator::Gte | Operator::Lt | Operator::Lte, ConditionValue::None) => {
                 true
@@ -240,21 +241,21 @@ impl<M: Model> QueryBuilder<M> {
         Err(Error::query(format!(
             "WHERE condition on '{}' for model '{}' compares against NULL with operator {:?}; a NULL comparison is never true — use where_null() or where_not_null() instead",
             condition.column,
-            M::table_name(),
+            self.model.table_name(),
             condition.operator
         )))
     }
 
-    fn ensure_condition_is_representable(condition: &WhereCondition) -> Result<()> {
+    fn ensure_condition_is_representable(&self, condition: &WhereCondition) -> Result<()> {
         if let ConditionValue::Invalid(reason) = &condition.value {
             return Err(Error::query(format!(
                 "WHERE condition on '{}' for model '{}': {}",
                 condition.column,
-                M::table_name(),
+                self.model.table_name(),
                 reason
             )));
         }
-        Self::ensure_condition_has_no_null_bound(condition)?;
+        self.ensure_condition_has_no_null_bound(condition)?;
 
         if Self::condition_spec(condition).is_some() {
             return Ok(());
@@ -269,7 +270,7 @@ impl<M: Model> QueryBuilder<M> {
         Err(Error::query(format!(
             "WHERE condition on '{}' for model '{}' pairs operator {:?} with an incompatible value {:?} and cannot be rendered as SQL",
             column,
-            M::table_name(),
+            self.model.table_name(),
             condition.operator,
             condition.value
         )))

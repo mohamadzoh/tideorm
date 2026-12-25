@@ -1,6 +1,6 @@
 use super::*;
 
-impl<M: Model> QueryBuilder<M> {
+impl<'a> QueryView<'a> {
     pub(crate) fn build_null_check_expression(
         column_expr: SimpleExpr,
         negated: bool,
@@ -62,7 +62,7 @@ impl<M: Model> QueryBuilder<M> {
             Err(error) => Expr::Invalid(RenderError::Unsupported(format!(
                 "WHERE condition on '{}' for model '{}': {}",
                 column,
-                M::table_name(),
+                self.model.table_name(),
                 error
             ))),
         }

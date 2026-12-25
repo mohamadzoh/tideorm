@@ -34,7 +34,10 @@ impl Database {
     /// ```
     ///
     /// `f` may run more than once, so what it does outside the database,
-    /// such as sending a message, belongs after this returns. Between
+    /// such as sending a message, belongs after this returns. Each attempt
+    /// runs a clone of `f`, so a closure that borrows its input, or moves in
+    /// values that clone, works, and the future can be spawned; state the
+    /// closure owns starts afresh on each attempt. Between
     /// attempts it waits 10 ms, doubling up to 1 s, each wait shortened by a
     /// random part so competing transactions spread out. Any other failure,
     /// and the last attempt's, is returned as it is; a lost connection is
@@ -51,17 +54,19 @@ impl Database {
         f: F,
     ) -> Result<T>
     where
-        F: AsyncFn(&Transaction) -> Result<T>,
+        // Cloned per attempt: rustc cannot prove the future of an `AsyncFn`
+        // called through `&f` is `Send` when the closure borrows its input.
+        F: AsyncFnOnce(&Transaction) -> Result<T> + Clone,
     {
         if matches!(self.__get_connection()?, ConnectionRef::Transaction(..)) {
             return self
-                .transaction_with(TransactionOptions::default(), &f)
+                .transaction_with(TransactionOptions::default(), f)
                 .await;
         }
         let mut wait = FIRST_WAIT;
         let mut attempt = 1;
         loop {
-            match self.transaction_with(options, &f).await {
+            match self.transaction_with(options, f.clone()).await {
                 Err(error) if attempt < attempts && worth_retrying(&error) => {
                     crate::tide_debug!("Transaction attempt {attempt} failed, retrying: {error}");
                     crate::internal::driver::__rt::sleep(jittered(wait)).await;

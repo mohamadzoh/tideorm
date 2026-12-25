@@ -205,7 +205,9 @@ impl<M: Model> QueryBuilder<M> {
         });
         self
     }
+}
 
+impl<'a> QueryView<'a> {
     /// `clause` rendered for `db_type`, its values bound in place.
     pub(in crate::query) fn having_bound(
         &self,

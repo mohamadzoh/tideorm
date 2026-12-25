@@ -267,7 +267,7 @@ fn morph_query<Related: Model, C>(
     Ok(where_key(
         state
             .source
-            .query()
+            .lazy_query()
             .where_eq(format!("{morph_name}_type"), table),
         format!("{morph_name}_id"),
         pk,

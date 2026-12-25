@@ -11,11 +11,11 @@ impl<M: Model> QueryBuilder<M> {
         statement: impl Future<Output = Result<T>>,
         row_count: impl FnOnce(&T) -> u64,
     ) -> Result<T> {
-        let timer = Self::start_query_log(sql);
+        let timer = self.view().start_query_log(sql);
         let result = statement
             .await
-            .map_err(|err| err.with_context(self.build_query_error_context(Some(sql))));
-        Self::finish_query_log(timer, &result, row_count);
+            .map_err(|err| err.with_context(self.view().build_query_error_context(Some(sql))));
+        crate::query::QueryView::finish_query_log(timer, &result, row_count);
         result
     }
 
@@ -42,7 +42,7 @@ impl<M: Model> QueryBuilder<M> {
         output_types: &[(String, crate::orm::ColumnType)],
     ) -> Result<Vec<serde_json::Value>> {
         let db = self.current_db()?;
-        let outputs = self.projection_outputs();
+        let outputs = self.view().projection_outputs();
         // An output is typed by where it comes from, not by its name: a model
         // column under any alias by that column's type, including registered
         // joined models. Unknown sources and expressions use the driver's type,
@@ -60,7 +60,9 @@ impl<M: Model> QueryBuilder<M> {
                 return Some(column_type.clone());
             }
             match outputs.iter().find(|(output, _)| output == name) {
-                Some((_, Some((table, column)))) => self.column_type(&format!("{table}.{column}")),
+                Some((_, Some((table, column)))) => {
+                    self.view().column_type(&format!("{table}.{column}"))
+                }
                 Some(_) => None,
                 None => crate::internal::column_type_of::<M>(name),
             }
@@ -98,7 +100,7 @@ impl<M: Model> QueryBuilder<M> {
                         let source = source_columns
                             .iter()
                             .find(|(name, _)| name == alias)
-                            .and_then(|(_, column)| self.aggregate_source(column));
+                            .and_then(|(_, column)| self.view().aggregate_source(column));
                         (alias.clone(), source)
                     })
                     .collect::<Vec<_>>()
@@ -116,7 +118,9 @@ impl<M: Model> QueryBuilder<M> {
         let outputs: Vec<_> = outputs
             .into_iter()
             .map(|(name, source)| {
-                let encrypted = self.projected_encrypted_column(&name, source.as_ref());
+                let encrypted = self
+                    .view()
+                    .projected_encrypted_column(&name, source.as_ref());
                 (name, encrypted)
             })
             .collect();
@@ -156,9 +160,9 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn get(self) -> Result<Vec<M>> {
-        self.ensure_query_is_executable()?;
-        self.ensure_row_limit()?;
-        self.ensure_projection_covers_model()?;
+        self.view().ensure_query_is_executable()?;
+        self.view().ensure_row_limit()?;
+        self.view().ensure_projection_covers_model()?;
 
         // A read performed inside a transaction never touches the process-global
         // cache: the payload would outlive a rollback for the rest of its TTL, and
@@ -168,14 +172,14 @@ impl<M: Model> QueryBuilder<M> {
         let cache = (self.clauses.cache_options.is_some()
             && M::__serde_round_trips()
             && self.clauses.lock.is_none()
-            && !self.runs_in_transaction())
+            && !self.view().runs_in_transaction())
         .then(crate::cache::QueryCache::global);
         if let Some(cache) = cache {
             cache.warn_once_if_disabled();
         }
         // A disabled cache neither serves nor stores, so skip its key and fill point.
         let cache_fill = if let Some(cache) = cache.filter(|cache| cache.is_enabled()) {
-            let key = self.generate_cache_key();
+            let key = self.view().generate_cache_key();
             if let Some(cached) = cache.get::<Vec<M>>(&key) {
                 let connection = self.current_db()?.__get_connection()?;
                 return Ok(crate::internal::models_read_through(&connection, cached));
@@ -188,7 +192,7 @@ impl<M: Model> QueryBuilder<M> {
             None
         };
 
-        let (sql, params) = self.build_select_sql_with_params()?;
+        let (sql, params) = self.view().build_select_sql_with_params()?;
         let db = self.current_db()?;
         let results = self
             .logged(
@@ -205,7 +209,7 @@ impl<M: Model> QueryBuilder<M> {
                 &key,
                 &results,
                 Some(options.ttl),
-                &self.cache_tables(),
+                &self.view().cache_tables(),
             );
         }
 
@@ -321,9 +325,9 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     pub async fn count(self) -> Result<u64> {
         let query = self.without_distinct_ordering();
-        query.ensure_query_is_executable()?;
+        query.view().ensure_query_is_executable()?;
 
-        let (sql, params) = query.build_count_sql_with_params()?;
+        let (sql, params) = query.view().build_count_sql_with_params()?;
         let rows = query.fetch_aggregate_json(&sql, params, &[], &[]).await?;
         Self::decode_count_value(rows.first().and_then(|row| row.get("count")), "count")
     }
@@ -377,9 +381,9 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     pub async fn exists(self) -> Result<bool> {
         let query = self.without_distinct_ordering();
-        query.ensure_query_is_executable()?;
+        query.view().ensure_query_is_executable()?;
 
-        let (sql, params) = query.build_exists_sql_with_params()?;
+        let (sql, params) = query.view().build_exists_sql_with_params()?;
         let rows = query.fetch_aggregate_json(&sql, params, &[], &[]).await?;
 
         // `build_exists_sql_with_params` renders one of two shapes. The

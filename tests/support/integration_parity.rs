@@ -3934,6 +3934,209 @@ async fn aggregates_match_the_single_terminals() {
     );
 }
 
+#[tideorm::model(table = "grouped_sales")]
+pub struct GroupedSale {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    pub region: String,
+    pub status: String,
+    pub seller_id: i64,
+    pub total: Decimal,
+    pub sold_on: NaiveDate,
+}
+
+#[tideorm::model(table = "grouped_sellers")]
+pub struct GroupedSeller {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    pub status: String,
+    pub verified: bool,
+}
+
+/// `aggregates_per_group()` reads one row per group, its group columns
+/// first: a decimal total exact, dates and a joined model's boolean as their
+/// columns, two group columns of one name apart, and `limit()` counting
+/// groups.
+#[tokio::test]
+async fn aggregates_per_group_read_typed_rows_per_group() {
+    if !setup().await {
+        return;
+    }
+    fresh_table("grouped_sellers", |t| {
+        t.id();
+        t.string("status").not_null();
+        t.boolean("verified").not_null();
+    })
+    .await;
+    fresh_table("grouped_sales", |t| {
+        t.id();
+        t.string("region").not_null();
+        t.string("status").not_null();
+        t.big_integer("seller_id").not_null();
+        t.decimal_with("total", 12, 2).not_null();
+        t.date("sold_on").not_null();
+    })
+    .await;
+    let mut sellers = Vec::new();
+    for (status, verified) in [("active", true), ("away", false)] {
+        let seller = GroupedSeller {
+            id: 0,
+            status: status.into(),
+            verified,
+        }
+        .save()
+        .await
+        .expect("failed to save a seller");
+        sellers.push(seller.id);
+    }
+    let day = |year, month, day| NaiveDate::from_ymd_opt(year, month, day).unwrap();
+    for (region, status, seller, cents, sold_on) in [
+        ("EU", "open", 0, 125, day(2024, 1, 5)),
+        ("EU", "open", 1, 250, day(2024, 3, 1)),
+        ("EU", "closed", 0, 475, day(2024, 2, 10)),
+        ("US", "open", 1, 1_000, day(2023, 12, 31)),
+        ("US", "closed", 1, 50, day(2024, 6, 1)),
+        ("APAC", "open", 0, 25, day(2024, 1, 1)),
+    ] {
+        GroupedSale {
+            id: 0,
+            region: region.into(),
+            status: status.into(),
+            seller_id: sellers[seller],
+            total: Decimal::new(cents, 2),
+            sold_on,
+        }
+        .save()
+        .await
+        .expect("failed to save a sale");
+    }
+    let by_region = || {
+        GroupedSale::query()
+            .group_by(GroupedSale::REGION)
+            .order_asc(GroupedSale::REGION)
+    };
+
+    type RegionRow = (String, Decimal, u64, Option<NaiveDate>, Option<NaiveDate>);
+    let rows: Vec<RegionRow> = by_region()
+        .aggregates_per_group(&[
+            Aggregate::sum(GroupedSale::TOTAL),
+            Aggregate::count(),
+            Aggregate::min(GroupedSale::SOLD_ON),
+            Aggregate::max(GroupedSale::SOLD_ON),
+        ])
+        .await
+        .expect("per-region aggregates failed");
+    let expected = [
+        ("APAC", 25, 1, day(2024, 1, 1), day(2024, 1, 1)),
+        ("EU", 850, 3, day(2024, 1, 5), day(2024, 3, 1)),
+        ("US", 1_050, 2, day(2023, 12, 31), day(2024, 6, 1)),
+    ];
+    assert_eq!(
+        rows,
+        expected.map(|(region, cents, count, first, last)| (
+            region.to_string(),
+            Decimal::new(cents, 2),
+            count,
+            Some(first),
+            Some(last)
+        ))
+    );
+
+    // A struct reads the row's values by position.
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct RegionTotal {
+        region: String,
+        revenue: Decimal,
+        sales: u64,
+    }
+    let busy: Vec<RegionTotal> = by_region()
+        .having(Aggregate::sum(GroupedSale::TOTAL).gt(5))
+        .aggregates_per_group(&[Aggregate::sum("total"), Aggregate::count()])
+        .await
+        .expect("per-region totals failed");
+    assert_eq!(
+        busy,
+        [
+            RegionTotal {
+                region: "EU".into(),
+                revenue: Decimal::new(850, 2),
+                sales: 3,
+            },
+            RegionTotal {
+                region: "US".into(),
+                revenue: Decimal::new(1_050, 2),
+                sales: 2,
+            },
+        ]
+    );
+
+    // The offset and the limit count groups, not the rows they hold.
+    let second: Vec<(String, u64)> = by_region()
+        .having(Aggregate::sum(GroupedSale::TOTAL).gt(5))
+        .offset(1)
+        .limit(1)
+        .aggregates_per_group(&[Aggregate::count()])
+        .await
+        .expect("a limited grouped read failed");
+    assert_eq!(second, [("US".to_string(), 2)]);
+
+    let by_status: Vec<(String, String, u64)> = by_region()
+        .group_by(GroupedSale::STATUS)
+        .order_asc(GroupedSale::STATUS)
+        .aggregates_per_group(&[Aggregate::count()])
+        .await
+        .expect("two group columns failed");
+    let expected = [
+        ("APAC", "open", 1),
+        ("EU", "closed", 1),
+        ("EU", "open", 2),
+        ("US", "closed", 1),
+        ("US", "open", 1),
+    ];
+    assert_eq!(
+        by_status,
+        expected.map(|(region, status, count)| (region.to_string(), status.to_string(), count))
+    );
+
+    // Two group columns named `status`, which MySQL would not tell apart
+    // under one name; the joined boolean reads as the joined model's column.
+    let by_seller: Vec<(String, String, bool, u64)> = GroupedSale::query()
+        .inner_join(
+            "grouped_sellers",
+            "grouped_sales.seller_id",
+            "grouped_sellers.id",
+        )
+        .group_by("grouped_sales.status")
+        .group_by("grouped_sellers.status")
+        .group_by(GroupedSeller::columns.verified)
+        .order_asc("grouped_sales.status")
+        .order_asc("grouped_sellers.status")
+        .aggregates_per_group(&[Aggregate::count()])
+        .await
+        .expect("grouping by joined columns failed");
+    let expected = [
+        ("closed", "active", true, 1),
+        ("closed", "away", false, 1),
+        ("open", "active", true, 2),
+        ("open", "away", false, 2),
+    ];
+    assert_eq!(
+        by_seller,
+        expected.map(|(sale, seller, verified, count)| (
+            sale.to_string(),
+            seller.to_string(),
+            verified,
+            count
+        ))
+    );
+
+    let ungrouped = GroupedSale::query()
+        .aggregates_per_group::<serde_json::Value>(&[Aggregate::count()])
+        .await
+        .expect_err("a read with no group_by() ran");
+    assert!(ungrouped.to_string().contains("group_by()"), "{ungrouped}");
+}
+
 /// The query logger sees the typed CRUD statements the engine renders, the
 /// query builder's own statements exactly once, and raw SQL sent unprepared.
 #[tokio::test]
@@ -7879,4 +8082,359 @@ async fn update_writes_only_the_changed_columns() {
         .expect("an update with no change failed");
     assert_eq!(unchanged.updated_at, long_ago, "no UPDATE ran");
     assert_eq!(unchanged.name, "second");
+}
+
+#[tideorm::model(table = "ordered_authors")]
+pub struct OrderedAuthor {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    pub name: String,
+    pub status: String,
+}
+
+#[tideorm::model(table = "ordered_books")]
+pub struct OrderedBook {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    pub author_id: i64,
+    pub published: bool,
+}
+
+/// `in_order_of()` orders by a list through a `CASE` of bound values, and
+/// `order_by_related_count()`/`with_count()` count related rows in a
+/// correlated subquery, read back as integers; `sole()`, `stream()` and
+/// `simple_paginate()` read through the same statements.
+#[tokio::test]
+async fn listed_orders_and_related_counts_render_on_every_backend() {
+    if !setup().await {
+        return;
+    }
+    fresh_table("ordered_authors", |t| {
+        t.id();
+        t.string("name").not_null();
+        t.string("status").not_null();
+    })
+    .await;
+    fresh_table("ordered_books", |t| {
+        t.id();
+        t.big_integer("author_id").not_null();
+        t.boolean("published").not_null();
+    })
+    .await;
+    let mut ids = Vec::new();
+    for (name, status) in [
+        ("Ada", "done"),
+        ("Grace", "urgent"),
+        ("Edsger", "open"),
+        ("Barbara", "urgent"),
+    ] {
+        let author = OrderedAuthor {
+            id: 0,
+            name: name.into(),
+            status: status.into(),
+        }
+        .save()
+        .await
+        .expect("failed to save an author");
+        ids.push(author.id);
+    }
+    for (author, published) in [(0, true), (0, true), (0, false), (1, false)] {
+        OrderedBook {
+            id: 0,
+            author_id: ids[author],
+            published,
+        }
+        .save()
+        .await
+        .expect("failed to save a book");
+    }
+    let names = |authors: &[OrderedAuthor]| -> Vec<String> {
+        authors.iter().map(|author| author.name.clone()).collect()
+    };
+
+    let listed = OrderedAuthor::query()
+        .in_order_of(OrderedAuthor::STATUS, ["urgent", "open", "done"])
+        .order_asc(OrderedAuthor::ID)
+        .get()
+        .await
+        .expect("in_order_of failed");
+    assert_eq!(names(&listed), ["Grace", "Barbara", "Edsger", "Ada"]);
+    let page = OrderedAuthor::query()
+        .in_order_of(OrderedAuthor::ID, [ids[3], ids[1], ids[0]])
+        .paginate(1, 2)
+        .await
+        .expect("a page of in_order_of failed");
+    assert_eq!(
+        (names(&page.items), page.total),
+        (vec!["Barbara".to_string(), "Grace".to_string()], 3)
+    );
+
+    let by_books = OrderedAuthor::query()
+        .order_by_related_count::<OrderedBook>(
+            OrderedBook::AUTHOR_ID,
+            OrderedAuthor::ID,
+            Order::Desc,
+            |books| books,
+        )
+        .order_asc(OrderedAuthor::ID)
+        .get()
+        .await
+        .expect("order_by_related_count failed");
+    assert_eq!(names(&by_books), ["Ada", "Grace", "Edsger", "Barbara"]);
+
+    let counted = OrderedAuthor::query()
+        .order_asc(OrderedAuthor::ID)
+        .limit(3)
+        .with_count::<OrderedBook>(
+            "books",
+            OrderedBook::AUTHOR_ID,
+            OrderedAuthor::ID,
+            |books| books,
+        )
+        .with_count::<OrderedBook>(
+            "published",
+            OrderedBook::AUTHOR_ID,
+            OrderedAuthor::ID,
+            |books| books.where_eq(OrderedBook::PUBLISHED, true),
+        )
+        .get()
+        .await
+        .expect("with_count failed");
+    let counts: Vec<(String, u64, u64)> = counted
+        .iter()
+        .map(|(author, counts)| (author.name.clone(), counts["books"], counts["published"]))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("Ada".to_string(), 3, 2),
+            ("Grace".to_string(), 1, 0),
+            ("Edsger".to_string(), 0, 0),
+        ]
+    );
+
+    let grace = OrderedAuthor::query()
+        .where_eq(OrderedAuthor::NAME, "Grace")
+        .sole()
+        .await
+        .expect("sole failed");
+    assert_eq!(grace.id, ids[1]);
+    assert!(
+        OrderedAuthor::query()
+            .where_eq(OrderedAuthor::STATUS, "urgent")
+            .sole()
+            .await
+            .is_err()
+    );
+
+    let mut streamed = Vec::new();
+    let mut rows = OrderedAuthor::query().stream(3).expect("stream failed");
+    while let Some(author) = rows.next().await.expect("a streamed batch failed") {
+        streamed.push(author.name);
+    }
+    assert_eq!(streamed, ["Ada", "Grace", "Edsger", "Barbara"]);
+
+    let second = OrderedAuthor::query()
+        .order_asc(OrderedAuthor::ID)
+        .simple_paginate(2, 2)
+        .await
+        .expect("simple_paginate failed");
+    assert_eq!(
+        (names(&second.items), second.has_more),
+        (vec!["Edsger".to_string(), "Barbara".to_string()], false)
+    );
+}
+
+#[tideorm::model(table = "dated_events")]
+pub struct DatedEvent {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    pub on_day: NaiveDate,
+    pub at_local: NaiveDateTime,
+    pub at_utc: DateTime<Utc>,
+}
+
+/// The date filters bind their bounds as the column's own type: a date, a
+/// timestamp without a zone, one with a zone.
+#[tokio::test]
+async fn date_filters_compare_each_column_as_its_type() {
+    if !setup().await {
+        return;
+    }
+    fresh_table("dated_events", |t| {
+        t.id();
+        t.date("on_day").not_null();
+        t.datetime("at_local").not_null();
+        t.timestamptz("at_utc").not_null();
+    })
+    .await;
+    let at = |year, month, day, hour| {
+        NaiveDate::from_ymd_opt(year, month, day)
+            .unwrap()
+            .and_hms_opt(hour, 0, 0)
+            .unwrap()
+    };
+    // Whole seconds: MySQL's DATETIME keeps no fraction and rounds one.
+    let now = chrono::Timelike::with_nanosecond(&Utc::now().naive_utc(), 0).unwrap();
+    let event = |at: NaiveDateTime| DatedEvent {
+        id: 0,
+        on_day: at.date(),
+        at_local: at,
+        at_utc: at.and_utc(),
+    };
+    // Compared by the ids the rows got: CockroachDB's are not 1, 2, 3, ..
+    let inserted = DatedEvent::insert_all(vec![
+        event(at(2024, 3, 9, 0)),
+        event(at(2024, 3, 9, 23)),
+        event(at(2024, 3, 10, 0)),
+        event(at(2023, 12, 31, 23)),
+        event(now + chrono::Duration::days(3)),
+        event(now - chrono::Duration::seconds(5)),
+    ])
+    .await
+    .expect("failed to insert the events");
+    let ids = async |query: QueryBuilder<DatedEvent>| -> Vec<i64> {
+        query
+            .order_asc(DatedEvent::ID)
+            .pluck(DatedEvent::ID)
+            .await
+            .expect("a date filter failed")
+    };
+    // The ids of the events numbered `events` (1 for the first inserted), in
+    // the order the queries read them.
+    let events = |events: &[usize]| -> Vec<i64> {
+        let mut ids: Vec<i64> = events.iter().map(|n| inserted[n - 1].id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let day = NaiveDate::from_ymd_opt(2024, 3, 9).unwrap();
+    assert_eq!(
+        ids(DatedEvent::query().where_date(DatedEvent::ON_DAY, day)).await,
+        events(&[1, 2])
+    );
+    assert_eq!(
+        ids(DatedEvent::query().where_date(DatedEvent::AT_LOCAL, day)).await,
+        events(&[1, 2])
+    );
+    assert_eq!(
+        ids(DatedEvent::query().where_date(DatedEvent::AT_UTC, day)).await,
+        events(&[1, 2])
+    );
+    assert_eq!(
+        ids(DatedEvent::query().where_year(DatedEvent::AT_UTC, 2023)).await,
+        events(&[4])
+    );
+    assert_eq!(
+        ids(DatedEvent::query().where_year(DatedEvent::ON_DAY, 2024)).await,
+        events(&[1, 2, 3])
+    );
+    assert_eq!(
+        ids(DatedEvent::query().where_future(DatedEvent::AT_UTC)).await,
+        events(&[5])
+    );
+    assert_eq!(
+        ids(DatedEvent::query().where_future(DatedEvent::AT_LOCAL)).await,
+        events(&[5])
+    );
+    assert_eq!(
+        ids(DatedEvent::query().where_past(DatedEvent::AT_UTC)).await,
+        events(&[1, 2, 3, 4, 6])
+    );
+    // The last event is five seconds old, so today unless the day just began.
+    if now.time() > chrono::NaiveTime::from_hms_opt(0, 0, 5).unwrap() {
+        assert_eq!(
+            ids(DatedEvent::query().where_past(DatedEvent::ON_DAY)).await,
+            events(&[1, 2, 3, 4])
+        );
+        assert_eq!(
+            ids(DatedEvent::query().where_today(DatedEvent::AT_UTC)).await,
+            events(&[6])
+        );
+        assert_eq!(
+            ids(DatedEvent::query().where_today(DatedEvent::ON_DAY)).await,
+            events(&[6])
+        );
+    } else {
+        eprintln!("skipped the day's date filters: the day began five seconds ago");
+    }
+}
+
+/// `first_or_create()` creates on a savepoint of its own, so a unique
+/// violation leaves an enclosing transaction usable (PostgreSQL would abort
+/// it otherwise), and `update_or_create()` writes what its closure changed.
+/// `find_many()` and `increment()` run on the same rows.
+#[tokio::test]
+async fn first_or_create_survives_a_unique_violation_in_a_transaction() {
+    if !setup().await {
+        return;
+    }
+    let blank = || TimestampUser {
+        id: 0,
+        email: String::new(),
+        name: "first".into(),
+        login_count: 0,
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+    };
+    let created = TimestampUser::query()
+        .where_eq(TimestampUser::EMAIL, "ada@example.com")
+        .first_or_create(blank())
+        .await
+        .expect("first_or_create failed");
+    assert!(created.was_created());
+    let ada = created.into_model();
+    let found = TimestampUser::query()
+        .where_eq(TimestampUser::EMAIL, "ada@example.com")
+        .first_or_create(blank())
+        .await
+        .expect("a second first_or_create failed");
+    assert_eq!((found.was_created(), found.model().id), (false, ada.id));
+
+    require_db()
+        .unwrap()
+        .transaction(async |_| {
+            // Its filters match no row, and the copy breaks the unique email.
+            let refused = TimestampUser::query()
+                .where_eq(TimestampUser::EMAIL, "ada@example.com")
+                .where_eq(TimestampUser::NAME, "someone else")
+                .first_or_create(blank())
+                .await;
+            assert!(
+                refused.as_ref().is_err_and(Error::is_unique_violation),
+                "{refused:?}"
+            );
+            let renamed = TimestampUser::query()
+                .where_eq(TimestampUser::EMAIL, "ada@example.com")
+                .update_or_create(blank(), |user| user.name = "Ada".into())
+                .await?;
+            assert!(!renamed.was_created());
+            assert_eq!(renamed.model().name, "Ada");
+            Ok(())
+        })
+        .await
+        .expect("the transaction did not survive the refused insert");
+
+    let grace = TimestampUser::query()
+        .where_eq(TimestampUser::EMAIL, "grace@example.com")
+        .update_or_create(blank(), |user| user.name = "Grace".into())
+        .await
+        .expect("update_or_create failed")
+        .into_model();
+    let both = TimestampUser::find_many(vec![grace.id, 999_999, ada.id])
+        .await
+        .expect("find_many failed");
+    assert_eq!(
+        both.iter()
+            .map(|user| user.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Grace", "Ada"]
+    );
+    let counted = grace
+        .increment(TimestampUser::LOGIN_COUNT, 2)
+        .await
+        .expect("increment failed")
+        .decrement(TimestampUser::LOGIN_COUNT, 1)
+        .await
+        .expect("decrement failed");
+    assert_eq!(counted.login_count, 1);
 }

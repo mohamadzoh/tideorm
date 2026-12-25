@@ -64,6 +64,8 @@ where_null / where_not_null(column: impl IntoColumnName) -> Self
 where_like / where_not_like(column: impl IntoColumnName, pattern: &str) -> Self
 where_contains / where_starts_with / where_ends_with(column: impl IntoColumnName, value: &str) -> Self
 where_col(condition: ColumnCondition) -> Self
+where_date(column: impl IntoColumnName, date: NaiveDate) / where_year(column, year: i32) -> Self
+where_today / where_past / where_future(column: impl IntoColumnName) -> Self
 where_raw(sql: &str) -> Self
 where_raw_with(sql: &str, params: Vec<DbValue>) -> Self
 when(condition: bool, f: impl FnOnce(Self) -> Self) -> Self
@@ -73,6 +75,9 @@ select_raw(sql: &str) -> Self
 order_by(column: impl IntoColumnName, order: Order) -> Self
 order_asc / order_desc(column: impl IntoColumnName) -> Self
 sort(spec: &str) -> Self                        // "-created_at,name"
+in_order_of<C: ColumnValue<V>, V>(column: C, values: impl IntoIterator<Item=V>) -> Self
+order_by_related_count::<R>(foreign_key, local_key, order: Order, constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>) -> Self
+with_count::<R>(name: &str, foreign_key, local_key, constrain) -> CountingQuery<M>   // .get() -> Vec<(M, RelatedCounts)>
 limit(n: u64) / offset(n: u64) -> Self
 page(page: u64, per_page: u64) -> Self          // one-based
 with(relation: impl EagerRelation<M>) -> EagerQueryBuilder<M>   // "posts.comments" or User::relations.posts
@@ -110,6 +115,9 @@ The same value checks apply in OR branches and batch-update filters.
 get(self) -> Result<Vec<M>>
 first(self) -> Result<Option<M>>
 first_or_fail(self) -> Result<M>
+sole(self) -> Result<M>                         // exactly one row, or an error
+first_or_create(self, model: M) -> Result<FoundOrCreated<M>>
+update_or_create(self, model: M, f: impl Fn(&mut M)) -> Result<FoundOrCreated<M>>
 find(self, id: M::PrimaryKey) -> Result<Option<M>>
 find_or_fail(self, id: M::PrimaryKey) -> Result<M>
 count(self) -> Result<u64>
@@ -119,11 +127,20 @@ get_as<T: DeserializeOwned>(self) -> Result<Vec<T>>
 pluck<T: DeserializeOwned>(self, column: impl ColumnRead<T>) -> Result<Vec<T>>
 value<T: DeserializeOwned>(self, column: impl ColumnRead<T>) -> Result<Option<T>>
 paginate(self, page: u64, per_page: u64) -> Result<Paginated<M>>
+simple_paginate(self, page: u64, per_page: u64) -> Result<SimplePage<M>>   // no count
 cursor_paginate(self, per_page: u64, cursor: Option<&str>) -> Result<CursorPage<M>>
+stream(self, chunk_size: u64) -> Result<RowStream<M>>   // .next().await? or a futures Stream
 sum<T: DeserializeOwned>(self, column: impl IntoColumnName) -> Result<T>
 avg<T: DeserializeOwned>(self, column: impl IntoColumnName) -> Result<Option<T>>
 min / max<T: DeserializeOwned>(self, column: impl IntoColumnName) -> Result<Option<T>>
 delete(self) / delete_all(self) / soft_delete(self) / restore(self) / force_delete(self) -> Result<u64>
+
+M::find_many(ids: Vec<M::PrimaryKey>) -> Result<Vec<M>>          // in the order of ids
+model.replicate() -> M                                          // key reset to 0, relations unloaded
+model.increment / decrement(column, by: impl Into<DbValue>) -> Result<M>   // column = column + by
+load_relations / load_missing(models: &mut [M], relations) -> Result<()>   // eager loads onto models in hand
+after_commit(f: impl FnOnce() + Send + 'static)                 // runs once the calling code's transaction commits
+without_callbacks(future) -> impl Future                        // the writes it awaits run no callbacks
 ```
 
 Check the individual terminal's documentation for projection, soft-delete and
@@ -159,7 +176,7 @@ Default features: `postgres`, `runtime-tokio`. To use only SQLite:
 
 ```toml
 [dependencies]
-tideorm = { version = "0.19.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -167,7 +184,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 | --- | --- |
 | Models, typed columns, relations, scopes, migrations, transactions, inventory discovery | No module flag; database operations need a backend and runtime |
 | PostgreSQL / MySQL and MariaDB / SQLite | `postgres` / `mysql` / `sqlite` |
-| Tokio / async-std driver runtime | `runtime-tokio` / `runtime-async-std` |
+| Tokio driver runtime | `runtime-tokio` |
 | `EntityManager`, managed instances and `flush()` | `entity-manager` |
 | `HasAttachments`, attachment helpers | `attachments` |
 | `HasTranslations`, translation helpers | `translations` |

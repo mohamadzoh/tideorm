@@ -410,7 +410,7 @@ where
     let mut select = M::Entity::find();
 
     if matches!(
-        query_scope_for::<M>(false, false),
+        query_scope_for(M::soft_delete_enabled(), false, false),
         SoftDeleteScope::ActiveOnly
     ) && let Some(deleted_at_column) = M::column_from_str(M::deleted_at_column())
     {

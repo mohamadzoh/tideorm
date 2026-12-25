@@ -24,11 +24,16 @@ fn test_join_helpers_validate_their_identifiers() {
         LinkedSelectUser::query().left_join_as(UNSAFE_TABLE, "p", "linked_select_users.id", "p.id"),
     ] {
         let err = query
+            .view()
             .ensure_query_is_valid()
             .expect_err("an unsafe join table must invalidate the query");
         assert!(err.to_string().contains("unsafe JOIN table"), "{err}");
         assert!(
-            !query.known_qualifiers().iter().any(|q| q.contains("DROP")),
+            !query
+                .view()
+                .known_qualifiers()
+                .iter()
+                .any(|q| q.contains("DROP")),
             "a rejected join must not whitelist its qualifier"
         );
     }
@@ -40,6 +45,7 @@ fn test_join_helpers_validate_their_identifiers() {
         "p.id",
     );
     let err = unsafe_alias
+        .view()
         .ensure_query_is_valid()
         .expect_err("an unsafe join alias must invalidate the query");
     assert!(err.to_string().contains("unsafe JOIN alias"), "{err}");
@@ -51,8 +57,8 @@ fn test_join_helpers_validate_their_identifiers() {
         "id",
         vec!["bio"],
     );
-    assert!(linked.ensure_query_is_valid().is_ok());
-    assert!(linked.known_qualifiers().contains("profiles"));
+    assert!(linked.view().ensure_query_is_valid().is_ok());
+    assert!(linked.view().known_qualifiers().contains("profiles"));
 }
 
 #[test]
@@ -60,6 +66,7 @@ fn test_distinct_is_idempotent() {
     let sql = LinkedSelectUser::query()
         .distinct()
         .distinct()
+        .view()
         .build_select_sql_for_db(crate::config::DatabaseType::Postgres);
 
     assert_eq!(
@@ -88,6 +95,7 @@ fn test_distinct_rejects_order_by_outside_the_projection() {
             .order_desc("profile_id"),
     ] {
         let err = query
+            .view()
             .ensure_query_is_valid()
             .expect_err("the ordering column is not selected");
         assert!(
@@ -108,6 +116,7 @@ fn test_distinct_rejects_order_by_outside_the_projection() {
             .order_desc("profiles.bio"),
     ] {
         query
+            .view()
             .ensure_query_is_valid()
             .expect("the ordering column is selected, or raw");
     }
@@ -126,9 +135,9 @@ fn test_right_and_aliased_joins_render_their_clause_on_every_backend() {
             "referrer.profile_id",
         )
         .right_join_as("accounts", "a", "profiles.id", "a.profile_id");
-    assert!(query.ensure_query_is_valid().is_ok());
+    assert!(query.view().ensure_query_is_valid().is_ok());
 
-    let postgres = query.build_select_sql_for_db(DatabaseType::Postgres);
+    let postgres = query.view().build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         postgres.ends_with(
             " FROM \"linked_select_users\" \
@@ -139,7 +148,7 @@ fn test_right_and_aliased_joins_render_their_clause_on_every_backend() {
         "{postgres}"
     );
 
-    let mysql = query.build_select_sql_for_db(DatabaseType::MySQL);
+    let mysql = query.view().build_select_sql_for_db(DatabaseType::MySQL);
     assert!(
         mysql.contains(
             "RIGHT JOIN `profiles` ON `linked_select_users`.`profile_id` = `profiles`.`id`"
@@ -158,6 +167,7 @@ fn test_a_joined_query_projects_and_filters_its_own_columns_qualified() {
         .select(vec!["id", "profile_id AS pid"])
         .where_eq("id", 1)
         .order_desc("id")
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert!(
@@ -178,6 +188,7 @@ fn test_a_projection_cannot_name_one_column_twice() {
     let err = LinkedSelectUser::query()
         .inner_join("profiles", "linked_select_users.profile_id", "profiles.id")
         .select(vec!["linked_select_users.id", "profiles.id"])
+        .view()
         .ensure_query_is_valid()
         .expect_err("two columns named id");
     assert!(err.to_string().contains("'id' twice"), "{err}");
@@ -186,6 +197,7 @@ fn test_a_projection_cannot_name_one_column_twice() {
         LinkedSelectUser::query()
             .inner_join("profiles", "linked_select_users.profile_id", "profiles.id")
             .select(vec!["linked_select_users.id", "profiles.id AS profile_key"])
+            .view()
             .ensure_query_is_valid()
             .is_ok()
     );
@@ -206,6 +218,7 @@ fn test_get_refuses_a_projection_that_would_fill_the_model_wrongly() {
         LinkedSelectUser::query()
             .select(vec!["id"])
             .distinct()
+            .view()
             .ensure_projection_covers_model()
             .is_err()
     );
@@ -213,18 +226,21 @@ fn test_get_refuses_a_projection_that_would_fill_the_model_wrongly() {
     assert!(
         joined()
             .select(vec!["*"])
+            .view()
             .ensure_projection_covers_model()
             .is_err()
     );
     assert!(
         joined()
             .select(vec!["linked_select_users.*", "profiles.*"])
+            .view()
             .ensure_projection_covers_model()
             .is_err()
     );
     assert!(
         joined()
             .select(vec!["linked_select_users.*"])
+            .view()
             .ensure_projection_covers_model()
             .is_ok()
     );
@@ -232,12 +248,14 @@ fn test_get_refuses_a_projection_that_would_fill_the_model_wrongly() {
     assert!(
         joined()
             .select(vec!["profiles.id", "profile_id"])
+            .view()
             .ensure_projection_covers_model()
             .is_err()
     );
     assert!(
         LinkedSelectUser::query()
             .select(vec!["*"])
+            .view()
             .ensure_projection_covers_model()
             .is_ok()
     );
@@ -299,6 +317,7 @@ fn a_joined_column_binds_as_its_type_only_in_its_models_schema() {
                 "linked_audit_events.id",
             )
             .where_eq("linked_audit_events.token", uuid::Uuid::nil().to_string())
+            .view()
             .build_select_sql_with_params_for_db(crate::config::DatabaseType::Postgres)
             .unwrap();
 

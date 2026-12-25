@@ -89,7 +89,7 @@ impl<M: Model> BatchUpdateBuilder<M> {
     pub(crate) fn ensure_explicit_filters(&self, operation: &str) -> Result<()> {
         self.ensure_base_is_updatable()?;
         let query = self.build_where_query();
-        query.ensure_query_is_executable()?;
+        query.view().ensure_query_is_executable()?;
         if self
             .updates
             .values()
@@ -137,14 +137,14 @@ impl<M: Model> BatchUpdateBuilder<M> {
                 let primary_key = Self::limit_scope_primary_key(db_type)?;
                 let mut rows = SelectStatement::new();
                 rows.column(primary_key).from(table()).and_where(filter);
-                query.add_ordering(&mut rows, db_type);
+                query.view().add_ordering(&mut rows, db_type)?;
                 rows.limit(limit);
                 update.and_where(Expr::col(primary_key).in_subquery(rows));
             }
             limit => {
                 update.and_where(filter);
                 if let Some(limit) = limit {
-                    query.add_ordering(&mut update, db_type);
+                    query.view().add_ordering(&mut update, db_type)?;
                     update.limit(limit);
                 }
             }

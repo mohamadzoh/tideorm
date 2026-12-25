@@ -140,6 +140,13 @@ impl QuerySource {
         query.with_rule_scope(crate::rules::RuleScope::Relation)
     }
 
+    /// [`query`](Self::query) for a relation field's read on demand, which
+    /// the `forbid_lazy_loading` rule refuses.
+    pub(crate) fn lazy_query<M: Model>(&self) -> QueryBuilder<M> {
+        self.query::<M>()
+            .with_rule_scope(crate::rules::RuleScope::Lazy)
+    }
+
     /// The database this relation's raw statements run on.
     pub(crate) fn database(&self) -> Result<Database> {
         match self.attached() {
@@ -178,12 +185,16 @@ impl QuerySource {
 /// that cache, which the manager owns, and the query runs on its database.
 /// A NULL key has no related row, as [`where_key`] reads it. An `owned`
 /// relation records the key it holds as the baseline a save diffs it against.
+/// A shaped relation (`latest`, `oldest`, `filter`) is not served a tracked row
+/// by its key alone (`tracked_row_is_it` false): its query picks the row, which
+/// then gives way to the tracked instance.
 #[cfg(feature = "entity-manager")]
 pub(crate) async fn load_one_in_entity_manager<'s, E>(
     state: &'s mut RelationState<Box<E>>,
     entity_manager: &Arc<EntityManager>,
     lookup: Result<(&str, Value, QueryBuilder<E>)>,
     owned: bool,
+    tracked_row_is_it: bool,
 ) -> Result<Option<&'s E>>
 where
     E: Model,
@@ -193,7 +204,10 @@ where
         let found = if is_null_key(&key) {
             None
         } else {
-            match entity_manager.find_by_field::<E>(column, &key) {
+            match tracked_row_is_it
+                .then(|| entity_manager.find_by_field::<E>(column, &key))
+                .flatten()
+            {
                 Some(tracked) => Some(tracked),
                 None => query.first().await?,
             }
@@ -429,7 +443,11 @@ pub(crate) fn build_self_ref_tree_sql<E: Model>(
          ) {result_tree} ON {result_join} \
          ORDER BY {result_tree}.{depth_alias}",
         cte = cte,
-        result_columns = crate::query::db_sql::model_columns_sql::<E>(db_type, Some("result_node")),
+        result_columns = crate::query::db_sql::model_columns_sql(
+            E::column_names(),
+            db_type,
+            Some("result_node")
+        ),
         pk_aliases = pk_aliases.join(", "),
         tree_key_alias = tree_key_alias,
         depth_alias = depth_alias,

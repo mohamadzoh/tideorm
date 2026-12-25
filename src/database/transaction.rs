@@ -299,7 +299,8 @@ impl TransactionScope {
                 let unknown = UnknownCommit(Some(record.clone()));
                 txn.commit().await.map_err(commit_error)?;
                 unknown.disarm();
-                std::mem::take(&mut *record.lock()).replay();
+                let committed = std::mem::take(&mut *record.lock());
+                committed.replay().run();
                 Ok(result)
             }
             (Ok(txn), Err(e)) => {

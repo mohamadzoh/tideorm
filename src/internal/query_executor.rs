@@ -157,6 +157,8 @@ impl QueryExecutor {
         M: crate::model::Model,
     {
         let connection = crate::database::__current_connection()?;
+        // Checked before a batch of several rows opens a transaction of its own.
+        crate::model::ensure_in_transaction::<M>(&connection, "insert_all")?;
         // Triggers and foreign keys can change tables beyond the inserted model.
         connection
             .invalidating(batch_insert::insert_many(&connection, models))

@@ -119,11 +119,23 @@ pub(super) fn build_relation_checks(
         }
         _ => {
             ctx.relation_local_ident(field)?;
-            Ok(column_assert(
+            let key = column_assert(
                 related_ty,
                 foreign_key,
                 &remote_column_error(&name, foreign_key),
-            ))
+            );
+            // A `latest`/`oldest` column is the related model's too.
+            let order = field.latest.iter().chain(&field.oldest).map(|column| {
+                column_assert(
+                    related_ty,
+                    column,
+                    &format!("relation '{name}' orders by an unknown column '{column}'"),
+                )
+            });
+            Ok(quote! {
+                #key
+                #(#order)*
+            })
         }
     }
 }
@@ -218,6 +230,11 @@ pub(super) fn build_entity_manager_meta(ctx: &BuildContext) -> Option<TokenStrea
             #(self.#relation_idents.attach_query_database(database);)*
         }
 
+        fn __unload_relations(&mut self) {
+            #(self.#relation_idents = ::std::default::Default::default();)*
+            self.__wire_relations();
+        }
+
         ::tideorm::__if_entity_manager! {
             fn __parent_tables() -> Vec<&'static str> {
                 vec![#(#parent_tables),*]
@@ -229,11 +246,6 @@ pub(super) fn build_entity_manager_meta(ctx: &BuildContext) -> Option<TokenStrea
 
             fn __row_references() -> Vec<(&'static str, &'static str, &'static str)> {
                 vec![#(#row_references),*]
-            }
-
-            fn __unload_relations(&mut self) {
-                #(self.#relation_idents = ::std::default::Default::default();)*
-                self.__wire_relations();
             }
         }
     })

@@ -24,6 +24,11 @@ pub(crate) struct BuildContext {
     pub(crate) schema_name: Option<String>,
     /// The soft-delete timestamp field and its column, when `soft_delete` is on.
     pub(crate) soft_delete: Option<(Ident, String)>,
+    /// `append_only`: the model's rows are only ever inserted.
+    pub(crate) append_only: bool,
+    /// `transaction_only`: the model's rows are written only inside a
+    /// transaction.
+    pub(crate) transaction_only: bool,
     pub(crate) should_gen_debug: bool,
     pub(crate) should_gen_clone: bool,
     pub(crate) should_gen_default: bool,
@@ -165,6 +170,14 @@ impl BuildContext {
                  add soft_delete, or drop deleted_at_column",
             ));
         }
+        // A soft delete is an UPDATE, which an append-only table refuses.
+        if input.append_only && input.soft_delete {
+            return Err(syn::Error::new_spanned(
+                &input.ident,
+                "#[tideorm(append_only)] refuses every update and delete, so it cannot be combined \
+                 with #[tideorm(soft_delete)]",
+            ));
+        }
         let should_gen_debug =
             !input.skip_derives && !input.skip_debug && !existing_derives.has_debug;
         let should_gen_clone =
@@ -245,6 +258,11 @@ impl BuildContext {
                 Ok(_) => {}
                 Err(error) => attribute_errors.push(error),
             }
+            // `latest`, `oldest` and `filter` are read where a has-one or
+            // has-many relation is built, and refused on any other field.
+            if let Err(error) = crate::relation_gen::relation_shape(field) {
+                attribute_errors.push(error);
+            }
         }
         let project_rules = crate::rules::model_rules(&struct_name_str).unwrap_or_else(|error| {
             attribute_errors.push(error);
@@ -302,6 +320,8 @@ impl BuildContext {
             table_name,
             schema_name,
             soft_delete,
+            append_only: input.append_only,
+            transaction_only: input.transaction_only,
             should_gen_debug,
             should_gen_clone,
             should_gen_default,

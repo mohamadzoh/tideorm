@@ -203,6 +203,20 @@ fn generate_model_meta_impl(ctx: &BuildContext) -> syn::Result<TokenStream2> {
             fn deleted_at_column() -> &'static str { #deleted_at_column }
         }
     });
+    let append_only_impl = ctx.append_only.then(|| {
+        quote!(
+            fn append_only() -> bool {
+                true
+            }
+        )
+    });
+    let transaction_only_impl = ctx.transaction_only.then(|| {
+        quote!(
+            fn transaction_only() -> bool {
+                true
+            }
+        )
+    });
     // `ModelMeta::has_timestamps` has to agree with what the insert path actually does,
     // so a lone `created_at` — which is populated — reports `true` even though it is not
     // the `created_at`/`updated_at` pair that sets `ctx.timestamps_enabled`.
@@ -379,6 +393,8 @@ fn generate_model_meta_impl(ctx: &BuildContext) -> syn::Result<TokenStream2> {
             #fallback_language_impl
             #attached_files_impl
             #soft_delete_impl
+            #append_only_impl
+            #transaction_only_impl
             #has_timestamps_impl
             #indexes_impl
             #entity_manager_meta_impl

@@ -38,6 +38,7 @@ fn load_sql<R: Model, P: Model>(relation: HasManyThrough<R, P>, key: impl Into<V
         .with_parent_pk(key, false)
         .load_query("test")
         .expect("load query")
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres)
 }
 
@@ -86,6 +87,7 @@ fn test_pivot_keys_resolve_renamed_columns() {
 
     let joined = relation()
         .scope_to_pivot(M2mRenderTag::query(), &Value::BigInt(Some(1)))
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         joined.contains("ON \"m2m_render_renamed_links\".\"tid\" = \"m2m_render_tags\".\"id\""),
@@ -119,6 +121,7 @@ fn test_a_null_owner_key_links_nothing() {
 fn test_constrained_load_joins_the_pivot() {
     let sql = relation()
         .scope_to_pivot(M2mRenderTag::query(), &Value::BigInt(Some(1)))
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert!(

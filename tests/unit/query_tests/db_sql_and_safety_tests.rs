@@ -261,6 +261,7 @@ fn test_unexpressible_json_path_is_refused_instead_of_being_dropped() {
     ] {
         // Matching nothing for both the test and its negation would hide the mistake.
         let err = query
+            .view()
             .build_select_sql_with_params_for_db(DatabaseType::MySQL)
             .unwrap_err();
 
@@ -272,6 +273,7 @@ fn test_unexpressible_json_path_is_refused_instead_of_being_dropped() {
 fn test_json_path_not_exists_negates_the_path_test_and_binds_the_path() {
     let (sql, params) = QueryBuilder::<QueryTestUser>::new()
         .where_json_path_not_exists("data", "$.user.name")
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -325,7 +327,10 @@ fn test_empty_array_predicates_are_valid_and_consistent() {
         ),
     ] {
         let render = |query: QueryBuilder<QueryTestUser>| {
-            let (sql, params) = query.build_select_sql_with_params_for_db(db_type).unwrap();
+            let (sql, params) = query
+                .view()
+                .build_select_sql_with_params_for_db(db_type)
+                .unwrap();
             let where_sql = sql
                 .split_once(" WHERE ")
                 .map(|(_, where_sql)| where_sql.to_string())
@@ -481,7 +486,7 @@ fn test_having_descriptions_leave_values_out() {
         values: vec![Value::String(Some("it's".to_string()))],
     };
     let query = QueryBuilder::<QueryTestUser>::new();
-    let describe = |db_type| query.describe_having_clause(db_type, &clause);
+    let describe = |db_type| query.view().describe_having_clause(db_type, &clause);
 
     assert_eq!(describe(DatabaseType::Postgres), "MAX(name) = $1");
     assert_eq!(describe(DatabaseType::SQLite), "MAX(name) = ?");

@@ -45,7 +45,7 @@ Every method that takes a column name takes a typed column too, and string names
 |---|---|
 | filters | `where_eq`, `where_not`, `where_ne`, `where_gt`, `where_gte`, `where_lt`, `where_lte`, `where_like`, `where_not_like`, `where_in`, `where_not_in`, `where_null`, `where_not_null`, `where_between`, `where_not_between`, and their `or_where_*` and `and_where_*` forms |
 | ordering and grouping | `order_by`, `order_asc`, `order_desc`, `group_by` |
-| aggregates | `sum`, `avg`, `min`, `max`, `count_distinct` |
+| aggregates | `sum`, `avg`, `min`, `max`, `count_distinct`; `Aggregate::sum(..)` and the other constructors, for `aggregates()` and `aggregates_per_group()` |
 | HAVING | `having(Aggregate::sum(..).gt(..))`, `Aggregate::count().gte(..)` and the rest |
 | window functions | `partition_by`, `order_by` on the window builder |
 | reads | `pluck`, `value` |

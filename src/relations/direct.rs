@@ -43,8 +43,28 @@ macro_rules! key_pair_relation {
 
             /// The query for the related rows.
             fn query(&self, context: &str) -> Result<QueryBuilder<E>> {
+                self.query_with(context, |query| query)
+            }
+
+            /// The query for the related rows, with `extra` applied before
+            /// the key that breaks the declared order's last ties.
+            fn query_with(
+                &self,
+                context: &str,
+                extra: impl FnOnce(QueryBuilder<E>) -> QueryBuilder<E>,
+            ) -> Result<QueryBuilder<E>> {
                 let pk = self.parent_key(context)?;
-                Ok(where_key(self.state.source.query(), self.foreign_key, pk))
+                let query = where_key(self.state.source.lazy_query(), self.foreign_key, pk);
+                Ok(self.shape.apply_with(query, extra))
+            }
+
+            /// Order and narrow every read of the relation as its field
+            /// declares (`latest`, `oldest`, `filter`).
+            #[doc(hidden)]
+            #[must_use]
+            pub fn __shaped(mut self, shape: $crate::relations::RelationShape<E>) -> Self {
+                self.shape = shape;
+                self
             }
 
             /// Declare the relation's key pair.
@@ -120,6 +140,7 @@ macro_rules! key_pair_relation {
                     relation_name: "",
                     #[cfg(feature = "entity-manager")]
                     owner_table: "",
+                    shape: $crate::relations::RelationShape::default(),
                     state: RelationState::default(),
                 }
             }

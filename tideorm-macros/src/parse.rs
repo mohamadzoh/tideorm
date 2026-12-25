@@ -144,6 +144,18 @@ pub(crate) struct ModelField {
     pub(crate) related_key: Option<String>,
     #[darling(default)]
     pub(crate) morph_name: Option<String>,
+    /// `has_one`/`has_many`: order the related rows by this column, newest
+    /// first, so a `has_one` reads the latest.
+    #[darling(default)]
+    pub(crate) latest: Option<String>,
+    /// `has_one`/`has_many`: order the related rows by this column, oldest
+    /// first.
+    #[darling(default)]
+    pub(crate) oldest: Option<String>,
+    /// `has_one`/`has_many`: the path of a `fn(QueryBuilder<R>) ->
+    /// QueryBuilder<R>` that narrows every read of the relation.
+    #[darling(default)]
+    pub(crate) filter: Option<String>,
 }
 
 impl ModelField {
@@ -485,6 +497,10 @@ pub(crate) struct ModelInput {
     pub(crate) schema: Option<String>,
     #[darling(default)]
     pub(crate) soft_delete: bool,
+    #[darling(default)]
+    pub(crate) append_only: bool,
+    #[darling(default)]
+    pub(crate) transaction_only: bool,
     #[darling(default)]
     pub(crate) deleted_at_column: Option<String>,
     #[darling(default)]

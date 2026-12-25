@@ -11,20 +11,25 @@ mod api;
 mod batch;
 mod builders;
 mod crud;
+pub(crate) use crud::ensure_in_transaction;
+pub(crate) use crud::ensure_not_append_only;
 pub(crate) use crud::reload_by_key;
 #[doc(hidden)]
-pub use crud::{__delete_row, __insert_row, __update_row};
+pub use crud::{__delete_row, __ensure_deletable, __insert_row, __update_row};
 mod dirty_tracking;
 #[cfg(feature = "encrypted-fields")]
 mod encryption;
+mod fill;
 mod meta;
 mod nested;
 mod serialization;
+mod shortcuts;
 mod upsert;
 
 pub use api::Model;
 pub use batch::{BatchUpdateBuilder, UpdateValue};
 pub use builders::OnConflictBuilder;
+pub use fill::Fill;
 pub use meta::{IndexDefinition, ModelMeta, RelationPayloadFilter};
 pub use nested::{NestedSave, NestedSaveBuilder, SavedRelation};
 #[doc(hidden)]

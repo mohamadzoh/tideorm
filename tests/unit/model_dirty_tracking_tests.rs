@@ -393,7 +393,12 @@ fn a_committed_bulk_invalidation_drops_all_origin_tombstones() {
     let scope = crate::cache::install_pending_invalidations(&pending);
     invalidate_model::<BaselineUser>();
     drop(scope);
-    Arc::try_unwrap(pending).ok().unwrap().into_inner().replay();
+    Arc::try_unwrap(pending)
+        .ok()
+        .unwrap()
+        .into_inner()
+        .replay()
+        .run();
     remember_model_from(&model, Some(703));
     assert_eq!(
         original_value(&model, "name").unwrap(),

@@ -19,7 +19,7 @@ pub(crate) use pending::{
     PendingInvalidations, Record, install as install_pending_invalidations,
     replace as replace_pending_invalidations,
 };
-pub(crate) use pending::{in_transaction, undo_on_rollback};
+pub(crate) use pending::{after_commit, in_transaction, undo_on_rollback};
 pub use store::CacheStats;
 use store::{CacheEntry, CacheStore};
 

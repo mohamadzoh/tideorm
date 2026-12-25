@@ -1,10 +1,12 @@
 //! The statement behind `insert_or_update()` and `on_conflict(..).insert()`.
 
+#[cfg(feature = "mysql")]
 use crate::config::DatabaseType;
 use crate::error::{Error, Result};
-use crate::internal::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, OnConflict, QueryFilter,
-};
+#[cfg(feature = "mysql")]
+use crate::internal::ConnectionTrait;
+use crate::internal::{ActiveModelTrait, ColumnTrait, EntityTrait, OnConflict, QueryFilter};
+#[cfg(feature = "mysql")]
 use crate::orm::QuerySelect;
 use crate::orm::sql_builder::Expr;
 
@@ -96,6 +98,9 @@ where
     if key_is_new && conflict_cols.iter().all(|column| is_key_column(column)) {
         return super::__insert_row::<M>(active).await;
     }
+    if !update_columns.is_empty() {
+        super::crud::ensure_not_append_only::<M>("an upsert that updates the existing row")?;
+    }
 
     let error_context = move || {
         crate::internal::model_error_context::<M>(format!(
@@ -105,8 +110,13 @@ where
         ))
     };
     let connection = super::crud::writable_connection::<M>(&active)?;
+    // Checked before the MySQL family's upsert opens a transaction of its own.
+    super::crud::ensure_in_transaction::<M>(&connection, "upsert")?;
     let executor = connection.executor();
 
+    // Only the `mysql` feature builds a MySQL-family driver, so without it the
+    // emulation would be compiled for every model and never run.
+    #[cfg(feature = "mysql")]
     if matches!(
         executor.get_database_backend(),
         DatabaseType::MySQL | DatabaseType::MariaDB
@@ -134,6 +144,42 @@ where
     // to overwrite, the conflict columns are set to themselves: the stored
     // row is kept, and still returned.
     let mut on_conflict = OnConflict::columns(conflict_columns.iter().copied());
+    if update_columns.is_empty() && M::append_only() {
+        // An append-only table may refuse every UPDATE (a trigger, a revoked
+        // privilege), which the self-assignment below is: the conflict does
+        // nothing instead, and the kept row is read back.
+        on_conflict.do_nothing();
+        let explicit_key = crate::internal::holds_auto_increment_key::<M>(&active);
+        let mut inserted = connection
+            .invalidating(crate::internal::run_statement(
+                M::Entity::insert(active)
+                    .on_conflict(on_conflict)
+                    .exec_with_returning_many(&executor),
+                &error_context,
+            ))
+            .await?;
+        if let Some(row) = inserted.pop() {
+            return super::crud::stored_row::<M>(&connection, &executor, Ok(row), explicit_key)
+                .await;
+        }
+        let finder = conflict_columns
+            .iter()
+            .fold(M::Entity::find(), |finder, column| {
+                let value = lookup.get(*column);
+                if crate::query::is_sql_null(&value) {
+                    finder.filter(column.is_null())
+                } else {
+                    finder.filter(column.eq(value))
+                }
+            });
+        return match crate::internal::run_statement(finder.one(&executor), &error_context).await? {
+            Some(row) => Ok(row.finish_load(&connection)),
+            None => Err(Error::query(format!(
+                "the row of {table} an upsert kept on its conflict is not visible to this \
+                 transaction's snapshot; retry the transaction"
+            ))),
+        };
+    }
     if update_columns.is_empty() {
         for column in &conflict_columns {
             on_conflict.value(*column, Expr::col((M::Entity::default(), *column)));
@@ -205,6 +251,7 @@ fn update_column_names<M: Model>(
 /// a conflict on another unique key fails as the duplicate it is and writes
 /// nothing. A NULL conflict value matches no row: MySQL's unique keys never
 /// treat NULLs as equal.
+#[cfg(feature = "mysql")]
 async fn upsert_mysql<M>(
     lookup: M,
     active: M::ActiveModel,
@@ -269,6 +316,7 @@ where
 /// CONFLICT: a unique index whose key parts are the conflict columns, whole.
 /// A target found valid is remembered per pool; were its key dropped later,
 /// [`upsert_mysql`] refuses a conflict that matches several rows.
+#[cfg(feature = "mysql")]
 async fn validate_mysql_conflict_target<M: Model>(
     connection: &crate::database::ConnectionRef,
     columns: &[<M::Entity as EntityTrait>::Column],

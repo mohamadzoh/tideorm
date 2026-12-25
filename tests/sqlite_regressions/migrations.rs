@@ -3,10 +3,14 @@
 
 use tideorm::prelude::*;
 
+#[path = "migrations/partial_indexes.rs"]
+mod partial_indexes;
 #[path = "migrations/runner.rs"]
 mod runner;
 #[path = "migrations/sync.rs"]
 mod sync;
+#[path = "migrations/transactional.rs"]
+mod transactional;
 
 #[tokio::test]
 async fn schema_export_ignores_shadow_names_in_other_schemas() {

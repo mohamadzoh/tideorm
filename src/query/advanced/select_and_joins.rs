@@ -31,8 +31,9 @@ impl<M: Model> QueryBuilder<M> {
     /// [`IntoColumnNames`]). Another model's typed column is written with its
     /// table, for a joined query.
     pub fn select(mut self, columns: impl IntoColumnNames) -> Self {
-        self.clauses.select_columns =
-            Some(map_columns(&columns, |column| Self::own_column(&column)));
+        self.clauses.select_columns = Some(map_columns(&columns, |column| {
+            self.view().own_column(&column)
+        }));
         self
     }
 
@@ -49,7 +50,7 @@ impl<M: Model> QueryBuilder<M> {
     /// User::query().select([User::ID]).add_select(User::NAME).validate().unwrap();
     /// ```
     pub fn add_select(mut self, column: impl IntoColumnName) -> Self {
-        let column = Self::own_column(&column);
+        let column = self.view().own_column(&column);
         self.clauses
             .select_columns
             .get_or_insert_with(Vec::new)
@@ -91,7 +92,7 @@ impl<M: Model> QueryBuilder<M> {
     /// User::query().distinct().validate().unwrap();
     /// ```
     pub fn distinct(mut self) -> Self {
-        if !self.is_distinct() {
+        if !self.view().is_distinct() {
             self.clauses
                 .raw_select_expressions
                 .push(builder::DISTINCT_SELECT_MARKER.to_string());

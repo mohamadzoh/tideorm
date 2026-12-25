@@ -366,6 +366,19 @@ pub trait ModelMeta: Sized + Send + Sync + Clone + 'static {
         false
     }
 
+    /// Whether the model is `append_only`: its rows are only inserted, and
+    /// every update or delete through TideORM is refused.
+    fn append_only() -> bool {
+        false
+    }
+
+    /// Whether the model is `transaction_only`: every insert, update or delete
+    /// of its rows through TideORM that would run outside a transaction is
+    /// refused.
+    fn transaction_only() -> bool {
+        false
+    }
+
     /// Whether the model is `soft_delete`: deletes mark rows, and reads leave marked
     /// rows out.
     fn soft_delete_enabled() -> bool {
@@ -439,8 +452,8 @@ pub trait ModelMeta: Sized + Send + Sync + Clone + 'static {
 
     /// Drop every relation's cached rows and load, keeping the relations
     /// wired to this model's keys: an entity manager's identity map holds a
-    /// row, not the relations one copy of it loaded.
-    #[cfg(feature = "entity-manager")]
+    /// row, not the relations one copy of it loaded, and a replicated model
+    /// holds none of the original's.
     #[doc(hidden)]
     fn __unload_relations(&mut self) {}
 }

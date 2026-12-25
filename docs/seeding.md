@@ -133,7 +133,7 @@ Seeds that ran are recorded in the `_seeds` table, which TideORM creates when it
 
 ## The Seed Lock
 
-Complete seed operations take a database lock before reading the ledger, so concurrent runners, such as replicas booting together, never run one pending seed twice. The lock works as the [migration lock](migrations.md#the-migration-lock) does, under its own name: `pg_advisory_lock` with a key of its own on PostgreSQL, `GET_LOCK('tideorm_seeds:<database>', 300)` on MySQL and MariaDB, and a `<database file>.tideorm-seeds.lock` sidecar file on SQLite.
+Complete seed operations take a database lock before reading the ledger, so concurrent runners, such as replicas booting together, never run one pending seed twice. The lock works as the [migration lock](migrations.md#the-migration-lock) does, under its own name: a session advisory lock with a key of its own on PostgreSQL (polled, failing after 300 seconds), `GET_LOCK('tideorm_seeds:<database>', 300)` on MySQL and MariaDB, and a `<database file>.tideorm-seeds.lock` sidecar file on SQLite.
 
 - A seed's own code must not start another mutating seed operation: it already holds the lock.
 - Inside a transaction of yours, the lock stays held until that transaction ends, across savepoints and sequential seed operations.

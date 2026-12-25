@@ -38,6 +38,9 @@ fn field_with_type(ty: Type) -> ModelField {
         pivot: None,
         related_key: None,
         morph_name: None,
+        latest: None,
+        oldest: None,
+        filter: None,
     }
 }
 
@@ -290,6 +293,87 @@ fn a_relation_without_a_kind_attribute_is_wired_from_its_wrapper_type() {
     assert!(!expanded.contains("hasnoeagerpathforHasOnerelations"));
 }
 
+/// `latest`/`oldest` and `filter` shape a `has_one`/`has_many` relation's
+/// wrapper and its eager load alike, and are refused anywhere else.
+#[test]
+fn a_shaped_relation_passes_its_order_and_filter_to_every_read() {
+    let expanded = expand_model_tokens(&parse_quote! {
+        struct User {
+            #[tideorm(primary_key)]
+            id: i64,
+            #[tideorm(has_many = "Post", foreign_key = "user_id", latest = "published_at", filter = "Post::published")]
+            posts: HasMany<Post>,
+        }
+    });
+    let shape = "::tideorm::relations::RelationShape::<Post>::new(Some((\"published_at\",::tideorm::query::Order::Desc)),Some(Post::publishedasfn(::tideorm::query::QueryBuilder<Post>)->::tideorm::query::QueryBuilder<Post>))";
+    assert!(
+        expanded.contains(&format!(".__shaped({shape})")),
+        "the wrapper is shaped"
+    );
+    assert_eq!(
+        expanded.matches(shape).count(),
+        2,
+        "the eager load is shaped too"
+    );
+
+    for (attributes, message) in [
+        (
+            quote!(
+                belongs_to = "User",
+                foreign_key = "user_id",
+                latest = "created_at"
+            ),
+            "shape a `has_one` or `has_many` relation only",
+        ),
+        (
+            quote!(
+                has_one = "Post",
+                foreign_key = "user_id",
+                latest = "a",
+                oldest = "b"
+            ),
+            "by `latest` or by `oldest`, not both",
+        ),
+        (
+            quote!(
+                has_one = "Post",
+                foreign_key = "user_id",
+                filter = "not a path"
+            ),
+            "`filter` takes the path of a function",
+        ),
+    ] {
+        let wrapper = if message.contains("only") {
+            quote!(BelongsTo<User>)
+        } else {
+            quote!(HasOne<Post>)
+        };
+        let error = build_error_for(&parse_quote! {
+            struct Owner {
+                #[tideorm(primary_key)]
+                id: i64,
+                user_id: i64,
+                #[tideorm(#attributes)]
+                related: #wrapper,
+            }
+        });
+        assert!(error.contains(message), "missing `{message}` in {error}");
+    }
+    // A plain column cannot take them either.
+    let error = build_error_for(&parse_quote! {
+        struct Owner {
+            #[tideorm(primary_key)]
+            id: i64,
+            #[tideorm(latest = "id")]
+            user_id: i64,
+        }
+    });
+    assert!(
+        error.contains("shape a `has_one` or `has_many` relation only"),
+        "{error}"
+    );
+}
+
 /// A column's definition is its type's `ValueType::column_type()`, whatever
 /// the spelling: the compiler resolves aliases, paths and newtypes. An
 /// encrypted field's column holds its payload's text.
@@ -391,6 +475,19 @@ fn deleted_at_column_without_soft_delete_is_rejected() {
         }
     });
     assert!(error.contains("has no effect without #[tideorm(soft_delete)]"));
+}
+
+#[test]
+fn append_only_cannot_be_soft_deleted() {
+    let error = build_error_for(&parse_quote! {
+        #[tideorm(append_only, soft_delete)]
+        struct Entry {
+            #[tideorm(primary_key, auto_increment)]
+            id: i64,
+            deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+        }
+    });
+    assert!(error.contains("cannot be combined with #[tideorm(soft_delete)]"));
 }
 
 #[test]
@@ -1197,7 +1294,15 @@ fn relations_without_an_eager_path_name_the_limitation() {
 /// dropped.
 #[test]
 fn invalid_validation_rules_are_reported() {
-    let cases: [(TokenStream2, TokenStream2, &[&str]); 4] = [
+    let cases: [(TokenStream2, TokenStream2, &[&str]); 5] = [
+        (
+            quote!(#[validate(decimal_places = 2)]),
+            quote!(f64),
+            &[
+                "validation rule 'decimal_places' is incompatible",
+                "expected a Decimal or string field",
+            ],
+        ),
         (
             quote!(#[validate(email)]),
             quote!(i64),
@@ -2067,5 +2172,44 @@ fn names_that_cannot_pick_the_wrong_field_are_not_refused() {
     assert!(
         wiring.contains("with_values(self.commentable_type.clone(),self.target_id.clone())"),
         "{wiring}"
+    );
+}
+
+/// `#[derive(Fill)]` refuses an input whose fields write one model field
+/// twice, or a `skip` field that names a target, and reads a field named
+/// `model` off the input, not the model it writes.
+#[test]
+fn fill_refuses_double_writes_and_reads_every_field_off_the_input() {
+    let refusal = |input: DeriveInput| crate::fill::expand(&input).unwrap_err().to_string();
+    let twice = refusal(parse_quote! {
+        #[fill(model = User)]
+        struct Body { name: String, #[fill(to = name)] display: String }
+    });
+    assert!(
+        twice.contains("two fields of this input write the model's `name`"),
+        "{twice}"
+    );
+    let skipped = refusal(parse_quote! {
+        #[fill(model = User)]
+        struct Body { #[fill(skip, to = name)] name: String }
+    });
+    assert!(
+        skipped.contains("a `skip` field writes nothing"),
+        "{skipped}"
+    );
+    let missing = refusal(parse_quote! {
+        struct Body { name: String }
+    });
+    assert!(missing.contains("model"), "{missing}");
+
+    let expanded = crate::fill::expand(&parse_quote! {
+        #[fill(model = Car)]
+        struct Body { model: String }
+    })
+    .unwrap()
+    .to_string();
+    assert!(
+        normalize_tokens(&expanded).contains("model.model=::core::convert::Into::into(self.model)"),
+        "{expanded}"
     );
 }

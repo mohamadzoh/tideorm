@@ -1,7 +1,9 @@
 //! The project rules a query is held to (`crate::rules`), checked as it runs.
 
 use super::builder::{DISTINCT_SELECT_MARKER, raw_order_by_expression};
-use super::{ConditionValue, HavingClause, Operand, Operator, QueryBuilder, WindowFunctionType};
+use super::{
+    ConditionValue, HavingClause, Operand, Operator, QueryBuilder, QueryView, WindowFunctionType,
+};
 use crate::error::{Error, Result};
 use crate::model::Model;
 use crate::rules::{self, RuleScope};
@@ -12,7 +14,13 @@ impl<M: Model> QueryBuilder<M> {
         self.clauses.rule_scope = scope;
         self
     }
+}
 
+#[cfg(test)]
+#[path = "../../tests/unit/query_rules_tests.rs"]
+mod tests;
+
+impl<'a> QueryView<'a> {
     /// Refuse a query that breaks the project's query rules: raw SQL, too
     /// many joins or too long an `IN` list. Its rows are checked by the reads
     /// alone ([`ensure_row_limit`](Self::ensure_row_limit)).
@@ -20,11 +28,19 @@ impl<M: Model> QueryBuilder<M> {
         if let Some(refusal) = self.raw_sql_refusal() {
             return Err(refusal);
         }
+        if self.clauses.rule_scope == RuleScope::Lazy && self.model.rules().forbid_lazy_loading {
+            let model = rules::short_name(self.model.type_name());
+            return Err(Error::query(format!(
+                "this reads {model} rows for a relation on demand, which the project rules forbid \
+                 (forbid_lazy_loading in tideorm.toml): load the relation with with() and read it \
+                 with get_cached()"
+            )));
+        }
         if !self.clauses.rule_scope.checks_shape() {
             return Ok(());
         }
-        let rules = M::__rules();
-        let model = rules::short_name(std::any::type_name::<M>());
+        let rules = self.model.rules();
+        let model = rules::short_name(self.model.type_name());
         let joins = self.clauses.joins.len();
         if let Some(max) = rules.max_joins.filter(|max| joins > *max as usize) {
             return Err(Error::query(format!(
@@ -59,10 +75,18 @@ impl<M: Model> QueryBuilder<M> {
             return Ok(());
         }
         match self.clauses.limit_value {
-            Some(limit) => {
-                rules::ensure_rows_allowed::<M>(format_args!("limit({limit})"), Some(limit))
-            }
-            None => rules::ensure_rows_allowed::<M>("this query", None),
+            Some(limit) => rules::ensure_rows_allowed_by(
+                self.model.rules(),
+                self.model.type_name(),
+                format_args!("limit({limit})"),
+                Some(limit),
+            ),
+            None => rules::ensure_rows_allowed_by(
+                self.model.rules(),
+                self.model.type_name(),
+                "this query",
+                None,
+            ),
         }
     }
 
@@ -72,13 +96,10 @@ impl<M: Model> QueryBuilder<M> {
         if !self.clauses.rule_scope.checks_raw_sql() || !rules::raw_sql_forbidden_anywhere() {
             return None;
         }
-        if M::__rules().forbid_raw_sql
+        if self.model.rules().forbid_raw_sql
             && let Some(what) = self.raw_sql_used()
         {
-            return Some(rules::raw_sql_refused(
-                what,
-                Some(std::any::type_name::<M>()),
-            ));
+            return Some(rules::raw_sql_refused(what, Some(self.model.type_name())));
         }
         let clauses = &self.clauses;
         let conditions = self.all_conditions();
@@ -92,6 +113,10 @@ impl<M: Model> QueryBuilder<M> {
             .subquery_select_expressions
             .iter()
             .filter_map(|select| select.query.raw_sql_refusal());
+        let order_terms = clauses
+            .order_terms
+            .iter()
+            .filter_map(|term| term.subquery()?.raw_sql_refusal());
         let unions = clauses
             .unions
             .iter()
@@ -105,6 +130,7 @@ impl<M: Model> QueryBuilder<M> {
             .filter_map(|cte| cte.query.as_ref()?.raw_sql_refusal());
         subqueries
             .chain(projections)
+            .chain(order_terms)
             .chain(unions)
             .chain(ctes)
             .next()
@@ -178,7 +204,3 @@ impl<M: Model> QueryBuilder<M> {
         .find_map(|(used, what)| used.then_some(what))
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/query_rules_tests.rs"]
-mod tests;

@@ -22,6 +22,7 @@ fn test_value_less_raw_fragments_render_verbatim() {
     let query =
         QueryBuilder::<QueryTestUser>::new().where_raw("name = $$x$$ OR name = $tag$y$tag$");
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(

@@ -35,6 +35,7 @@ fn test_schema_qualified_models_render_their_schema() {
 
     let select = BillingInvoice::query()
         .where_eq("total", 5)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert_eq!(
         select,
@@ -44,6 +45,7 @@ fn test_schema_qualified_models_render_their_schema() {
     let joined = SelectRenderUser::query()
         .inner_join("billing.invoices", "select_render_users.id", "invoices.id")
         .where_eq("invoices.total", 5)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         joined.contains(r#"INNER JOIN "billing"."invoices" ON"#),
@@ -57,6 +59,7 @@ fn test_distinct_composes_with_every_projection_source() {
         .select(vec!["id", "name"])
         .select_raw("COUNT(*) AS total")
         .distinct()
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert_eq!(
@@ -70,6 +73,7 @@ fn test_distinct_sentinel_never_reaches_parameterized_sql() {
     let (sql, _) = SelectRenderUser::query()
         .distinct()
         .where_eq("name", "ada")
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -86,6 +90,7 @@ fn test_distinct_sentinel_never_reaches_parameterized_sql() {
 fn test_distinct_count_counts_the_deduplicated_rows() {
     let (sql, _) = SelectRenderUser::query()
         .distinct()
+        .view()
         .build_count_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -102,6 +107,7 @@ fn test_distinct_count_counts_the_deduplicated_rows() {
 fn test_distinct_does_not_change_the_exists_projection() {
     let (sql, _) = SelectRenderUser::query()
         .distinct()
+        .view()
         .build_exists_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -120,6 +126,7 @@ fn test_distinct_survives_a_fragment_round_trip_without_duplicating() {
     let sql = SelectRenderUser::query()
         .distinct()
         .apply(&fragment)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert_eq!(
@@ -132,6 +139,7 @@ fn test_distinct_survives_a_fragment_round_trip_without_duplicating() {
 fn test_empty_selection_falls_back_to_the_model_projection() {
     let sql = SelectRenderUser::query()
         .select(Vec::<&str>::new())
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert_eq!(
@@ -152,6 +160,7 @@ fn test_rust_field_names_render_the_database_column() {
         .group_by("select_render_accounts.user_name_field")
         .order_desc("select_render_accounts.user_name_field")
         .order_asc("user_name_field")
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert_eq!(
@@ -168,6 +177,7 @@ fn test_rust_field_names_render_the_database_column() {
             "select_render_accounts.id",
             "select_render_logins.account_id",
         )
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         joined.contains(
@@ -190,6 +200,7 @@ fn test_select_subquery_binds_its_values_ahead_of_the_where_clause() {
             "account_id",
         )
         .where_eq("name", "ada")
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -216,6 +227,7 @@ fn test_lock_for_update_closes_the_statement_and_survives_a_fragment() {
 
     let (sql, _) = locked()
         .limit(1)
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
     assert_eq!(
@@ -224,6 +236,7 @@ fn test_lock_for_update_closes_the_statement_and_survives_a_fragment() {
     );
     // SQLite has no row locks and no FOR UPDATE syntax.
     let (sql, _) = locked()
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::SQLite)
         .unwrap();
     assert!(!sql.contains("FOR UPDATE"), "{sql}");
@@ -231,6 +244,7 @@ fn test_lock_for_update_closes_the_statement_and_survives_a_fragment() {
     // PostgreSQL refuses FOR UPDATE next to an aggregate, so a locked count
     // locks the rows it reads through a derived table.
     let (sql, _) = locked()
+        .view()
         .build_count_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert_eq!(
@@ -242,6 +256,7 @@ fn test_lock_for_update_closes_the_statement_and_survives_a_fragment() {
     assert!(!fragment.is_empty());
     let (sql, _) = SelectRenderUser::query()
         .apply(&fragment)
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(sql.ends_with(" FOR UPDATE"), "{sql}");
@@ -252,6 +267,7 @@ fn test_lock_options_render_in_each_dialect() {
     let rendered = |query: crate::query::QueryBuilder<SelectRenderUser>, db_type| {
         query
             .limit(1)
+            .view()
             .build_select_sql_with_params_for_db(db_type)
             .unwrap()
             .0
@@ -320,6 +336,7 @@ fn test_offset_is_bound_last_and_the_limit_written_in() {
         .where_eq("name", "ada")
         .limit(20)
         .offset(40)
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(sql.ends_with(" LIMIT 20 OFFSET $2"), "{sql}");
@@ -327,6 +344,7 @@ fn test_offset_is_bound_last_and_the_limit_written_in() {
 
     let (sql, params) = SelectRenderUser::query()
         .offset(40)
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::SQLite)
         .unwrap();
     assert!(sql.ends_with(" LIMIT -1 OFFSET ?"), "{sql}");
@@ -335,6 +353,7 @@ fn test_offset_is_bound_last_and_the_limit_written_in() {
     let preview = SelectRenderUser::query()
         .limit(20)
         .offset(40)
+        .view()
         .build_select_sql_for_db(DatabaseType::MySQL);
     assert!(preview.ends_with(" LIMIT 20 OFFSET 40"), "{preview}");
 
@@ -345,6 +364,7 @@ fn test_offset_is_bound_last_and_the_limit_written_in() {
     ] {
         let preview = SelectRenderUser::query()
             .offset(40)
+            .view()
             .build_select_sql_for_db(db_type);
         assert!(preview.ends_with(page), "{db_type:?}: {preview}");
     }
@@ -358,6 +378,7 @@ fn test_long_lists_bind_one_parameter_where_the_backend_can() {
 
     let (sql, params) = SelectRenderUser::query()
         .where_in("name", names.clone())
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(sql.contains(r#""name" = ANY($1)"#), "{sql}");
@@ -365,6 +386,7 @@ fn test_long_lists_bind_one_parameter_where_the_backend_can() {
 
     let (sql, params) = SelectRenderUser::query()
         .where_not_in("name", names.clone())
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::SQLite)
         .unwrap();
     assert!(
@@ -375,6 +397,7 @@ fn test_long_lists_bind_one_parameter_where_the_backend_can() {
 
     let (sql, params) = SelectRenderUser::query()
         .where_in("name", names[..3].to_vec())
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(sql.contains(r#""name" IN ($1, $2, $3)"#), "{sql}");

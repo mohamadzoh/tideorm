@@ -1,6 +1,6 @@
 use super::*;
 
-impl<M: Model> QueryBuilder<M> {
+impl<'a> QueryView<'a> {
     /// A raw condition's SQL: `raw_sql` behind its column, if it names one.
     pub(in crate::query::sql) fn raw_condition_sql(
         &self,
@@ -16,13 +16,13 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     /// Whether `column` holds JSON, which compares as documents, not text.
-    pub(in crate::query::sql) fn is_json_column(&self, column: &str) -> bool {
+    pub(in crate::query) fn is_json_column(&self, column: &str) -> bool {
         is_json_type(self.column_type(column).as_ref())
     }
 
     /// `column` as the JSON and array conditions write it: on SQLite, one of
     /// the model's columns is always qualified with its table.
-    pub(in crate::query::sql) fn condition_column_sql(
+    pub(in crate::query) fn condition_column_sql(
         &self,
         db_type: DatabaseType,
         column: &str,
@@ -33,7 +33,7 @@ impl<M: Model> QueryBuilder<M> {
 
     /// The JSON column `column_sql` holding the document `value`, or not when
     /// `negated`.
-    pub(in crate::query::sql) fn build_json_equals_expression(
+    pub(in crate::query) fn build_json_equals_expression(
         db_type: DatabaseType,
         column_sql: &str,
         value: &serde_json::Value,

@@ -24,8 +24,14 @@ mod enum_columns;
 #[path = "queries/filters.rs"]
 mod filters;
 
+#[path = "queries/grouped_aggregates.rs"]
+mod grouped_aggregates;
+
 #[path = "queries/json_rows.rs"]
 mod json_rows;
+
+#[path = "queries/ordering.rs"]
+mod ordering;
 
 #[path = "queries/projections.rs"]
 mod projections;
@@ -35,3 +41,6 @@ mod quoted_names;
 
 #[path = "queries/schema_columns.rs"]
 mod schema_columns;
+
+#[path = "queries/terminals.rs"]
+mod terminals;

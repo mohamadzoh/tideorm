@@ -227,6 +227,10 @@ pub enum ValidationRule {
     Numeric,
     /// Must be a valid UUID
     Uuid,
+    /// A `Decimal`, or decimal text, with at most this many decimal places,
+    /// so the database, which rounds a value past its column's scale, stores
+    /// it as given
+    DecimalPlaces(usize),
     /// Must be in a list of allowed values
     In(Vec<String>),
     /// Must not be in a list of disallowed values
@@ -267,6 +271,9 @@ impl ValidationRule {
                 format!("The {} must only contain letters and numbers", field)
             }
             ValidationRule::Numeric => format!("The {} must be a number", field),
+            ValidationRule::DecimalPlaces(places) => {
+                format!("The {} must have at most {} decimal places", field, places)
+            }
             ValidationRule::Uuid => format!("The {} must be a valid UUID", field),
             ValidationRule::In(values) => {
                 format!("The {} must be one of: {}", field, values.join(", "))
@@ -331,6 +338,9 @@ impl Validator {
             // `parse` also reads "NaN", "inf" and an overflowing "1e999".
             ValidationRule::Numeric => text_fails(&|s| !s.parse::<f64>().is_ok_and(f64::is_finite)),
             ValidationRule::Uuid => text_fails(&|s| uuid::Uuid::parse_str(s).is_err()),
+            ValidationRule::DecimalPlaces(places) => {
+                decimal_places(value).is_some_and(|held| held > *places)
+            }
             ValidationRule::In(values) => text_fails(&|s| !values.iter().any(|v| v == s)),
             ValidationRule::NotIn(values) => text_fails(&|s| values.iter().any(|v| v == s)),
         };
@@ -507,6 +517,46 @@ fn decimal_text_outside(value: &str, bound: &str, below: bool) -> bool {
 
 fn decimal_outside(value: rust_decimal::Decimal, text: &str, below: bool) -> bool {
     decimal_text_outside(&value.to_string(), text, below)
+}
+
+/// How many decimal places `value` holds, trailing zeros left out: a
+/// `Decimal`'s, an integer's none, a float's in its shortest spelling, and
+/// decimal text's as written (`1.5e-3` has four), so text past a `Decimal`'s
+/// 28 digits is counted, not rounded first. `None` for any other value.
+fn decimal_places<T: ValidatableValue + ?Sized>(value: &T) -> Option<usize> {
+    if let Some(decimal) = value.as_decimal_value() {
+        return Some(decimal.normalize().scale() as usize);
+    }
+    if value.as_i128_value().is_some() {
+        return Some(0);
+    }
+    let float_text;
+    let text = match value.as_str_value() {
+        Some(text) => text.trim(),
+        None => {
+            let float = value.as_f64_value().filter(|float| float.is_finite())?;
+            // `numeric_bound` rounds to an `f32`'s precision only for an
+            // `f32`, which spells its value in its own shortest digits.
+            float_text = if value.numeric_bound(0.1) == 0.1 {
+                float.to_string()
+            } else {
+                (float as f32).to_string()
+            };
+            &float_text
+        }
+    };
+    text.parse::<rust_decimal::Decimal>().ok()?;
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+        None => (text, 0),
+    };
+    let fraction = mantissa
+        .split_once('.')
+        .map_or("", |(_, fraction)| fraction);
+    let fraction_digits = fraction.chars().filter(char::is_ascii_digit).count() as i64;
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let trailing_zeros = (digits.len() - digits.trim_end_matches('0').len()) as i64;
+    Some(usize::try_from(fraction_digits - exponent - trailing_zeros).unwrap_or(0))
 }
 
 fn outside_exact<T: ValidatableValue + ?Sized>(value: &T, text: &str, below: bool) -> bool {

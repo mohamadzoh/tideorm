@@ -38,8 +38,9 @@ impl Migrator {
     /// Record the migration `migration` names as applied, or with `applied`
     /// false remove its record, without running it.
     ///
-    /// MySQL and MariaDB commit DDL as it runs, so a migration whose ledger
-    /// write failed there leaves its schema change unrecorded, and every
+    /// MySQL and MariaDB commit DDL as it runs, and so does every backend
+    /// for a migration whose `transactional()` is false, so a migration whose
+    /// ledger write failed there leaves its schema change unrecorded, and every
     /// later run fails on it; marking it applied reconciles the ledger, and
     /// unmarking covers a rollback that dropped the change but kept the row.
     pub async fn mark(&self, migration: &str, applied: bool) -> Result<MigrationInfo> {

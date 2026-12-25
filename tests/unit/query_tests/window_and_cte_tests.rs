@@ -12,6 +12,7 @@ fn test_postgres_compound_select_renumbers_placeholders_left_to_right() {
         )
         .where_eq("name", "base-value")
         .union_all(QueryBuilder::<QueryTestUser>::new().where_eq("name", "union-value"))
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -46,6 +47,7 @@ fn test_positional_placeholder_compound_select_binds_values_left_to_right() {
         )
         .where_eq("name", "base-value")
         .union_all(QueryBuilder::<QueryTestUser>::new().where_eq("name", "union-value"))
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
 
@@ -71,6 +73,7 @@ fn test_compound_operand_parenthesization_is_dialect_specific() {
         QueryBuilder::<QueryTestUser>::new()
             .where_eq("name", "alice")
             .union_all_raw("SELECT id FROM query_test_users")
+            .view()
             .build_select_sql_with_params_for_db(db_type)
             .unwrap()
             .0
@@ -103,10 +106,12 @@ fn test_union_operand_keeps_comment_like_values_out_of_the_sql() {
     );
 
     query
+        .view()
         .ensure_query_is_valid()
         .expect("a bound operand value must never be scanned as raw SQL");
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -251,6 +256,7 @@ fn test_cte_sql_uses_backend_identifier_quoting() {
                 vec!["id", "name"],
                 body.to_string(),
             ))
+            .view()
             .build_select_sql_for_db(db_type);
         assert!(sql.starts_with(expected), "{sql}");
     }
@@ -277,7 +283,7 @@ fn a_recursive_cte_promotes_the_with_keyword() {
         .validate()
         .expect("a recursive body is a top-level UNION ALL");
 
-    let sql = query.build_select_sql_for_db(DatabaseType::Postgres);
+    let sql = query.view().build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         sql.starts_with(
             "WITH RECURSIVE \"numbers\" (\"n\") AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 3) SELECT"
@@ -287,6 +293,7 @@ fn a_recursive_cte_promotes_the_with_keyword() {
 
     let plain = QueryTestUser::query()
         .with_cte(CTE::new("one", "SELECT 1".to_string()))
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         plain.starts_with("WITH \"one\" AS (SELECT 1) SELECT"),
@@ -304,6 +311,7 @@ fn a_cte_body_keeps_its_ordering_and_limit() {
                 .limit(10)
                 .offset(20),
         )
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -324,6 +332,7 @@ fn a_union_operand_keeps_its_ordering_and_limit() {
 
     let (sql, _) = QueryBuilder::<QueryTestUser>::new()
         .union(operand())
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(
@@ -335,6 +344,7 @@ fn a_union_operand_keeps_its_ordering_and_limit() {
     // a derived table.
     let (sql, _) = QueryBuilder::<QueryTestUser>::new()
         .union(operand())
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::SQLite)
         .unwrap();
     assert!(
@@ -401,12 +411,14 @@ fn a_groups_frame_is_refused_on_the_mysql_family() {
     };
     for db_type in [DatabaseType::MySQL, DatabaseType::MariaDB] {
         let err = query()
+            .view()
             .build_select_sql_with_params_for_db(db_type)
             .unwrap_err();
         assert!(err.to_string().contains("framed by GROUPS"), "{err}");
     }
     for db_type in [DatabaseType::Postgres, DatabaseType::SQLite] {
         let (sql, _) = query()
+            .view()
             .build_select_sql_with_params_for_db(db_type)
             .unwrap();
         assert!(

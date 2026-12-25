@@ -95,6 +95,37 @@ Profile::create(Profile { user_id: user.id, ..Default::default() }).await?;
 
 Run both in [`db.transaction(..)` or `db.atomically(..)`](transactions.md) to make them succeed or fail together.
 
+### Work After the Commit
+
+Inside a transaction a hook runs before the commit, so an email sent from `after_create` goes out even when the transaction later rolls back. Queue such work with `after_commit(f)`: `f` runs once the transaction the write runs in commits, at its outermost level, and is dropped unrun when it rolls back. With no transaction it runs at once. See [Running Code After the Commit](transactions.md#running-code-after-the-commit).
+
+```rust,ignore
+impl Callbacks for User {
+    fn after_create(&self) -> tideorm::Result<()> {
+        let email = self.email.clone();
+        after_commit(move || {
+            tokio::spawn(send_welcome(email));
+        });
+        Ok(())
+    }
+}
+```
+
+### Writing Without Callbacks
+
+`without_callbacks(future)` runs `future` with every model's hooks silenced: the writes it awaits run no `before_*` or `after_*` hook, for any model, while the rest of the write (validation, timestamps, dirty tracking) is unchanged. It suits seeders, imports and repairs that must not send mail or touch other rows. It silences every hook, so a write that relies on one to hash a password or fill a field stores what the model holds: do that work before the write. The silence covers only what that future runs, polled on this task; a task it spawns runs hooks as usual.
+
+```rust,ignore
+let user = without_callbacks(User::create(imported)).await?;
+without_callbacks(async {
+    for row in rows {
+        Order::create(row).await?;
+    }
+    Ok::<_, tideorm::Error>(())
+})
+.await?;
+```
+
 ## Timestamps
 
 A model with `created_at` and `updated_at` fields gets them set on every write:

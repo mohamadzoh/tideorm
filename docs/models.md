@@ -125,6 +125,8 @@ Pluralization adds `es` after `s`, `x`, `z`, `ch` and `sh`, turns a final `y` af
 | `schema = "name"` | The schema the table lives in (a database, on MySQL and MariaDB). Every statement names the table as `schema.table`, and joins accept `"schema.table"` too. |
 | `soft_delete` | Deleting marks rows instead of removing them. See [Soft Deletes and Scopes](soft-deletes.md). |
 | `deleted_at_column = "name"` | The soft-delete field or column, when it is not `deleted_at`. Requires `soft_delete`. |
+| `append_only` | Rows are only inserted: `update()`, `delete()`, `increment()`/`decrement()`, a query's `delete()` and `update_all()`, and an upsert with columns to update return an error naming the table. An `update()` of a loaded model with nothing changed, and `on_conflict(..).do_nothing()` (an `ON CONFLICT DO NOTHING` that sends no `UPDATE`), still run (a model built by hand, or loaded in another task, writes every column and is refused). Raw SQL is not checked, so pair it with a database trigger or revoked `UPDATE`/`DELETE` privileges where the guarantee matters. Cannot be combined with `soft_delete`. |
+| `transaction_only` | Rows are written only inside a transaction: an insert, update or delete of them through TideORM that would run outside one returns an error naming the table. That covers `create()`, `save()`, `update()`, `delete()`, `insert_all()`, upserts, `first_or_create()`/`update_or_create()`, `increment()`/`decrement()`, a query's `delete()` and `update_all()`, and `attach()`, `attach_many()` and `sync()` writing it as a pivot. What counts is the connection the statement runs on, so a write from a task spawned inside `transaction(..)`, or through a handle on another database's pool, is refused as well; a pinned session is not a transaction. A transaction TideORM opens for its own work (`attach_many()`, `sync()`, `insert_all()`, `first_or_create()`, the MySQL upsert) does not count, but one an entity manager's `flush()`/`save()` or a nested save opens does. An `update()` with nothing changed still runs. Raw SQL is not checked. Can be combined with `append_only`. |
 | `timestamps` | Mark the model as timestamped. `created_at` and `updated_at` fields are managed either way; see [Callbacks and Timestamps](callbacks.md). |
 | `hidden = "a,b"` | Leave these out of `to_json()`. See [Hidden Attributes](#hidden-attributes). |
 | `tokenize` | Generate `to_token()` and `from_token()`. See [Tokenization](tokenization.md). |
@@ -141,7 +143,7 @@ List options are one comma-separated string. An empty name in the list (`"a,,b"`
 
 `hidden` names fields, columns (which hide their field) or attachment relations. A name that is one field's name and another field's column hides both, and a name that matches nothing is a compile error. Without `hidden`, the soft-delete field (`deleted_at` by default) is hidden.
 
-Hidden attributes are left out of `to_json()`, `try_to_json()` and `to_hash_map()`. Plain serde (`serde_json::to_value(&user)`, a framework's `Json(user)`) and `query().get_json()` still include them. `TideConfig::hidden_attributes([..])` hides names from `to_json()` for every model; see [Configuration](configuration.md).
+Hidden attributes are left out of `to_json()`, `try_to_json()` and `to_hash_map()`. The `Debug` TideORM generates prints `<redacted>` for them, other than the soft-delete field, for encrypted fields, and for the `files` field when an attachment is hidden, so `{:?}` does not carry a secret into a log; a `Debug` you derive yourself prints them all. Plain serde (`serde_json::to_value(&user)`, a framework's `Json(user)`) and `query().get_json()` still include them. `TideConfig::hidden_attributes([..])` hides names from `to_json()` for every model; see [Configuration](configuration.md).
 
 ### Indexes
 
@@ -244,6 +246,7 @@ Mistakes in a model's declaration are compile errors at the model, field or attr
 - a generic struct, or a struct with no primary key;
 - an `Option` primary key, `auto_increment` on a non-integer, non-key or composite key, or `tokenize` without exactly one key;
 - `deleted_at_column` without `soft_delete`, or a soft-delete field whose type is not `Option<DateTime<Utc>>`;
+- `append_only` together with `soft_delete`;
 - a `hidden`, index or `searchable` name the model does not declare, or one that is ambiguous;
 - an encrypted primary key, or an index or `searchable` entry over an encrypted field;
 - a relation option on a field whose type is not the matching wrapper, a wrapper inside `Option`, `Box`, `Rc` or `Arc`, or a relation missing its `foreign_key`;

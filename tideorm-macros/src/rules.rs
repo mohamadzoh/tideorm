@@ -48,6 +48,7 @@ const RULES: &[(&str, Shape)] = &[
     ("require_foreign_key_index", Shape::Flag),
     ("sensitive_fields", Shape::Words),
     ("forbid_float_columns", Shape::Flag),
+    ("forbid_implicit_column_renames", Shape::Flag),
     ("max_relation_depth", Shape::Count),
     ("forbid_relation_cycles", Shape::Flag),
     ("max_eager_depth", Shape::Count),
@@ -56,6 +57,7 @@ const RULES: &[(&str, Shape)] = &[
     ("max_joins", Shape::Count),
     ("max_in_values", Shape::Count),
     ("forbid_raw_sql", Shape::Flag),
+    ("forbid_lazy_loading", Shape::Flag),
 ];
 
 /// The names `primary_key_types` takes, as the runtime names a key column's
@@ -71,6 +73,7 @@ const QUERY_RULES: &[&str] = &[
     "max_joins",
     "max_in_values",
     "forbid_raw_sql",
+    "forbid_lazy_loading",
 ];
 
 /// What a model's derive writes for the project rules.
@@ -108,6 +111,7 @@ pub(crate) struct Limits {
     /// The words that make a column sensitive, lowercase.
     pub(crate) sensitive_fields: Vec<String>,
     pub(crate) forbid_float_columns: bool,
+    pub(crate) forbid_implicit_column_renames: bool,
     pub(crate) max_relation_depth: Option<u32>,
     pub(crate) forbid_relation_cycles: bool,
 }
@@ -130,6 +134,9 @@ impl Limits {
             ("require_soft_delete", Flag(on)) => self.require_soft_delete = on,
             ("require_foreign_key_index", Flag(on)) => self.require_foreign_key_index = on,
             ("forbid_float_columns", Flag(on)) => self.forbid_float_columns = on,
+            ("forbid_implicit_column_renames", Flag(on)) => {
+                self.forbid_implicit_column_renames = on
+            }
             ("forbid_relation_cycles", Flag(on)) => self.forbid_relation_cycles = on,
             ("primary_key_types", Words(words)) => self.primary_key_types = words,
             ("sensitive_fields", Words(words)) => self.sensitive_fields = words,

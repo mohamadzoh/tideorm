@@ -16,7 +16,7 @@ pub(super) const QUERIES: Queries = Queries {
               CASE hidden WHEN 2 THEN 'VIRTUAL GENERATED' WHEN 3 THEN 'STORED GENERATED' END AS extra \
               FROM pragma_table_xinfo(?) WHERE hidden <> 1 ORDER BY cid",
     indexes: "SELECT l.name AS name, i.name AS column_name, l.\"unique\" AS is_unique, l.origin = 'pk' AS is_primary, \
-              i.name IS NOT NULL AS whole_column FROM pragma_index_list(?) AS l, pragma_index_info(l.name) AS i ORDER BY l.name, i.seqno",
+              i.name IS NOT NULL AS whole_column, l.partial AS is_partial FROM pragma_index_list(?) AS l, pragma_index_info(l.name) AS i ORDER BY l.name, i.seqno",
     // A key written `REFERENCES parent` names no column: it is the parent's
     // primary key, column by column.
     foreign_keys: "SELECT f.\"from\" AS column_name, f.\"table\" AS references_table, \

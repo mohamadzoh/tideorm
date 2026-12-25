@@ -18,12 +18,12 @@ impl<M: Model> QueryBuilder<M> {
         self.absorb_operand_error("operand", method, &other);
         // An operand with a raw arm of its own reads `table.*`, in the table's
         // column order, as a raw arm does; mixing arms is refused inside it too.
-        let raw = other.reads_table_wildcard();
-        if let Err(error) = other.ensure_union_projections_are_valid() {
+        let raw = other.view().reads_table_wildcard();
+        if let Err(error) = other.view().ensure_union_projections_are_valid() {
             self.invalidate_query(error.to_string());
         }
         // Such an operand's columns are as unknown as a raw arm's.
-        let projection = (!raw).then(|| other.compound_projection());
+        let projection = (!raw).then(|| other.view().compound_projection());
         let mut operand = UnionClause::new(union_type, Operand::Query(std::sync::Arc::new(other)));
         operand.raw = raw;
         operand.projection = projection;

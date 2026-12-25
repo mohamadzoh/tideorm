@@ -452,3 +452,94 @@ async fn a_null_key_loads_nothing_through_the_entity_manager() {
     let mut ticket = manager.find::<Ticket>(5).await.unwrap().unwrap();
     assert!(manager.load(&mut ticket.holder).await.unwrap().is_none());
 }
+
+#[tideorm::model(table = "view_writers")]
+struct ViewWriter {
+    #[tideorm(primary_key)]
+    id: i64,
+    #[tideorm(has_many = "ViewDraft", foreign_key = "writer_id")]
+    drafts: HasMany<ViewDraft>,
+    #[tideorm(has_one = "ViewDraft", foreign_key = "writer_id", latest = "due_on")]
+    last_due: HasOne<ViewDraft>,
+}
+
+#[tideorm::model(table = "view_drafts")]
+struct ViewDraft {
+    #[tideorm(primary_key)]
+    id: i64,
+    writer_id: i64,
+    due_on: String,
+}
+
+/// A shaped relation holds the row its query picks, not any tracked row
+/// with its key, and is a view of the rows: a save deletes none it dropped.
+#[tokio::test]
+async fn a_shaped_relation_is_read_by_its_query_and_saved_as_a_view() {
+    let db = memory_database(
+        "CREATE TABLE view_writers(id INTEGER PRIMARY KEY); \
+         CREATE TABLE view_drafts(id INTEGER PRIMARY KEY, writer_id INTEGER NOT NULL, due_on TEXT NOT NULL); \
+         INSERT INTO view_writers VALUES (1); \
+         INSERT INTO view_drafts VALUES (1, 1, '2024-01-01'), (2, 1, '2025-01-01')",
+    )
+    .await;
+    let manager = EntityManager::new(Arc::new(db.clone()));
+    manager.find::<ViewDraft>(1).await.unwrap().unwrap();
+    let mut writer = manager.find::<ViewWriter>(1).await.unwrap().unwrap();
+    let last = manager
+        .load(&mut writer.last_due)
+        .await
+        .unwrap()
+        .map(|draft| draft.id);
+    assert_eq!(last, Some(2), "the latest draft, not the tracked older one");
+
+    writer.last_due.clear();
+    manager.save(&writer).await.unwrap();
+    assert!(
+        ViewDraft::find_with(2, &db).await.unwrap().is_some(),
+        "the view deletes no row it no longer holds"
+    );
+
+    // Saved after the plain relation, the view's older copy of a row must not
+    // write back over an edit the plain relation just saved.
+    let mut writer = manager.find::<ViewWriter>(1).await.unwrap().unwrap();
+    manager.load(&mut writer.drafts).await.unwrap();
+    manager.load(&mut writer.last_due).await.unwrap();
+    let drafts = writer.drafts.as_mut().unwrap();
+    let edited = drafts.iter_mut().find(|draft| draft.id == 2).unwrap();
+    edited.due_on = "2026-06-01".into();
+    manager.save(&writer).await.unwrap();
+    let stored = ViewDraft::find_with(2, &db).await.unwrap().unwrap();
+    assert_eq!(stored.due_on, "2026-06-01");
+}
+
+/// Rows an eager load reads replace the ones an entity manager loaded, and
+/// become its baseline: a save must not diff them against the old ones and
+/// delete a child that now belongs to another owner, but still deletes one
+/// dropped from the rows the load read.
+#[tokio::test]
+async fn an_eager_reload_rebases_the_baseline_to_delete_against() {
+    let db = sync_database("(1, 1, 'p1'), (2, 1, 'p2')").await;
+    let manager = EntityManager::new(Arc::new(db.clone()));
+    let mut user = manager.find::<SyncUser>(1).await.unwrap().unwrap();
+    manager.load(&mut user.posts).await.unwrap();
+    db.exec_raw("INSERT INTO sync_users VALUES (2, 'grace')")
+        .await
+        .unwrap();
+    db.exec_raw("UPDATE sync_posts SET user_id = 2 WHERE id = 2")
+        .await
+        .unwrap();
+
+    db.scope(load_relations(
+        std::slice::from_mut(&mut user),
+        [SyncUser::POSTS],
+    ))
+    .await
+    .unwrap();
+    assert_eq!(user.posts.get_cached().map(<[SyncPost]>::len), Some(1));
+    manager.save(&user).await.unwrap();
+    assert_eq!(titles(&db).await, ["p1", "p2"], "grace's post is kept");
+
+    user.posts.as_mut().unwrap().clear();
+    manager.save(&user).await.unwrap();
+    assert_eq!(titles(&db).await, ["p2"], "the post dropped is deleted");
+}

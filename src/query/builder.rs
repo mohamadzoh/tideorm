@@ -1,6 +1,6 @@
 use super::{
-    CTE, ConditionValue, Operator, QueryBuilder, QueryFragment, WhereCondition, WindowFunction,
-    WindowFunctionType, db_sql,
+    CTE, ConditionValue, Operator, QueryBuilder, QueryFragment, QueryView, WhereCondition,
+    WindowFunction, WindowFunctionType, db_sql,
 };
 use crate::error::{Error, Result};
 use crate::model::Model;
@@ -32,11 +32,27 @@ pub(in crate::query) fn raw_order_by_expression(value: &str) -> Option<&str> {
     value.strip_prefix(RAW_ORDER_BY_MARKER)
 }
 
-/// Whether a value carries the `order_by_raw()` marker anywhere inside it.
+/// Whether a value carries the `order_by_raw()` marker, or the marker of a
+/// bound ORDER BY term, anywhere inside it.
 ///
 /// `order_by()` uses this to refuse forged markers before they are stored.
 pub(in crate::query) fn contains_raw_order_by_marker(value: &str) -> bool {
-    value.contains(RAW_ORDER_BY_MARKER)
+    value.contains(RAW_ORDER_BY_MARKER) || value.contains(BOUND_ORDER_BY_MARKER)
+}
+
+/// Marks an ORDER BY entry whose term holds values or a subquery, which a
+/// string cannot carry: the entry names the term's index in
+/// `Clauses::order_terms`.
+pub(in crate::query) const BOUND_ORDER_BY_MARKER: &str = "\u{1}tideorm_bound_order_by\u{1}";
+
+/// The `order_by` entry naming the bound term at `index`.
+pub(in crate::query) fn bound_order_entry(index: usize) -> String {
+    format!("{BOUND_ORDER_BY_MARKER}{index}")
+}
+
+/// The index of the bound term an `order_by` entry names, if it names one.
+pub(in crate::query) fn bound_order_index(value: &str) -> Option<usize> {
+    value.strip_prefix(BOUND_ORDER_BY_MARKER)?.parse().ok()
 }
 
 /// A column reference and the `ASC`/`DESC` written after it, if one is.
@@ -86,25 +102,6 @@ pub(in crate::query) fn schema_and_table(reference: &str) -> (Option<&str>, &str
 pub(in crate::query) const DISTINCT_SELECT_MARKER: &str = "\u{1}tideorm_select_distinct\u{1}";
 
 impl<M: Model> QueryBuilder<M> {
-    /// Collect the table/alias qualifiers that are valid for column references
-    /// in the current query: the model's own table plus the alias (or table
-    /// name when no alias was provided) for each registered JOIN clause.
-    pub(in crate::query) fn known_qualifiers(&self) -> BTreeSet<String> {
-        let mut qualifiers = BTreeSet::new();
-        qualifiers.insert(M::table_name().to_string());
-        if let Some(schema) = M::schema_name() {
-            qualifiers.insert(format!("{schema}.{}", M::table_name()));
-        }
-        // A `schema.table` join is referenced by its table name.
-        for join in &self.clauses.joins {
-            qualifiers.insert(join.qualifier().to_string());
-            if join.alias.is_none() {
-                qualifiers.insert(join.table.clone());
-            }
-        }
-        qualifiers
-    }
-
     /// Create a new query builder
     ///
     /// ```
@@ -198,8 +195,8 @@ impl<M: Model> QueryBuilder<M> {
     pub(crate) fn mutation_blocker(&self) -> Option<&'static str> {
         self.update_blocker().or_else(|| {
             [
-                (self.has_explicit_projection(), "a select()"),
-                (self.is_distinct(), "distinct()"),
+                (self.view().has_explicit_projection(), "a select()"),
+                (self.view().is_distinct(), "distinct()"),
                 (!self.clauses.order_by.is_empty(), "an ordering"),
             ]
             .into_iter()
@@ -261,14 +258,13 @@ impl<M: Model> QueryBuilder<M> {
 
     /// The database a `query_with` handle named, if one did.
     pub(crate) fn named_database(&self) -> Option<crate::database::Database> {
-        self.database.clone()
+        self.view().named_database()
     }
 
     /// The database the query runs on: the one a `query_with` handle named,
     /// else the scope's.
     pub(crate) fn current_db(&self) -> Result<crate::database::Database> {
-        self.named_database()
-            .map_or_else(crate::database::__current_db, Ok)
+        self.view().current_db()
     }
 
     /// Consolidate the current query clauses into a reusable fragment.
@@ -345,24 +341,6 @@ impl<M: Model> QueryBuilder<M> {
         }
     }
 
-    pub(super) fn ensure_query_is_valid(&self) -> Result<()> {
-        if let Some(reason) = &self.clauses.invalid_query_reason {
-            return Err(Error::query(reason));
-        }
-        if let Some((field, message)) = &self.clauses.invalid_page {
-            return Err(Error::validation(*field, message.clone()));
-        }
-        if self.clauses.lock_behavior.is_some() && self.clauses.lock.is_none() {
-            return Err(Error::query(
-                "skip_locked() and nowait() change a row lock: add lock_for_update() or lock_for_share()",
-            ));
-        }
-
-        self.validate_query_fragments()?;
-
-        Ok(())
-    }
-
     pub(super) fn validate_join_clause(
         table: &str,
         alias: Option<&str>,
@@ -382,6 +360,54 @@ impl<M: Model> QueryBuilder<M> {
 
         db_sql::validate_join_column(left_column)?;
         db_sql::validate_join_column(right_column)?;
+        Ok(())
+    }
+}
+
+impl<'a> QueryView<'a> {
+    /// Collect the table/alias qualifiers that are valid for column references
+    /// in the current query: the model's own table plus the alias (or table
+    /// name when no alias was provided) for each registered JOIN clause.
+    pub(in crate::query) fn known_qualifiers(&self) -> BTreeSet<String> {
+        let mut qualifiers = BTreeSet::new();
+        qualifiers.insert(self.model.table_name().to_string());
+        if let Some(schema) = self.model.schema_name() {
+            qualifiers.insert(format!("{schema}.{}", self.model.table_name()));
+        }
+        // A `schema.table` join is referenced by its table name.
+        for join in &self.clauses.joins {
+            qualifiers.insert(join.qualifier().to_string());
+            if join.alias.is_none() {
+                qualifiers.insert(join.table.clone());
+            }
+        }
+        qualifiers
+    }
+
+    pub(crate) fn named_database(&self) -> Option<crate::database::Database> {
+        self.database.clone()
+    }
+
+    pub(crate) fn current_db(&self) -> Result<crate::database::Database> {
+        self.named_database()
+            .map_or_else(crate::database::__current_db, Ok)
+    }
+
+    pub(super) fn ensure_query_is_valid(&self) -> Result<()> {
+        if let Some(reason) = &self.clauses.invalid_query_reason {
+            return Err(Error::query(reason));
+        }
+        if let Some((field, message)) = &self.clauses.invalid_page {
+            return Err(Error::validation(*field, message.clone()));
+        }
+        if self.clauses.lock_behavior.is_some() && self.clauses.lock.is_none() {
+            return Err(Error::query(
+                "skip_locked() and nowait() change a row lock: add lock_for_update() or lock_for_share()",
+            ));
+        }
+
+        self.validate_query_fragments()?;
+
         Ok(())
     }
 }

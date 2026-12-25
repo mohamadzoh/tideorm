@@ -84,7 +84,7 @@ jobs:
 
   # The five module feature flags gate real code but are off by default, so the
   # `clippy` and `test` jobs above never compile them. Lint and unit-test them
-  # here, together with the non-default async-std runtime.
+  # here.
   features:
     runs-on: ubuntu-latest
     env:
@@ -136,12 +136,6 @@ jobs:
 
       - name: Test the public API with module features
         run: cargo test --locked --test public_api_tests --features "$MODULE_FEATURES"
-
-      - name: Check async-std runtime
-        run: cargo check --locked --no-default-features --features sqlite,runtime-async-std
-
-      - name: Exercise async-std without the Tokio driver runtime
-        run: cargo test --locked --no-default-features --features sqlite,runtime-async-std --test async_std_runtime
 
   # Each module feature on its own, so one that compiles only alongside another
   # (a missing #[cfg], an import another feature brings) fails here.

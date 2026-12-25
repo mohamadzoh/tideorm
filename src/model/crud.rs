@@ -52,6 +52,46 @@ pub(super) async fn stored_row<M: Model>(
     Ok(model)
 }
 
+/// Refuse `operation`, an update or delete, on an `append_only` model's rows.
+pub(crate) fn ensure_not_append_only<M: crate::model::ModelMeta>(operation: &str) -> Result<()> {
+    if M::append_only() {
+        return Err(Error::query(format!(
+            "{} is append_only: its rows are only inserted, so {operation} is refused",
+            M::table_name()
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse `operation`, a write of a `transaction_only` model's rows, unless
+/// `connection`, the one it runs on, is a transaction's.
+pub(crate) fn ensure_in_transaction<M: crate::model::ModelMeta>(
+    connection: &crate::database::ConnectionRef,
+    operation: &str,
+) -> Result<()> {
+    if M::transaction_only()
+        && !matches!(connection, crate::database::ConnectionRef::Transaction(..))
+    {
+        return Err(Error::query(format!(
+            "{} is transaction_only: {operation} must run inside a transaction",
+            M::table_name()
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse a delete of `M`'s rows that `append_only` or `transaction_only`
+/// forbids here, before the model's `before_delete` runs for a delete that
+/// cannot happen.
+#[doc(hidden)]
+pub fn __ensure_deletable<M: Model>() -> Result<()> {
+    ensure_not_append_only::<M>("delete")?;
+    if M::transaction_only() {
+        ensure_in_transaction::<M>(&crate::database::__current_connection()?, "delete")?;
+    }
+    Ok(())
+}
+
 /// Insert `active` as a new row of `M` and return the row as stored, with no
 /// callback: `create()` runs its own around it, and an upsert runs none.
 #[doc(hidden)]
@@ -62,6 +102,7 @@ where
     use crate::internal::ActiveModelTrait;
 
     let connection = writable_connection::<M>(&active)?;
+    ensure_in_transaction::<M>(&connection, "insert")?;
     let executor = connection.executor();
     let explicit_key = crate::internal::holds_auto_increment_key::<M>(&active);
     let row = connection
@@ -92,6 +133,10 @@ where
     // With no column set the engine only reads the row back, which leaves
     // every cached read as it was.
     let writes = active.is_changed();
+    if writes {
+        ensure_not_append_only::<M>("update")?;
+        ensure_in_transaction::<M>(&connection, "update")?;
+    }
     let update = crate::internal::run_statement(active.update(&executor), || {
         crate::internal::primary_key_error_context::<M>(
             primary_key,
@@ -112,6 +157,7 @@ where
 pub async fn __delete_row<M: Model>(model: &M) -> Result<u64> {
     use crate::internal::{EntityTrait, QueryFilter};
 
+    __ensure_deletable::<M>()?;
     let primary_key = model.primary_key();
     let connection = crate::database::__current_connection()?;
     let executor = connection.executor();

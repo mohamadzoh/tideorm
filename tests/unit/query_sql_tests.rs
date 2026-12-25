@@ -45,6 +45,7 @@ fn equality_against_json_null_renders_a_null_check() {
         ),
     ] {
         let (sql, params) = query
+            .view()
             .build_select_sql_with_params_for_db(DatabaseType::Postgres)
             .unwrap();
         assert!(sql.ends_with(&format!("WHERE {expected}")), "sql: {sql}");
@@ -57,6 +58,7 @@ fn ordering_comparison_against_json_null_is_rejected() {
     let err = SoftDeleteMutationGuardUser::query()
         .with_trashed()
         .where_gt("deleted_at", serde_json::Value::Null)
+        .view()
         .ensure_conditions_are_representable()
         .expect_err("a NULL ordering bound has no null-safe rendering");
 
@@ -372,6 +374,7 @@ fn count_sql_counts_the_rows_the_query_returns() {
         ),
     ] {
         let (sql, bound) = query
+            .view()
             .build_count_sql_with_params_for_db(DatabaseType::Postgres)
             .unwrap();
         assert_eq!(sql, expected);
@@ -420,6 +423,7 @@ fn exists_sql_selects_a_constant_unless_having_reads_the_projection() {
         ),
     ] {
         let (sql, bound) = query
+            .view()
             .build_exists_sql_with_params_for_db(DatabaseType::Postgres)
             .unwrap();
         assert_eq!(
@@ -441,6 +445,7 @@ fn exists_sql_keeps_potential_aggregates_in_every_dialect() {
             let (sql, params) = QueryCountGuardUser::query()
                 .select_raw(expression)
                 .where_eq("name", "alice")
+                .view()
                 .build_exists_sql_with_params_for_db(backend)
                 .unwrap();
             assert!(sql.contains(expression), "{sql}");
@@ -454,6 +459,7 @@ fn exists_sql_preserves_subquery_wrapper_for_union_queries() {
     let (sql, params) = QueryCountGuardUser::query()
         .where_eq("name", "alice")
         .union_all(QueryCountGuardUser::query().where_eq("name", "bob"))
+        .view()
         .build_exists_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -651,6 +657,7 @@ async fn a_condition_that_cannot_be_rendered_is_refused() {
 
     let operand = MutationGuardUser::query()
         .where_exists(unrenderable())
+        .view()
         .ensure_query_is_valid()
         .unwrap_err()
         .to_string();
@@ -676,6 +683,7 @@ fn sql_preview_is_the_executed_statement_with_its_values_inlined() {
         );
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     let preview = query.build_sql_preview_for(DatabaseType::Postgres);
@@ -785,7 +793,7 @@ async fn a_query_renders_for_the_transaction_it_runs_in() {
         .expect("sqlite should connect");
 
     let rendered = db
-        .transaction(async |_| MutationGuardUser::query().db_type_for_sql())
+        .transaction(async |_| MutationGuardUser::query().view().db_type_for_sql())
         .await
         .expect("transaction should run");
 

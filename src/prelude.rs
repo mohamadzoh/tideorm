@@ -4,7 +4,7 @@
 //! Import this when you want the common model, query, migration, and relation
 //! types in scope without pulling each module in separately.
 
-pub use crate::callbacks::Callbacks;
+pub use crate::callbacks::{Callbacks, after_commit, without_callbacks};
 #[cfg(feature = "attachments")]
 pub use crate::config::FileUrlGenerator;
 pub use crate::config::{Config, DatabaseServer, DatabaseType, PoolConfig, TideConfig};
@@ -24,13 +24,14 @@ pub use crate::internal::driver::sqlite::{
 // here so raw SQL never sends callers into the hidden `internal` module.
 pub use crate::internal::DbValue;
 pub use crate::model::{
-    BatchUpdateBuilder, IndexDefinition, Model, ModelMeta, NestedSave, NestedSaveBuilder,
+    BatchUpdateBuilder, Fill, IndexDefinition, Model, ModelMeta, NestedSave, NestedSaveBuilder,
     OnConflictBuilder, UpdateValue,
 };
 pub use crate::query::{
-    Aggregate, AggregateCondition, CTE, Chunks, CursorPage, FrameBound, FrameType, HavingCondition,
-    JoinResultConsolidator, JoinType, LogicalOp, OrBranchBuilder, OrGroup, Order, Paginated,
-    QueryBuilder, QueryFragment, SortOrder, WindowFunction, WindowFunctionType,
+    Aggregate, AggregateCondition, CTE, Chunks, CountingQuery, CursorPage, FoundOrCreated,
+    FrameBound, FrameType, HavingCondition, JoinResultConsolidator, JoinType, LogicalOp,
+    OrBranchBuilder, OrGroup, Order, Paginated, QueryBuilder, QueryFragment, RelatedCounts,
+    RowStream, SimplePage, SortOrder, WindowFunction, WindowFunctionType,
 };
 pub use crate::schema::{
     ColumnSchema, SchemaGenerator, SchemaWriter, TableSchema, TableSchemaBuilder,
@@ -53,7 +54,8 @@ pub use crate::migration::{
 // `#[doc(hidden)]` machinery that generated code names by its full path.
 pub use crate::relations::{
     BelongsTo, EagerQueryBuilder, EagerRelation, HasMany, HasManyThrough, HasOne, MorphMany,
-    MorphOne, MorphTo, Relation, RelationPath, RelationTree, SelfRef, SelfRefMany,
+    MorphOne, MorphTo, Relation, RelationPath, RelationTree, SelfRef, SelfRefMany, load_missing,
+    load_relations,
 };
 
 // File Attachments
@@ -116,7 +118,7 @@ pub use crate::entity_manager::{
 };
 
 // Derive macros
-pub use tideorm_macros::{FromQueryResult, Model};
+pub use tideorm_macros::{Fill, FromQueryResult, Model};
 
 // Attribute macro
 pub use tideorm_macros::model;
@@ -135,6 +137,6 @@ pub use uuid::Uuid;
 
 // Type aliases and field value types
 pub use crate::types::{
-    BigIntArray, BoolArray, FloatArray, Hashed, IntArray, Json, JsonArray, Jsonb, Text, TextArray,
-    UnixTimestamp, UnixTimestampMillis,
+    BigIntArray, BoolArray, FloatArray, Hashed, IntArray, Json, JsonArray, Jsonb, Sometimes, Text,
+    TextArray, UnixTimestamp, UnixTimestampMillis,
 };

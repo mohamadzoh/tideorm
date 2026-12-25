@@ -17,7 +17,7 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     fn push_cte(mut self, method: &str, cte: CTE) -> Self {
-        if let Err(reason) = Self::validate_cte_clause(&cte) {
+        if let Err(reason) = crate::query::QueryView::validate_cte_clause(&cte) {
             self.invalidate_query(format!("invalid CTE for {}(): {}", method, reason));
         }
 

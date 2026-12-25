@@ -41,6 +41,21 @@ pub trait Migration: Send + Sync {
     fn foreign_keys_off(&self) -> bool {
         false
     }
+
+    /// Whether the migration and its ledger row run in one transaction, as
+    /// they do by default where the backend's DDL is transactional
+    /// (PostgreSQL and SQLite), so a failure partway leaves nothing behind.
+    /// Return `false` for a statement a transaction refuses, such as
+    /// PostgreSQL's `CREATE INDEX CONCURRENTLY` or `ALTER TYPE .. ADD VALUE`
+    /// before version 12: each statement then runs on its own, and one that
+    /// fails leaves the earlier ones applied and the migration unrecorded,
+    /// so keep such a migration to one statement. Inside a transaction of
+    /// the caller's it still runs in that one. It cannot be combined with
+    /// [`foreign_keys_off`](Self::foreign_keys_off), which needs its
+    /// transaction.
+    fn transactional(&self) -> bool {
+        true
+    }
 }
 
 /// Result of migration operations

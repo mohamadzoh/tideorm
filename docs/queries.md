@@ -40,6 +40,8 @@ User::query().where_eq(User::columns.active, true) // checked at compile time
 | `where_contains(col, text)` | `col` contains `text` literally; its `%` and `_` are escaped |
 | `where_starts_with`, `where_ends_with` | `col` starts or ends with the text literally |
 | `where_null(col)`, `where_not_null(col)` | `col IS NULL`, `col IS NOT NULL` |
+| `where_date(col, date)`, `where_year(col, year)` | `col` falls on a calendar day or in a year (see [Dates](#dates)) |
+| `where_today(col)`, `where_past(col)`, `where_future(col)` | `col` falls on the current day, or before or after now |
 | `where_column_eq(col, other)` | `col` equals another column of the row; also `_ne`, `_gt`, `_gte`, `_lt`, `_lte` |
 | `where_col(condition)` | a typed column's condition holds, such as `User::columns.age.gte(18)` |
 | `where_json_*`, `where_array_*` | see [JSON and Arrays](json-and-arrays.md) |
@@ -63,6 +65,16 @@ Order::query().where_column_gt("shipped_at", "ordered_at");
 Post::query()
     .inner_join("users", "posts.user_id", "users.id")
     .where_column_lt("posts.created_at", "users.banned_at");
+```
+
+### Dates
+
+`where_date(col, day)` keeps the rows whose column falls on a `NaiveDate`, and `where_year(col, year)` the ones in a year. Each is written as a half-open range, `col >= start AND col < end`, never as a function of the column, so every backend reads it the same way and an index on the column serves it. The bounds are typed as the model declares the column: dates for a `NaiveDate`, timestamps for a `NaiveDateTime`, UTC timestamps for a `DateTime<Utc>` (whose day is the UTC day). `where_today(col)` is `where_date` of the current UTC day; `where_past(col)` and `where_future(col)` compare with the current moment, or the current day for a date column. SQLite compares timestamps as text, in the form TideORM writes them (`2026-12-07T10:00:00+00:00` for a `DateTime<Utc>`), so a row another program wrote in another form, such as a `CURRENT_TIMESTAMP` default's `2026-12-07 10:00:00`, can fall outside the range there, as it does for `where_gte`. A NULL column matches none of them, and a day past the last one chrono represents fails the query. A column the model declares as another type (an integer, text) is refused, and so is a joined table's column named before the `join()` that brings it in, whose type is not known yet. They are the query builder's own filters: an `or_where_*` group has none of them. `where_past` and `where_future` bind the moment they are added, so a `.cache()`d query with one has a new key on every call and is never served from the cache.
+
+```rust,ignore
+let today = Post::query().where_today(Post::columns.published_at).get().await?;
+let launched = Post::query().where_year(Post::columns.published_at, 2026).count().await?;
+let upcoming = Event::query().where_future(Event::columns.starts_at).order_asc(Event::columns.starts_at);
 ```
 
 ### Conditional Filters
@@ -226,6 +238,18 @@ let posts = Post::query().sort(&params.sort).get().await?;
 
 `Order` is `Asc` (the default) or `Desc`. It parses from `"asc"`, `"desc"`, `"ascending"` or `"descending"` in any case, through `FromStr` and serde, so a request can deserialize one; it serializes as `"asc"`/`"desc"`, and `reverse()` gives the other direction. A model named `Order` shadows the prelude's `Order` enum; write `SortOrder::Desc` instead, the same enum under a second name.
 
+`in_order_of(col, values)` keeps the rows whose column holds one of `values` and orders them as the list does: a status workflow, or ids in the order a search service ranked them. It is a `where_in` plus an order by each value's position, written with bound values, so it sorts the same way on every backend; add a sort key after it for rows that share a value. An empty list matches nothing. Each value is bound once in the ordering besides the `IN` list, so keep the list to a few thousand values, within the backend's parameter limit (SQLite's is 32,766). A `None` among the values places the rows holding NULL there. A union refuses it, since a union's order can only name its result's columns, and so does `distinct()`.
+
+```rust,ignore
+let tasks = Task::query()
+    .in_order_of(Task::columns.status, ["urgent", "open", "done"])
+    .order_asc(Task::columns.id)
+    .get()
+    .await?;
+```
+
+`order_by_related_count::<R>(foreign_key, local_key, direction, constrain)` orders by how many related rows each row has, counted by a subquery per row; `constrain` narrows the rows counted. The count runs for every row the query matches before its `limit()`, so keep the outer query narrow and index the foreign key (PostgreSQL does not index one by itself). A `group_by()` query refuses it. See [Counting Related Rows](relations.md#counting-related-rows).
+
 `order_by_raw(expression, direction)` orders by a trusted SQL expression, such as `COALESCE(nickname, name)`; it is checked for statement separators, comments and NUL characters, never escaped.
 
 Where NULLs sort is the backend's: PostgreSQL puts them last in ascending order and first in descending order, MySQL and SQLite the other way round. Sort on `IS NULL` first to get one order everywhere:
@@ -258,6 +282,17 @@ let page = Post::query()
     .paginate(2, 20)
     .await?;
 println!("page {} of {} ({} posts)", page.page, page.last_page(), page.total);
+```
+
+### Pages Without a Count
+
+`simple_paginate(page, per_page)` reads the page and one row past it, and counts nothing: it returns a `SimplePage<M>` with the page's `items`, the `page` and `per_page` asked for, and `has_more`, whether another page follows. It is one statement where `paginate()` runs two, the right choice when a page shows "next" and "previous" links but no page count. `has_previous_page()` and `map(f)` work as on `Paginated`, and it serializes as `{"items": .., "page": .., "per_page": .., "has_more": ..}`. Give it a unique order, as for `page()`.
+
+```rust,ignore
+let page = Post::query().order_desc(Post::columns.id).simple_paginate(params.page, 20).await?;
+if page.has_more {
+    // link to params.page + 1
+}
 ```
 
 ### Cursor Pagination
@@ -304,9 +339,18 @@ async fn digest_everyone() -> tideorm::Result<()> {
 }
 ```
 
-`chunk()` and `chunks()` walk the query by a primary-key cursor instead of loading the whole result at once, so a callback may update or delete rows it has processed without a later batch skipping any. Each batch is one query, only one batch is held at a time, and the next is read when you ask for it; there is no row-by-row stream, so `chunks()` is how to read a result larger than memory. Filters, `limit()` and the cache settings stay in effect.
+`chunk()` and `chunks()` walk the query by a primary-key cursor instead of loading the whole result at once, so a callback may update or delete rows it has processed without a later batch skipping any. Each batch is one query, only one batch is held at a time, and the next is read when you ask for it, so `chunks()` is how to read a result larger than memory. Filters, `limit()` and the cache settings stay in effect.
 
-The rules, which `cursor_paginate()` shares:
+`stream(size)` reads the same batches and hands their rows over one at a time, as a `RowStream<M>`: call its `next().await?` until it returns `None`, or use it as a `futures` `Stream` of `Result<M>` with the stream combinators. It follows the rules below and checks them before it reads, so `stream(..)` itself returns a `Result`; a read that fails ends the stream after its error.
+
+```rust,ignore
+let mut users = User::query().where_eq(User::columns.active, true).stream(500)?;
+while let Some(user) = users.next().await? {
+    send_digest(&user).await?;
+}
+```
+
+The rules, which `stream()` and `cursor_paginate()` share:
 
 - The model needs a single-column primary key, and the projection must keep it.
 - The query may be ordered only by the primary key; order it descending with `order_desc` on the key to walk backwards. Any other order, `offset()`, `GROUP BY`/`HAVING`, a union or a window function fails, and so does a chunk size of 0.
@@ -319,6 +363,8 @@ The rules, which `cursor_paginate()` shares:
 | `get()` | `Vec<M>`, every matching row |
 | `first()` | `Option<M>`, the first row; without an order the database picks it |
 | `first_or_fail()` | `M`, or a not-found error |
+| `sole()` | `M`, the one matching row: a not-found error for none, a query error for more than one |
+| `first_or_create(model)`, `update_or_create(model, f)` | `FoundOrCreated<M>`; see [Finding or Creating a Row](#finding-or-creating-a-row) |
 | `find(id)`, `find_or_fail(id)` | the row with that primary key among the rows the query matches |
 | `count()` | `u64`; ignores ordering, `limit()` and `offset()` |
 | `exists()` | `bool`; ignores ordering, `limit()` and `offset()` |
@@ -327,9 +373,13 @@ The rules, which `cursor_paginate()` shares:
 | `get_as::<T>()` | `Vec<T>`, each row as a type of your own |
 | `get_json()` | `Vec<serde_json::Value>`, each row as a JSON object |
 | `paginate(page, per_page)` | `Paginated<M>` |
+| `simple_paginate(page, per_page)` | `SimplePage<M>`, without a count |
 | `cursor_paginate(per_page, cursor)` | `CursorPage<M>` |
 | `chunk(size, f)`, `chunks(size)` | batches of `M` |
+| `stream(size)` | `RowStream<M>`, the rows one at a time, read in batches |
+| `with_count::<R>(..).get()` | `Vec<(M, RelatedCounts)>`; see [Counting Related Rows](relations.md#counting-related-rows) |
 | `sum`, `avg`, `min`, `max`, `count_distinct`, `aggregates` | see [Aggregates](advanced-queries.md#aggregates) |
+| `aggregates_per_group(&[..])` | `Vec<T>`, one row per group; see [Grouping and Having](advanced-queries.md#grouping-and-having) |
 | `delete()`, `update_all()` and the other writes | see [Bulk Updates and Deletes](advanced-queries.md#bulk-updates-and-deletes) |
 
 ```rust,ignore
@@ -344,6 +394,27 @@ let mine = Post::query().where_eq(Post::columns.user_id, me).find(post_id).await
 `find(id)` on a query looks the key up among the rows the query matches: its filters and soft-delete scope apply, so `Post::query().where_eq("user_id", me).find(post_id)` finds only my post. A composite key is passed as a tuple. It refuses `limit()`/`offset()` and a union, since the key would filter only the union's first query.
 
 A query reads the model's columns by name rather than `SELECT *`, so a column added to the table while the application runs does not disturb it. `get()` builds complete models, so it refuses a `select()` that leaves model columns out, before the query runs: a row without one of the model's columns cannot be read as the model. Read a partial row with `get_json()`, `get_as()` or `pluck()`; selecting columns is covered under [Selecting Columns](advanced-queries.md#selecting-columns).
+
+### Finding or Creating a Row
+
+`first_or_create(model)` returns the first row the query matches, or creates `model` when it matches none. Each `where_eq` on one of the model's own columns is copied into `model` first, so the new row matches the query and the next call finds it. `update_or_create(model, f)` does the same and applies `f` to the row either way: to the found row, which is then updated (only the columns `f` changed are written), or to `model` before it is created. Both return a `FoundOrCreated<M>`, `Found(m)` or `Created(m)`, with `was_created()`, `model()` and `into_model()`.
+
+```rust,ignore
+let tag = Tag::query()
+    .where_eq(Tag::columns.name, "rust")
+    .first_or_create(Tag::default())
+    .await?
+    .into_model();
+
+let theme = Setting::query()
+    .where_eq(Setting::columns.key, "theme")
+    .update_or_create(Setting::default(), |setting| setting.value = "dark".into())
+    .await?;
+```
+
+The insert runs in a transaction of its own, a savepoint inside an enclosing one. When two callers miss the row at once and a unique index on the filtered columns refuses the second insert, the second call reads the row the first created and returns it as found, so the index is what makes the pair safe; without one, both may create a row. `create()` runs the model's validation and callbacks as usual. A query with a union, `group_by()` or `having()` is refused, since its rows are not the model's. So is any filter the created row is not given and might not match, which would leave each call creating another row: a filter other than `where_eq` on the model's own columns (`where_null`, `where_gt`, `where_has`, raw SQL), a join, an `or_where_*` group, `offset()`, `skip_locked()` or `only_trashed()`. The lookup is never served from the query cache. Inside a MySQL or MariaDB transaction, the row the other caller created is read with a shared lock, since a plain read would see the transaction's older snapshot: TiDB refuses that lock unless `tidb_enable_noop_functions` is on, and MariaDB 11.6+ reports the row changed, so run the call in a retried transaction there. A PostgreSQL `REPEATABLE READ` transaction cannot see the other row at all and returns the unique violation, which `transaction_retrying` does not retry (it may come from another unique key): retry such a transaction yourself when `is_unique_violation()`. A `SERIALIZABLE` one reports a serialization failure instead, which `transaction_retrying` retries.
+
+`update_or_create` reads the row and then updates it, two statements: two callers changing one row can both apply `f` to the value they read, so a counter one of them raised is lost. Move a counter with `increment()` instead, which adds in the database.
 
 ### Single Columns and Your Own Types
 

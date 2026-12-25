@@ -51,7 +51,7 @@ pub use query_cache::{CacheConfig, CacheInvalidation, CacheStats, CacheStrategy,
 pub(crate) use query_cache::{
     PendingInvalidations, Record, install_pending_invalidations, replace_pending_invalidations,
 };
-pub(crate) use query_cache::{in_transaction, undo_on_rollback};
+pub(crate) use query_cache::{after_commit, in_transaction, undo_on_rollback};
 
 static GLOBAL_QUERY_CACHE: OnceLock<QueryCache> = OnceLock::new();
 

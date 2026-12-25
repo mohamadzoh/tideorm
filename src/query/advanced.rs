@@ -7,6 +7,8 @@ pub use aggregations_unions::{Aggregate, AggregateCondition, HavingCondition};
 mod having;
 pub(crate) use having::HavingClause;
 mod ctes_and_scopes;
+mod order_terms;
+pub(crate) use order_terms::OrderTerm;
 mod ordering_pagination;
 pub(crate) use ordering_pagination::page_offset;
 mod select_and_joins;

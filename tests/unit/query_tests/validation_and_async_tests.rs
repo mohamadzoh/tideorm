@@ -169,6 +169,7 @@ fn test_query_validation_allows_safe_expression_slots() {
         .select_raw("COUNT(*) AS total")
         .group_by("name")
         .order_by("name", Order::Asc)
+        .view()
         .ensure_query_is_valid()
         .expect("safe select/group/order slots should remain allowed");
 }
@@ -180,6 +181,7 @@ fn test_order_and_group_by_reject_sql_expressions_from_strings() {
             "(CASE WHEN (SELECT name FROM query_test_users LIMIT 1) = 'a' THEN id ELSE name END)",
             Order::Asc,
         )
+        .view()
         .ensure_query_is_valid()
         .expect_err("ORDER BY must not accept arbitrary SQL expressions");
     assert!(
@@ -189,6 +191,7 @@ fn test_order_and_group_by_reject_sql_expressions_from_strings() {
 
     let group_err = QueryBuilder::<QueryTestUser>::new()
         .group_by("DATE(name)")
+        .view()
         .ensure_query_is_valid()
         .expect_err("GROUP BY must not accept arbitrary SQL expressions");
     assert!(
@@ -203,6 +206,7 @@ fn test_order_and_group_by_reject_sql_expressions_from_strings() {
         QueryBuilder::<QueryTestUser>::new().group_by("id AS x"),
     ] {
         let error = query
+            .view()
             .ensure_query_is_valid()
             .expect_err("an aliased term must be refused");
         assert!(
@@ -216,6 +220,7 @@ fn test_order_and_group_by_reject_sql_expressions_from_strings() {
 fn test_order_by_accepts_an_inline_direction_that_agrees() {
     let sql = QueryBuilder::<QueryTestUser>::new()
         .order_by("name DESC", Order::Desc)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(sql.ends_with("ORDER BY \"name\" DESC"), "sql: {sql}");
 
@@ -233,6 +238,7 @@ fn test_order_by_accepts_an_inline_direction_that_agrees() {
 fn test_sort_reads_a_request_sort_string() {
     let sql = QueryBuilder::<QueryTestUser>::new()
         .sort("-id, name, id asc,+name")
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         sql.ends_with("ORDER BY \"id\" DESC, \"name\" ASC, \"id\" ASC, \"name\" ASC"),
@@ -262,10 +268,11 @@ fn test_order_by_raw_is_the_explicit_escape_hatch() {
         QueryBuilder::<QueryTestUser>::new().order_by_raw("COALESCE(name, '')", Order::Desc);
 
     query
+        .view()
         .ensure_query_is_valid()
         .expect("order_by_raw() should accept a trusted expression");
 
-    let sql = query.build_select_sql_for_db(DatabaseType::Postgres);
+    let sql = query.view().build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         sql.ends_with("ORDER BY COALESCE(name, '') DESC"),
         "sql: {sql}"
@@ -276,6 +283,7 @@ fn test_order_by_raw_is_the_explicit_escape_hatch() {
 fn test_order_by_rejects_forged_raw_expression_marker() {
     let err = QueryBuilder::<QueryTestUser>::new()
         .order_by("\u{1}tideorm_raw_order_by\u{1}(SELECT 1)", Order::Asc)
+        .view()
         .ensure_query_is_valid()
         .expect_err("the raw-expression marker must not be forgeable through order_by()");
 
@@ -292,6 +300,7 @@ fn test_reorder_replaces_every_earlier_order() {
         .order_desc("id")
         .order_asc("name")
         .reorder("name", Order::Desc)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert!(sql.ends_with("ORDER BY \"name\" DESC"), "{sql}");
@@ -306,11 +315,13 @@ fn test_select_takes_columns_and_aliases_but_not_expressions() {
     ] {
         QueryBuilder::<QueryTestUser>::new()
             .select(columns)
+            .view()
             .ensure_query_is_valid()
             .expect("columns, qualified columns, aliases and * are the typed projection");
     }
     let error = QueryBuilder::<QueryTestUser>::new()
         .select(vec!["query_test_users.id", "*"])
+        .view()
         .ensure_query_is_valid()
         .expect_err("a wildcard must not hide a duplicate result name");
     assert!(error.to_string().contains("names the column 'id' twice"));
@@ -322,6 +333,7 @@ fn test_select_takes_columns_and_aliases_but_not_expressions() {
     ] {
         let err = QueryBuilder::<QueryTestUser>::new()
             .select(vec![expression])
+            .view()
             .ensure_query_is_valid()
             .expect_err("select() must not accept SQL expressions");
         assert!(
@@ -332,6 +344,7 @@ fn test_select_takes_columns_and_aliases_but_not_expressions() {
 
     let err = QueryBuilder::<QueryTestUser>::new()
         .select(vec!["name AS bad\"alias"])
+        .view()
         .ensure_query_is_valid()
         .expect_err("unsafe outer alias must still be rejected");
     assert!(err.to_string().contains("unsafe SELECT alias"));
@@ -362,6 +375,7 @@ fn test_where_columns_reject_sql_expressions() {
         ];
         for query in queries {
             let err = query
+                .view()
                 .ensure_query_is_valid()
                 .expect_err("a WHERE column must be a column reference");
             assert!(
@@ -400,6 +414,7 @@ fn test_window_validation_uses_final_join_qualifiers() {
     QueryBuilder::<QueryTestUser>::new()
         .window(window)
         .inner_join("profiles", "query_test_users.id", "profiles.user_id")
+        .view()
         .ensure_query_is_valid()
         .expect("window columns may reference joins added later in the chain");
 
@@ -413,6 +428,7 @@ fn test_window_validation_uses_final_join_qualifiers() {
             Order::Asc,
         )
         .inner_join("profiles", "query_test_users.id", "profiles.user_id")
+        .view()
         .ensure_query_is_valid()
         .expect("lag columns may reference joins added later in the chain");
 }
@@ -440,6 +456,7 @@ fn test_window_validation_rejects_unknown_qualifier() {
     ] {
         let err = QueryBuilder::<QueryTestUser>::new()
             .window(window)
+            .view()
             .ensure_query_is_valid()
             .expect_err("no join names the profiles qualifier");
         assert!(
@@ -491,10 +508,10 @@ fn test_select_subquery_uses_backend_specific_alias_quoting() {
         "nested_id",
     );
 
-    let postgres_sql = query.build_select_sql_for_db(DatabaseType::Postgres);
+    let postgres_sql = query.view().build_select_sql_for_db(DatabaseType::Postgres);
     assert!(postgres_sql.contains("AS \"nested_id\""));
 
-    let mysql_sql = query.build_select_sql_for_db(DatabaseType::MySQL);
+    let mysql_sql = query.view().build_select_sql_for_db(DatabaseType::MySQL);
     assert!(mysql_sql.contains("AS `nested_id`"));
 }
 
@@ -510,6 +527,7 @@ async fn test_scalar_aggregates_reject_grouping_before_db_lookup() {
             .contains("sum() returns a single scalar and does not support group_by()"),
         "{sum}"
     );
+    assert!(sum.to_string().contains("aggregates_per_group()"), "{sum}");
 
     let count_distinct = QueryTestUser::query()
         .having(crate::Aggregate::count().gt(3))
@@ -611,6 +629,7 @@ fn test_a_joined_query_qualifies_its_model_columns() {
     let (where_sql, _) = QueryTestUser::query()
         .inner_join("profiles", "query_test_users.id", "profiles.user_id")
         .where_eq("name", "a")
+        .view()
         .build_where_clause_with_condition_for_db(DatabaseType::Postgres)
         .unwrap();
     assert_eq!(where_sql, "\"query_test_users\".\"name\" = $1");
@@ -622,6 +641,7 @@ fn test_having_aggregate_helpers_qualify_table_columns() {
         .inner_join("profiles", "query_test_users.id", "profiles.user_id")
         .group_by("query_test_users.id")
         .having(crate::Aggregate::sum("profiles.score").gt(10.0))
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert!(
@@ -638,6 +658,7 @@ fn test_having_takes_typed_aggregate_comparisons_and_raw_sql() {
         .having(crate::Aggregate::count().gte(2))
         .having(crate::Aggregate::max("id").lt(100))
         .having_raw("COUNT(*) < 50")
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -659,6 +680,7 @@ fn test_where_raw_with_binds_its_values_per_backend() {
     };
 
     let (sql, params) = query()
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(
@@ -668,6 +690,7 @@ fn test_where_raw_with_binds_its_values_per_backend() {
     assert_eq!(params.len(), 2);
 
     let (sql, _) = query()
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
     assert!(
@@ -683,7 +706,7 @@ fn test_where_raw_with_binds_its_values_per_backend() {
     ] {
         let mismatched = QueryTestUser::query().where_raw_with(template, values);
         assert!(
-            mismatched.ensure_query_is_executable().is_err(),
+            mismatched.view().ensure_query_is_executable().is_err(),
             "{template}"
         );
     }
@@ -733,8 +756,12 @@ fn test_a_mismatched_raw_template_renders_without_panicking() {
     // Rendering paths that run before validation must not panic.
     let info = query.debug();
     assert!(info.error.is_some());
-    let _ = query.build_select_sql_with_params_for_db(DatabaseType::Postgres);
+    let _ = query
+        .view()
+        .build_select_sql_with_params_for_db(DatabaseType::Postgres);
     let outer = QueryTestUser::query().where_in_subquery("id", query);
     assert!(outer.validate().is_err());
-    let _ = outer.build_select_sql_with_params_for_db(DatabaseType::Postgres);
+    let _ = outer
+        .view()
+        .build_select_sql_with_params_for_db(DatabaseType::Postgres);
 }

@@ -3,14 +3,18 @@
 
 use super::*;
 
-impl<M: Model> QueryBuilder<M> {
-    pub(super) fn known_model_column_references() -> (&'static str, String) {
-        let field_names = M::field_names()
+impl<'a> QueryView<'a> {
+    pub(super) fn known_model_column_references(&self) -> (&'static str, String) {
+        let field_names = self
+            .model
+            .field_names()
             .iter()
             .copied()
             .map(str::to_string)
             .collect::<BTreeSet<_>>();
-        let column_names = M::column_names()
+        let column_names = self
+            .model
+            .column_names()
             .iter()
             .copied()
             .map(str::to_string)
@@ -106,24 +110,33 @@ impl<M: Model> QueryBuilder<M> {
 
     /// How this query names `column`: another model's typed column is
     /// qualified with its table.
-    pub(in crate::query) fn own_column(column: &impl crate::columns::IntoColumnName) -> String {
-        crate::columns::column_reference(column, Some(crate::columns::model_table::<M>()))
+    pub(in crate::query) fn own_column(
+        &self,
+        column: &impl crate::columns::IntoColumnName,
+    ) -> String {
+        crate::columns::column_reference(
+            column,
+            Some((self.model.table_name(), self.model.schema_name())),
+        )
     }
 
     /// Whether `value` is a column reference a clause may write: one of the
     /// model's own names, which may hold a `.` or a space, or a plain
     /// `column` or `table.column`.
-    pub(in crate::query) fn is_column_reference(value: &str) -> bool {
-        M::own_column_name(value).is_some()
+    pub(in crate::query) fn is_column_reference(&self, value: &str) -> bool {
+        self.model.own_column_name(value).is_some()
             || db_sql::validate_identifier_reference("column", value).is_ok()
     }
 
-    pub(in crate::query) fn simple_column_reference(value: &str) -> Option<(&str, &str)> {
+    pub(in crate::query) fn simple_column_reference<'v>(
+        &self,
+        value: &'v str,
+    ) -> Option<(&'v str, &'v str)> {
         let (value, _) = Self::split_alias(value);
         // The model's own names resolve first: they may hold a `.` or a space.
-        if let Some((qualified, column)) = M::own_column_reference(value) {
+        if let Some((qualified, column)) = self.model.own_column_reference(value) {
             return Some(if qualified {
-                (M::table_name(), column)
+                (self.model.table_name(), column)
             } else {
                 ("", value)
             });
@@ -134,8 +147,8 @@ impl<M: Model> QueryBuilder<M> {
             [_, _, column] => {
                 let table = value.rsplit_once('.')?.0;
                 Some((
-                    if M::owns_table_reference(table) {
-                        M::table_name()
+                    if self.model.owns_table_reference(table) {
+                        self.model.table_name()
                     } else {
                         table
                     },
@@ -147,11 +160,12 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     pub(super) fn validate_model_column_reference(
+        &self,
         kind: &str,
         value: &str,
         known_qualifiers: Option<&BTreeSet<String>>,
     ) -> std::result::Result<(), String> {
-        let Some((table, column)) = Self::simple_column_reference(value) else {
+        let Some((table, column)) = self.simple_column_reference(value) else {
             return Ok(());
         };
 
@@ -160,20 +174,20 @@ impl<M: Model> QueryBuilder<M> {
         } else {
             std::borrow::Cow::Owned(format!("{}.{}", table, column))
         };
-        let own_table = table.is_empty() || M::owns_table_reference(table);
+        let own_table = table.is_empty() || self.model.owns_table_reference(table);
         // The model declared its own names; they are quoted when written.
-        if own_table && M::canonical_column_name(column).is_some() {
+        if own_table && self.model.canonical_column_name(column).is_some() {
             return Ok(());
         }
         db_sql::validate_identifier_reference(kind, &reference)?;
 
         if own_table {
-            let (known_label, known_names) = Self::known_model_column_references();
+            let (known_label, known_names) = self.known_model_column_references();
             Err(format!(
                 "unknown {} '{}' for model '{}'; {}: {}",
                 kind,
                 reference,
-                M::table_name(),
+                self.model.table_name(),
                 known_label,
                 known_names
             ))
@@ -191,7 +205,7 @@ impl<M: Model> QueryBuilder<M> {
                     kind,
                     table,
                     reference,
-                    M::table_name(),
+                    self.model.table_name(),
                     known
                 ))
             }
@@ -213,6 +227,7 @@ impl<M: Model> QueryBuilder<M> {
     /// `QueryBuilder::order_by_raw`, whose entries carry `RAW_ORDER_BY_MARKER`
     /// and are checked as trusted raw SQL instead.
     pub(in crate::query) fn validate_order_or_group_value(
+        &self,
         kind: &str,
         value: &str,
         allow_raw_and_direction: bool,
@@ -230,9 +245,9 @@ impl<M: Model> QueryBuilder<M> {
 
         // An alias is the select list's alone; ORDER BY and GROUP BY would
         // write it as given.
-        let aliased =
-            M::own_column_name(reference).is_none() && Self::split_alias(reference).1.is_some();
-        if aliased || !direction_is_valid || Self::simple_column_reference(reference).is_none() {
+        let aliased = self.model.own_column_name(reference).is_none()
+            && Self::split_alias(reference).1.is_some();
+        if aliased || !direction_is_valid || self.simple_column_reference(reference).is_none() {
             let hint = if allow_raw_and_direction {
                 "expected a column or table.column reference, optionally followed by ASC or DESC; use order_by_raw() for trusted SQL expressions and never pass user input to it"
             } else {
@@ -242,7 +257,7 @@ impl<M: Model> QueryBuilder<M> {
             return Err(format!("unsafe {} '{}': {}", kind, trimmed, hint));
         }
 
-        Self::validate_model_column_reference(kind, reference, known_qualifiers)
+        self.validate_model_column_reference(kind, reference, known_qualifiers)
     }
 
     /// Validate one `select()` column.
@@ -254,6 +269,7 @@ impl<M: Model> QueryBuilder<M> {
     /// reads another table — so expressions go through `select_raw()`, whose
     /// callers vouch for them.
     pub(super) fn validate_select_value(
+        &self,
         value: &str,
         known_qualifiers: Option<&BTreeSet<String>>,
     ) -> std::result::Result<(), String> {
@@ -265,20 +281,20 @@ impl<M: Model> QueryBuilder<M> {
                 return Ok(());
             }
             if let Some(qualifier) = expression.strip_suffix(".*") {
-                if M::owns_table_reference(qualifier) {
+                if self.model.owns_table_reference(qualifier) {
                     return Ok(());
                 }
                 return db_sql::validate_identifier("SELECT wildcard qualifier", qualifier);
             }
         }
 
-        if !Self::is_column_reference(expression) {
+        if !self.is_column_reference(expression) {
             return Err(format!(
                 "unsafe SELECT column '{}': select() takes a column, table.column or `column AS alias`; use select_raw() for trusted SQL expressions and never pass user input to it",
                 trimmed
             ));
         }
-        Self::validate_model_column_reference("SELECT column", expression, known_qualifiers)?;
+        self.validate_model_column_reference("SELECT column", expression, known_qualifiers)?;
 
         match alias {
             Some(alias) => db_sql::validate_identifier("SELECT alias", alias),
@@ -313,13 +329,13 @@ impl<M: Model> QueryBuilder<M> {
             }
         }
 
-        let own_wildcard = format!("{}.*", M::table_name());
+        let own_wildcard = format!("{}.*", self.model.table_name());
         let mut covers_everything = false;
         for column in columns {
             let column = column.trim();
             if column
                 .strip_suffix(".*")
-                .is_some_and(M::owns_table_reference)
+                .is_some_and(|table| self.model.owns_table_reference(table))
                 || (column == "*" && self.clauses.joins.is_empty())
             {
                 covers_everything = true;
@@ -327,7 +343,7 @@ impl<M: Model> QueryBuilder<M> {
                 return Err(Error::query(format!(
                     "select(\"{}\") also reads a joined table's columns, which get() would fill '{}' from wherever a name repeats; select \"{}\", and read other tables' columns with get_json()",
                     column,
-                    M::table_name(),
+                    self.model.table_name(),
                     own_wildcard
                 )));
             }
@@ -342,10 +358,10 @@ impl<M: Model> QueryBuilder<M> {
             // Aliases are literal result names, not Rust field references.
             // The model decoder looks up the database column name.
             if let Some(alias) = Self::split_alias(column).1 {
-                if M::column_names().contains(&alias) {
+                if self.model.column_names().contains(&alias) {
                     covered.insert(alias);
                 }
-            } else if let Some(name) = M::own_column_name(column) {
+            } else if let Some(name) = self.model.own_column_name(column) {
                 // Only the model's own columns count: another table's fills none.
                 covered.insert(name);
             }
@@ -355,22 +371,24 @@ impl<M: Model> QueryBuilder<M> {
         // projection too. Their aliases can complete an explicit projection,
         // but cannot hide omissions.
         for alias in raw_aliases {
-            if M::column_names().contains(&alias) {
+            if self.model.column_names().contains(&alias) {
                 covered.insert(alias);
             }
         }
         for subquery in &self.clauses.subquery_select_expressions {
-            if M::column_names().contains(&subquery.alias.as_str()) {
+            if self.model.column_names().contains(&subquery.alias.as_str()) {
                 covered.insert(subquery.alias.as_str());
             }
         }
         for window in &self.clauses.window_functions {
-            if M::column_names().contains(&window.alias.as_str()) {
+            if self.model.column_names().contains(&window.alias.as_str()) {
                 covered.insert(window.alias.as_str());
             }
         }
 
-        let missing: Vec<&str> = M::column_names()
+        let missing: Vec<&str> = self
+            .model
+            .column_names()
             .iter()
             .copied()
             .filter(|column| !covered.contains(column))
@@ -381,7 +399,7 @@ impl<M: Model> QueryBuilder<M> {
         Err(Error::query(format!(
             "select() leaves out {} of '{}', which get() would fill with defaults that a later save() writes back; select every column, or read the partial rows with get_json()",
             missing.join(", "),
-            M::table_name()
+            self.model.table_name()
         )))
     }
 }

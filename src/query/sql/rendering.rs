@@ -3,7 +3,7 @@ mod select;
 use super::*;
 use crate::orm::sql_builder::SelectStatement;
 
-impl<M: Model> QueryBuilder<M> {
+impl<'a> QueryView<'a> {
     /// `SELECT <projection>` over the query's table, joins and filters alone,
     /// for a count or an aggregate that no other clause shapes.
     pub(in crate::query) fn plain_select(
@@ -21,18 +21,22 @@ impl<M: Model> QueryBuilder<M> {
         &self,
         db_type: DatabaseType,
     ) -> Result<(String, Vec<Value>)> {
-        let mut count_query = self.clone();
-        count_query.clauses.order_by.clear();
-        count_query.clauses.limit_value = None;
-        count_query.clauses.offset_value = None;
+        let mut clauses = self.clauses.clone();
+        clauses.order_by.clear();
+        clauses.limit_value = None;
+        clauses.offset_value = None;
         // A grouped query counts its groups, one row each, so the inner query
         // selects a constant unless the caller chose a projection: selecting
         // the grouping columns would name two of one name (`orders.status`,
         // `customers.status`) alike in the derived table, which MySQL refuses.
-        if !count_query.clauses.group_by.is_empty() && !count_query.has_explicit_projection() {
-            count_query.clauses.select_columns = None;
-            count_query.clauses.raw_select_expressions = vec!["1".to_string()];
+        if !clauses.group_by.is_empty() && !self.has_explicit_projection() {
+            clauses.select_columns = None;
+            clauses.raw_select_expressions = vec!["1".to_string()];
         }
+        let count_query = QueryView {
+            clauses: &clauses,
+            ..*self
+        };
 
         if count_query.clauses.unions.is_empty()
             && count_query.clauses.ctes.is_empty()
@@ -63,26 +67,29 @@ impl<M: Model> QueryBuilder<M> {
         &self,
         db_type: DatabaseType,
     ) -> Result<(String, Vec<Value>)> {
-        let mut exists_query = self.clone();
-        exists_query.clauses.order_by.clear();
-        exists_query.clauses.limit_value = None;
-        exists_query.clauses.offset_value = None;
+        let mut clauses = self.clauses.clone();
+        clauses.order_by.clear();
+        clauses.limit_value = None;
+        clauses.offset_value = None;
 
-        if exists_query.clauses.unions.is_empty() {
+        if clauses.unions.is_empty() {
             // Raw projections may aggregate empty input into one row. Keep
             // them without trying to recognize aggregate functions in SQL.
             // HAVING can also refer to aliases from an explicit projection.
-            let preserve_projection = exists_query.raw_projection().next().is_some()
-                || (!exists_query.clauses.having_conditions.is_empty()
-                    && exists_query.has_explicit_projection());
+            let preserve_projection = self.raw_projection().next().is_some()
+                || (!clauses.having_conditions.is_empty() && self.has_explicit_projection());
             if !preserve_projection {
-                exists_query.clauses.select_columns = None;
-                exists_query.clauses.raw_select_expressions = vec!["1".to_string()];
-                exists_query.clauses.subquery_select_expressions.clear();
-                exists_query.clauses.window_functions.clear();
+                clauses.select_columns = None;
+                clauses.raw_select_expressions = vec!["1".to_string()];
+                clauses.subquery_select_expressions.clear();
+                clauses.window_functions.clear();
             }
 
-            if exists_query.clauses.ctes.is_empty() && exists_query.clauses.lock.is_none() {
+            if clauses.ctes.is_empty() && clauses.lock.is_none() {
+                let exists_query = QueryView {
+                    clauses: &clauses,
+                    ..*self
+                };
                 let mut inner = exists_query.select_statement(db_type)?;
                 inner.limit(1);
                 let mut select = SelectStatement::new();
@@ -91,6 +98,10 @@ impl<M: Model> QueryBuilder<M> {
             }
         }
 
+        let exists_query = QueryView {
+            clauses: &clauses,
+            ..*self
+        };
         let mut select = db_sql::select_from_derived(
             "1",
             exists_query.select_statement(db_type)?,

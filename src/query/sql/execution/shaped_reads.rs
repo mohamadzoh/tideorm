@@ -245,15 +245,15 @@ impl<M: Model> QueryBuilder<M> {
         self,
         column: impl crate::columns::ColumnRead<T>,
     ) -> Result<Vec<T>> {
-        let column = Self::own_column(&column);
-        let union_distinct = (!self.clauses.unions.is_empty()).then(|| self.is_distinct());
+        let column = self.view().own_column(&column);
+        let union_distinct = (!self.clauses.unions.is_empty()).then(|| self.view().is_distinct());
         let mut query = match union_distinct {
             None => self.select(vec![column.as_str()]),
             Some(_) => self,
         };
         // The row names the column by its output name; other projections the
         // query carries, such as `select_raw()`, come back beside it.
-        let output = query.derived_output_name(&column).ok_or_else(|| {
+        let output = query.view().derived_output_name(&column).ok_or_else(|| {
             Error::query(format!(
                 "pluck() on a union() reads a column the query selects, and '{}' is not one of them; select() it",
                 column
@@ -262,13 +262,13 @@ impl<M: Model> QueryBuilder<M> {
         // Extra projections and compound operands may make distinct rows share
         // a scalar. Apply scalar pagination after deduplication, preserving the
         // query's row order. The ordinary single-column path stays in SQL.
-        let scalar_distinct = query.is_distinct()
+        let scalar_distinct = query.view().is_distinct()
             && (union_distinct.is_some()
-                || query.raw_projection().next().is_some()
+                || query.view().raw_projection().next().is_some()
                 || !query.clauses.subquery_select_expressions.is_empty()
                 || !query.clauses.window_functions.is_empty());
-        query.ensure_query_is_executable()?;
-        query.ensure_row_limit()?;
+        query.view().ensure_query_is_executable()?;
+        query.view().ensure_row_limit()?;
         let (offset, limit) = if scalar_distinct {
             (
                 query.clauses.offset_value.take().unwrap_or(0),
@@ -354,8 +354,8 @@ impl<M: Model> QueryBuilder<M> {
         column: &str,
         output: &str,
     ) -> Result<(Vec<serde_json::Value>, String)> {
-        let db_type = self.db_type_for_sql()?;
-        let outputs = self.projection_outputs();
+        let db_type = self.view().db_type_for_sql()?;
+        let outputs = self.view().projection_outputs();
         let group = db_sql::unused_name("tideorm_pluck_group", |name| {
             outputs
                 .iter()
@@ -368,11 +368,11 @@ impl<M: Model> QueryBuilder<M> {
             let mut ranked = self.clone();
             ranked.clauses.raw_select_expressions.push(format!(
                 "DENSE_RANK() OVER (ORDER BY {}) AS {quoted_group}",
-                self.format_column_for_db(db_type, column),
+                self.view().format_column_for_db(db_type, column),
             ));
             // The rank is a function of the selected scalar, so it cannot
             // split otherwise equal DISTINCT rows or alter their ordering.
-            ranked.build_select_sql_with_params_for_db(db_type)?
+            ranked.view().build_select_sql_with_params_for_db(db_type)?
         } else {
             // Rank the complete compound result, not each UNION arm. Keep
             // its projection and parameter order intact in the derived table.
@@ -381,11 +381,13 @@ impl<M: Model> QueryBuilder<M> {
                     "*, DENSE_RANK() OVER (ORDER BY {}) AS {quoted_group}",
                     db_sql::quote_ident(db_type, output),
                 ),
-                self.select_statement(db_type)?,
+                self.view().select_statement(db_type)?,
                 "tideorm_pluck_rows",
             );
             // A window may reorder its input; repeat the compound query's
             // ordering on the outer SELECT, which sees output names only.
+            // A bound term (`in_order_of()`, a related count) never gets here:
+            // validation refuses one on a union.
             for (column, direction) in &self.clauses.order_by {
                 let (expression, direction) = match builder::raw_order_by_expression(column) {
                     Some(raw) => (
@@ -395,7 +397,7 @@ impl<M: Model> QueryBuilder<M> {
                         ),
                         *direction,
                     ),
-                    None => self.order_term(db_type, column, *direction),
+                    None => self.view().order_term(db_type, column, *direction),
                 };
                 select.order_by_expr(Expr::cust(expression), direction.to_builder());
             }
@@ -414,9 +416,10 @@ impl<M: Model> QueryBuilder<M> {
         db_type: DatabaseType,
     ) -> Option<String> {
         let raw = raw.trim();
-        self.raw_projection()
+        self.view()
+            .raw_projection()
             .find_map(|projection| {
-                let (expression, alias) = Self::split_alias(projection);
+                let (expression, alias) = crate::query::QueryView::split_alias(projection);
                 (expression.trim() == raw).then_some(alias).flatten()
             })
             .map(str::to_string)
@@ -433,7 +436,7 @@ impl<M: Model> QueryBuilder<M> {
             })
             .or_else(|| {
                 let parts = crate::internal::sql_safety::identifier_reference_parts(raw)?;
-                self.derived_output_name(&parts.join("."))
+                self.view().derived_output_name(&parts.join("."))
             })
     }
 
@@ -500,8 +503,8 @@ impl<M: Model> QueryBuilder<M> {
     pub async fn paginate(self, page: u64, per_page: u64) -> Result<Paginated<M>> {
         let rows = self.clone().page(page, per_page);
         // `page()` checks the numbers; its verdict comes before any statement.
-        rows.ensure_query_is_executable()?;
-        rows.ensure_row_limit()?;
+        rows.view().ensure_query_is_executable()?;
+        rows.view().ensure_row_limit()?;
         let total = self.count().await?;
         let items = rows.get().await?;
         Ok(Paginated {

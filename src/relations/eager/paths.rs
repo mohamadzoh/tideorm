@@ -27,6 +27,30 @@ impl RelationPath {
         }
     }
 
+    /// The path `with()` and `load_relations` resolve. One with an empty
+    /// segment, or more than 32 hops, becomes one segment that no model
+    /// declares, so the load fails naming it and why instead of walking it,
+    /// cut short, since the path may come from a request.
+    pub(crate) fn eager(relation: &str) -> Self {
+        let mut hops = relation.split('.');
+        let refused = if hops.clone().any(str::is_empty) {
+            "an empty hop".to_owned()
+        } else if hops.nth(MAX_EAGER_HOPS).is_some() {
+            format!("more than {MAX_EAGER_HOPS} hops")
+        } else {
+            return Self::parse(relation);
+        };
+        let shown: String = relation.chars().take(64).collect();
+        let cut = if shown.len() < relation.len() {
+            "…"
+        } else {
+            ""
+        };
+        Self {
+            segments: vec![format!("{shown}{cut} ({refused})")],
+        }
+    }
+
     /// The first hop — the relation to resolve on the model at hand. Empty
     /// string for a path with no segments.
     pub fn root(&self) -> &str {
@@ -45,6 +69,10 @@ impl RelationPath {
         }
     }
 }
+
+/// The most hops an eager path may take: a longer one is refused before it
+/// is walked, since every hop is a level of queries.
+const MAX_EAGER_HOPS: usize = 32;
 
 /// The merged set of relation paths one eager load will resolve.
 ///

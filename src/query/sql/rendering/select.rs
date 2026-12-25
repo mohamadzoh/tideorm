@@ -3,7 +3,7 @@ use crate::orm::sql_builder::{
     CommonTableExpression, OrderedStatement, SelectExpr, SelectExprTrait, WithClause,
 };
 
-impl<M: Model> QueryBuilder<M> {
+impl<'a> QueryView<'a> {
     /// Canonicalize a column reference to its database column name, keeping any
     /// table qualifier it already carries.
     ///
@@ -14,12 +14,12 @@ impl<M: Model> QueryBuilder<M> {
     /// some other table, and anything that is not a column reference at all,
     /// round-trips unchanged because the qualifier and the remainder are
     /// rejoined exactly as they were split.
-    pub(in crate::query) fn model_identifier<'a>(
+    pub(in crate::query) fn model_identifier<'i>(
         &self,
-        identifier: &'a str,
-    ) -> std::borrow::Cow<'a, str> {
-        match M::canonical_column_parts(identifier) {
-            (Some(table), column) if table == M::table_name() => {
+        identifier: &'i str,
+    ) -> std::borrow::Cow<'i, str> {
+        match self.model.canonical_column_parts(identifier) {
+            (Some(table), column) if table == self.model.table_name() => {
                 std::borrow::Cow::Owned(format!("{}.{}", self.own_table_ref(), column))
             }
             (Some(table), column) => std::borrow::Cow::Owned(format!("{}.{}", table, column)),
@@ -31,7 +31,7 @@ impl<M: Model> QueryBuilder<M> {
     /// a `where_has` over the same table, else the table's name.
     pub(in crate::query) fn own_table_ref(&self) -> std::borrow::Cow<'static, str> {
         match self.self_join_depth {
-            0 => std::borrow::Cow::Borrowed(M::table_name()),
+            0 => std::borrow::Cow::Borrowed(self.model.table_name()),
             depth => std::borrow::Cow::Owned(predicates::related_alias(depth)),
         }
     }
@@ -40,7 +40,7 @@ impl<M: Model> QueryBuilder<M> {
     /// is written with the model's table: when it is one of the model's
     /// columns and the query joins another table.
     pub(in crate::query) fn qualifies_model_column(&self, column: &str) -> bool {
-        !self.clauses.joins.is_empty() && M::column_names().contains(&column)
+        !self.clauses.joins.is_empty() && self.model.column_names().contains(&column)
     }
 
     /// One of the model's own columns, bare or qualified with its table,
@@ -54,7 +54,7 @@ impl<M: Model> QueryBuilder<M> {
         reference: &str,
         qualify_own: bool,
     ) -> Option<String> {
-        let (qualified, column) = M::own_column_reference(reference)?;
+        let (qualified, column) = self.model.own_column_reference(reference)?;
         let table = self.own_table_ref();
         let mut sql = String::new();
         db_sql::push_quoted_qualified(
@@ -117,7 +117,7 @@ impl<M: Model> QueryBuilder<M> {
         table: &str,
         identifier: &str,
     ) -> String {
-        let column = match M::own_column_reference(identifier) {
+        let column = match self.model.own_column_reference(identifier) {
             Some((_, column)) => column,
             None if identifier.contains('.') => {
                 return self.format_column_for_db(db_type, identifier);
@@ -136,7 +136,7 @@ impl<M: Model> QueryBuilder<M> {
         column: &str,
     ) -> String {
         let is_reference = |value: &str| {
-            M::own_column_name(value).is_some()
+            self.model.own_column_name(value).is_some()
                 || db_sql::format_identifier_reference(db_type, value).is_some()
         };
 
@@ -144,7 +144,7 @@ impl<M: Model> QueryBuilder<M> {
             (identifier, None)
                 if identifier
                     .strip_suffix(".*")
-                    .is_some_and(M::owns_table_reference) =>
+                    .is_some_and(|table| self.model.owns_table_reference(table)) =>
             {
                 format!("{}.*", db_sql::quote_ident(db_type, table))
             }
@@ -178,7 +178,7 @@ impl<M: Model> QueryBuilder<M> {
     /// here and becomes the statement's `DISTINCT`, so it never reaches SQL
     /// and never counts as a contribution.
     fn project(&self, select: &mut SelectStatement, db_type: DatabaseType) -> Result<()> {
-        let table = M::table_name();
+        let table = self.model.table_name();
         let mut outputs: Vec<SelectExpr> = self
             .clauses
             .select_columns
@@ -204,7 +204,7 @@ impl<M: Model> QueryBuilder<M> {
                 Expr::cust(if self.reads_table_wildcard() {
                     format!("{}.*", db_sql::quote_ident(db_type, table))
                 } else {
-                    db_sql::model_columns_sql::<M>(db_type, Some(table))
+                    db_sql::model_columns_sql(self.model.column_names(), db_type, Some(table))
                 })
                 .into(),
             );
@@ -241,7 +241,10 @@ impl<M: Model> QueryBuilder<M> {
         select: &mut SelectStatement,
         db_type: DatabaseType,
     ) -> Result<()> {
-        select.from(db_sql::table_name(M::schema_name(), M::table_name()));
+        select.from(db_sql::table_name(
+            self.model.schema_name(),
+            self.model.table_name(),
+        ));
 
         for join in &self.clauses.joins {
             // Validated as `table` or `schema.table`.
@@ -314,11 +317,17 @@ impl<M: Model> QueryBuilder<M> {
         &self,
         statement: &mut impl OrderedStatement,
         db_type: DatabaseType,
-    ) {
+    ) -> Result<()> {
         for (column, direction) in &self.clauses.order_by {
+            if let Some(index) = builder::bound_order_index(column) {
+                let expression = self.order_term_expr(db_type, index)?;
+                statement.order_by_expr(expression, direction.to_builder());
+                continue;
+            }
             let (expression, direction) = self.order_term(db_type, column, *direction);
             statement.order_by_expr(Expr::cust(expression), direction.to_builder());
         }
+        Ok(())
     }
 
     /// A single ORDER BY term: its expression and direction.
@@ -350,7 +359,7 @@ impl<M: Model> QueryBuilder<M> {
         {
             let output = self
                 .derived_output_name(reference)
-                .unwrap_or_else(|| M::canonical_column_parts(reference).1.to_string());
+                .unwrap_or_else(|| self.model.canonical_column_parts(reference).1.to_string());
             return (db_sql::quote_ident(db_type, &output), direction);
         }
 
@@ -386,7 +395,7 @@ impl<M: Model> QueryBuilder<M> {
             select.union(union.union_type.to_builder(), operand);
         }
 
-        self.add_ordering(&mut select, db_type);
+        self.add_ordering(&mut select, db_type)?;
         if let Some(limit) = self.clauses.limit_value {
             select.limit(limit);
         }

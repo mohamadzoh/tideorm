@@ -294,18 +294,22 @@ pub struct __SyncOwner<'a> {
 /// loaded: delete the ones it held when it loaded or last synced but no
 /// longer holds (first, as a unique foreign key refuses the new row beside the
 /// old), point every child at the owner and save it, and record the keys it
-/// holds now as its next baseline.
+/// holds now as its next baseline. A shaped relation (`latest`, `oldest`,
+/// `filter`) is a view of rows the plain relation owns (`view`): a save
+/// writes nothing through it, as its copy of a row the plain relation just
+/// saved would write the older values back.
 async fn sync_owned_children<R, C>(
     owner: &__SyncOwner<'_>,
     state: &mut crate::relations::RelationState<C>,
     children: impl FnOnce(&mut C) -> Vec<&mut R>,
     foreign_key: &str,
     owner_value: crate::internal::Value,
+    view: bool,
 ) -> Result<()>
 where
     R: ManagedModel,
 {
-    if !state.is_loaded() {
+    if view || !state.is_loaded() {
         return Ok(());
     }
     let baseline = state.loaded_keys.clone();
@@ -341,6 +345,7 @@ pub async fn __sync_has_many<R>(
 where
     R: ManagedModel,
 {
+    let view = !relation.shape.is_plain();
     let foreign_key = relation.foreign_key;
     sync_owned_children(
         owner,
@@ -348,6 +353,7 @@ where
         |items| items.iter_mut().collect(),
         foreign_key,
         owner_value,
+        view,
     )
     .await
 }
@@ -362,6 +368,7 @@ pub async fn __sync_has_one<R>(
 where
     R: ManagedModel,
 {
+    let view = !relation.shape.is_plain();
     let foreign_key = relation.foreign_key;
     sync_owned_children(
         owner,
@@ -369,6 +376,7 @@ where
         |child| vec![&mut **child],
         foreign_key,
         owner_value,
+        view,
     )
     .await
 }

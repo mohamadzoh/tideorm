@@ -131,6 +131,18 @@ pub(crate) fn broken_rules(ctx: &BuildContext) -> Vec<syn::Error> {
     }
     for field in &ctx.db_fields {
         let column = field.column_name();
+        if limits.forbid_implicit_column_renames && field.column.is_none() && column != field.name()
+        {
+            fail(
+                field.ident().span(),
+                "forbid_implicit_column_renames",
+                format!(
+                    "{name}'s field `{}` reads the column `{column}`; \
+                     name its column with #[tideorm(column = \"..\")]",
+                    field.name()
+                ),
+            );
+        }
         let lower = column.to_lowercase();
         let sensitive = limits
             .sensitive_fields

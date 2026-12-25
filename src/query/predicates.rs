@@ -48,7 +48,7 @@ impl<M: Model> QueryBuilder<M> {
         Correlation {
             negated,
             foreign_key: foreign_key.to_string(),
-            outer: self.own_table_ref().into_owned(),
+            outer: self.view().own_table_ref().into_owned(),
             local_key: local_key.to_string(),
         }
     }
@@ -66,7 +66,7 @@ impl<M: Model> QueryBuilder<M> {
         column: impl IntoColumnName,
         subquery: QueryBuilder<N>,
     ) -> Self {
-        let column = Self::own_column(&column);
+        let column = self.view().own_column(&column);
         self.push_subquery_condition("where_in_subquery", &column, "IN", subquery)
     }
 
@@ -83,7 +83,7 @@ impl<M: Model> QueryBuilder<M> {
         column: impl IntoColumnName,
         subquery: QueryBuilder<N>,
     ) -> Self {
-        let column = Self::own_column(&column);
+        let column = self.view().own_column(&column);
         self.push_subquery_condition("where_not_in_subquery", &column, "NOT IN", subquery)
     }
 
@@ -332,7 +332,27 @@ impl<M: Model> QueryBuilder<M> {
         local_key: &str,
         related: QueryBuilder<R>,
     ) -> Self {
-        self.absorb_operand_error("related query", method, &related);
+        let Some(mut correlation) =
+            self.related_correlation(method, foreign_key, local_key, &related)
+        else {
+            return self;
+        };
+        correlation.negated = negated;
+        self.push_embedded("", Subquery::related(correlation, related))
+    }
+
+    /// How `related`'s rows tie to this query's row through `foreign_key`,
+    /// `R`'s column, and `local_key`, this model's; `None`, with the query
+    /// invalidated, when `related` cannot be correlated or a key is not a
+    /// column of its model.
+    pub(in crate::query) fn related_correlation<R: Model>(
+        &mut self,
+        method: &str,
+        foreign_key: &str,
+        local_key: &str,
+        related: &QueryBuilder<R>,
+    ) -> Option<Correlation> {
+        self.absorb_operand_error("related query", method, related);
         if let Some(part) = related.update_blocker() {
             self.invalidate_query(format!(
                 "{}() correlates the related rows through their filters only; the related query cannot hold {}",
@@ -352,18 +372,16 @@ impl<M: Model> QueryBuilder<M> {
                 local_key,
                 M::table_name()
             ));
-            return self;
+            return None;
         };
-
-        let correlation = self.correlation(negated, foreign_key, local_key);
-        self.push_embedded("", Subquery::related(correlation, related))
+        Some(self.correlation(false, foreign_key, local_key))
     }
 
     /// The query `where_has` hands its closure. Over this query's own table
     /// it reads its rows under an alias one level deeper than this query's, so
     /// a qualified column or a nested correlation inside the closure names the
     /// related row, and the correlation names this one.
-    fn related_query<R: Model>(&self) -> QueryBuilder<R> {
+    pub(in crate::query) fn related_query<R: Model>(&self) -> QueryBuilder<R> {
         let mut related = QueryBuilder::<R>::new();
         if R::table_name() == M::table_name() {
             related.self_join_depth = self.self_join_depth + 1;
@@ -465,18 +483,20 @@ impl<M: Model> QueryBuilder<M> {
         // What the one column it selects reads, captured while the subquery
         // still knows its model and joins: the outer query decodes and
         // decrypts the output, and checks comparisons of it, by these.
-        let (source, column_type, encrypted_column) = match subquery.projection_outputs().as_slice()
-        {
-            [(output, source)] => {
-                let encrypted = subquery.projected_encrypted_column(output, source.as_ref());
-                (
-                    source.clone(),
-                    subquery.projected_column_type(output),
-                    encrypted,
-                )
-            }
-            _ => (None, None, None),
-        };
+        let (source, column_type, encrypted_column) =
+            match subquery.view().projection_outputs().as_slice() {
+                [(output, source)] => {
+                    let encrypted = subquery
+                        .view()
+                        .projected_encrypted_column(output, source.as_ref());
+                    (
+                        source.clone(),
+                        subquery.view().projected_column_type(output),
+                        encrypted,
+                    )
+                }
+                _ => (None, None, None),
+            };
         self.clauses
             .subquery_select_expressions
             .push(SubquerySelect {

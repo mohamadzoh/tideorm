@@ -1,6 +1,6 @@
 # Testing
 
-This page shows how to test an application built on TideORM: a database per test, fixtures, rolling a test back, running one body on several backends, and code that uses the global database. [Testing TideORM Itself](#testing-tideorm-itself) at the end lists the commands for working on TideORM.
+This page shows how to test an application built on TideORM: a database per test, fixtures, assertions about the rows a test leaves, rolling a test back, running one body on several backends, and code that uses the global database. [Testing TideORM Itself](#testing-tideorm-itself) at the end lists the commands for working on TideORM.
 
 ## A Database for Each Test
 
@@ -56,6 +56,35 @@ db.scope(async {
 
 `insert_all` validates every model but runs no callbacks. A project scaffolded by `tideorm init` can run its seeders the same way: `seeders::all().database(&db).run().await?` (see [Seeding](seeding.md)).
 
+## Asserting What the Database Holds
+
+`tideorm::testing` has assertions that run a query and panic with a message naming the table, what they found, and the query's SQL (for the model assertions, the row's key) when the database does not hold what they assert:
+
+| Assertion | Passes when |
+|---|---|
+| `assert_database_has(query)` | the query matches at least one row |
+| `assert_database_missing(query)` | it matches none |
+| `assert_database_count(query, n)` | it matches exactly `n` rows |
+| `assert_model_exists(&model)` | the model's row exists and is not soft-deleted |
+| `assert_model_missing(&model)` | no read finds the row: it is gone, or soft-deleted |
+| `assert_soft_deleted(&model)` | the row is still there, soft-deleted |
+
+```rust,ignore
+use tideorm::testing::{assert_database_count, assert_database_has, assert_soft_deleted};
+
+db.scope(async {
+    let user = register("ada@example.com").await?;
+    assert_database_has(User::query().where_eq(User::EMAIL, "ada@example.com")).await;
+    assert_database_count(Profile::query().where_eq(Profile::USER_ID, user.id), 1).await;
+    user.clone().delete().await?;
+    assert_soft_deleted(&user).await;
+    Ok(())
+})
+.await?;
+```
+
+They read through the current connection, the scope's database or the test's transaction, so they see what the test wrote before it commits. A read that fails panics with its error. Each is an `async fn` to await; the queries follow the model's soft-delete scope as any query does, so add `with_trashed()` to count trashed rows too.
+
 ## Rolling a Test Back
 
 On a server database every test shares, run the test in `test_transaction`, which always rolls back everything it wrote and returns what the test returned. Every TideORM call inside joins it, and code under test that opens its own transaction runs as a savepoint inside it, whose commit the rollback undoes too:
@@ -78,7 +107,7 @@ async fn ships_an_order() -> tideorm::Result<()> {
 }
 ```
 
-A failed assertion panics, which rolls the transaction back too. A task the test spawns does not join the transaction. See [Transactions](transactions.md) for savepoints and how calls join the transaction.
+A failed assertion panics, which rolls the transaction back too. Work queued with `after_commit` on its database never runs, since nothing commits there. A task the test spawns does not join the transaction. See [Transactions](transactions.md) for savepoints and how calls join the transaction.
 
 ## The Same Test on Several Backends
 

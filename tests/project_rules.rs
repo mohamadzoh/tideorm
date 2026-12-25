@@ -84,6 +84,8 @@ fn models_and_queries_are_held_to_the_project_rules() {
          (sensitive_fields in tideorm.toml)",
         "Token's primary key `id` is string, not one of bigint (primary_key_types in tideorm.toml)",
         "BadName's table name `BadNames` is not lowercase snake_case (snake_case_names in tideorm.toml)",
+        "Card's field `last4` reads the column `last_4`; name its column with \
+         #[tideorm(column = \"..\")] (forbid_implicit_column_renames in tideorm.toml)",
         "Author's relations nest 2 deep (Author → Book → Chapter), over the limit of 1 \
          (max_relation_depth in tideorm.toml)",
         "Team's relations lead back to it: Team → Member → Team (forbid_relation_cycles in tideorm.toml)",
@@ -98,6 +100,10 @@ fn models_and_queries_are_held_to_the_project_rules() {
         );
     }
     assert!(!printed.contains("Legacy"), "Legacy is exempt:\n{printed}");
+    assert!(
+        !printed.contains("`sha256`"),
+        "sha256 names its column:\n{printed}"
+    );
 
     let queries = cargo(&dir, &["run", "--quiet", "--bin", "queries"]);
     let printed = text(&queries);

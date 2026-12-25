@@ -239,7 +239,7 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
         Ok(self
             .state
             .source
-            .query()
+            .lazy_query()
             .where_in_subquery(self.related_local_key, links))
     }
 
@@ -270,7 +270,7 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
         F: FnOnce(QueryBuilder<Related>) -> QueryBuilder<Related> + Send,
     {
         let pk = self.parent_key("HasManyThrough::load_with")?;
-        constraint_fn(self.scope_to_pivot(self.state.source.query(), pk))
+        constraint_fn(self.scope_to_pivot(self.state.source.lazy_query(), pk))
             .get()
             .await
     }

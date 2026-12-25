@@ -44,7 +44,7 @@ The [Quick Start](#quick-start) is a complete program; [Features](#features) lis
 
 ```toml
 [dependencies]
-tideorm = { version = "0.19.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -211,7 +211,7 @@ Use model-level encrypted fields when you want selected persisted columns, such 
 
 ```toml
 [dependencies]
-tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
 ```
 
 ```rust,ignore
@@ -257,31 +257,29 @@ driver stack.
 ```toml
 [dependencies]
 # PostgreSQL
-tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 
 # MySQL / MariaDB
-tideorm = { version = "0.19.0", default-features = false, features = ["mysql", "runtime-tokio"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["mysql", "runtime-tokio"] }
 
 # SQLite
-tideorm = { version = "0.19.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 
 # Enable attachments support explicitly
-tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
 
 # Enable translations support explicitly
-tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
 
 # Enable full-text search support explicitly
-tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext"] }
 
 # Enable the entity manager explicitly
-tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
 
 # Enable model encrypted fields explicitly
-tideorm = { version = "0.19.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
+tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
 ```
-
-Swap `runtime-tokio` for `runtime-async-std` if you run on async-std.
 
 ### What else your crate needs
 
@@ -301,7 +299,6 @@ works without it.
 | `mariadb`, `tidb`, `vitess` | The same as `mysql`, named after the server you use |
 | `cockroachdb`, `yugabytedb` | The same as `postgres`, named after the server you use |
 | `runtime-tokio` | Tokio runtime (default) |
-| `runtime-async-std` | async-std runtime |
 | `attachments` | Compile-time-only feature gate for the attachments API and attachment-specific benchmarks/tests; adds no extra dependencies |
 | `translations` | Compile-time-only feature gate for the translations API and translation-specific benchmarks/tests; adds no extra dependencies |
 | `fulltext` | Compile-time-only feature gate for the full-text search API and fulltext-specific benchmarks/tests; adds no extra dependencies |
@@ -319,6 +316,13 @@ The entity manager is opt-in. Enable the `entity-manager` feature when you want 
 Model encrypted fields are opt-in. Enable the `encrypted-fields` feature when you want `#[tideorm(encrypted = "...")]` to automatically encrypt configured columns on writes and decrypt them on model loads.
 
 Schema sync can also register compiled models by source path with glob-style patterns such as `models_matching("src/models/*")` or `models_matching("src/models/*.model.rs")`. The matching files still need to be part of the crate through normal Rust `mod` declarations because TideORM filters compiled model metadata rather than loading source files dynamically.
+
+## Stability
+
+- **Nothing breaks within a minor version.** Patch releases (0.20.x) only fix bugs. Code that compiles against 0.20.0 compiles against every later 0.20 release.
+- **Breaking changes wait for the next minor version (0.20).** It is announced on GitHub at least four weeks before it ships, with an upgrade note for every change.
+- **Fixes are batched into patch releases,** not published one at a time.
+- **The minimum supported Rust version is 1.94.**
 
 ## Documentation
 
@@ -348,7 +352,7 @@ The docs now ship as an mdBook.
 - Rebuild the generated site locally with `mdbook build` or preview it with `mdbook serve --open`
 
 Core chapters:
-- [Installation](docs/installation.md) - Cargo features for backends, runtimes and optional modules
+- [Installation](docs/installation.md) - Cargo features for backends, the Tokio runtime and optional modules
 - [Quick Start](docs/quick-start.md) - A complete SQLite program, migrations, and the runnable examples
 - [Configuration](docs/configuration.md) - Connecting, pool and driver options, pinned sessions, and environment variables
 - [Databases](docs/databases.md) - Backend detection, several databases at once, type mappings, and backend differences
@@ -374,6 +378,8 @@ This repository is the core TideORM library. Related projects live separately:
 ## Examples
 
 For a runnable example of each feature, see **[tideorm-examples](https://github.com/mohamadzoh/tideorm-examples)**.
+
+For a web service, see **[`axum_api`](https://github.com/mohamadzoh/tideorm-examples/blob/main/examples/axum_api.rs)**: a JSON API with [Axum](https://github.com/tokio-rs/axum), whose handlers take no database argument and answer TideORM errors with HTTP statuses.
 
 ## Testing
 

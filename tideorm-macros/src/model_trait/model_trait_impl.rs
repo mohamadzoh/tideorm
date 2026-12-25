@@ -33,6 +33,7 @@ pub(super) fn generate_model_trait_impl(ctx: &BuildContext) -> TokenStream2 {
         quote! {
             use ::tideorm::callbacks::{AfterDeleteDispatch, BeforeDeleteDispatch};
             let model = self;
+            ::tideorm::model::__ensure_deletable::<Self>()?;
             (&model).run_before_delete()?;
             let rows =
                 ::tideorm::model::__soft_delete_by_primary_key::<Self>(&model.primary_key()).await?;
@@ -96,6 +97,7 @@ pub(super) fn generate_model_trait_impl(ctx: &BuildContext) -> TokenStream2 {
             async fn __force_delete(self) -> ::tideorm::Result<u64> {
                 use ::tideorm::callbacks::{AfterDeleteDispatch, BeforeDeleteDispatch};
                 let model = self;
+                ::tideorm::model::__ensure_deletable::<Self>()?;
                 (&model).run_before_delete()?;
                 let rows = ::tideorm::model::__delete_row(&model).await?;
                 if rows > 0 {

@@ -44,7 +44,7 @@ While the cache is disabled, `cache(ttl)` does nothing; the first query that ask
 | `cache_with_key(key, ttl)` | the same, with `key` as part of the entry's identity |
 | `no_cache()` | do not cache this query, undoing an earlier `cache` |
 
-`cache` stores what `get()` returns, so it serves everything that reads through `get()`: `first()`, `first_or_fail()`, a query's `find(id)` and `find_or_fail(id)`, the items of each `paginate()` page (its total count is read every time) and each batch of `chunk()`. Other terminals (`count()`, `exists()`, `pluck()`, `get_json()`, aggregates) always read the database. A hit returns models as a read does: relations attached to the database and dirty tracking started.
+`cache` stores what `get()` returns, so it serves everything that reads through `get()`: `first()`, `first_or_fail()`, `sole()`, a query's `find(id)` and `find_or_fail(id)`, the items of each `paginate()` and `simple_paginate()` page (a `paginate()` total is read every time) and each batch of `chunk()`, `chunks()` and `stream()`. Other terminals (`count()`, `exists()`, `pluck()`, `get_json()`, the aggregates and `aggregates_per_group()`, `with_count()`) always read the database, and so does the lookup of `first_or_create()` and `update_or_create()`. A hit returns models as a read does: relations attached to the database and dirty tracking started.
 
 An entry is found by the query's SQL and values, the database handle it runs on, and the `cache_with_key` key if given. Two queries share an entry only when all of them match: `User::query_with(&tenant_a)` and `User::query_with(&tenant_b)` never do, and neither do `first()` and `get()` of one query.
 

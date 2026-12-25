@@ -16,6 +16,7 @@ fn test_page_rejects_arguments_that_name_no_page() {
     ] {
         let err = PaginationUser::query()
             .page(page, per_page)
+            .view()
             .ensure_query_is_valid()
             .expect_err("the page must invalidate the query");
 
@@ -34,7 +35,7 @@ fn test_page_rejects_arguments_that_name_no_page() {
 fn test_page_sets_limit_and_offset() {
     let query = PaginationUser::query().page(3, 25);
 
-    assert!(query.ensure_query_is_valid().is_ok());
+    assert!(query.view().ensure_query_is_valid().is_ok());
     assert_eq!(query.clauses.limit_value, Some(25));
     assert_eq!(query.clauses.offset_value, Some(50));
 }

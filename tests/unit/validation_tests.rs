@@ -315,3 +315,54 @@ fn exact_numeric_bounds_preserve_fractional_and_scientific_precision() {
         );
     }
 }
+
+/// `decimal_places` counts what a column of that scale would round away:
+/// trailing zeros do not count, an integer has none, and decimal text is
+/// read as a decimal.
+#[test]
+fn decimal_places_refuses_digits_a_column_would_round_away() {
+    use rust_decimal::Decimal;
+    use std::str::FromStr;
+
+    let rule = ValidationRule::DecimalPlaces(2);
+    for (text, refused) in [
+        ("10.005", true),
+        ("10.50", false),
+        ("10.500", false),
+        ("-0.001", true),
+    ] {
+        let decimal = Decimal::from_str(text).unwrap();
+        let as_decimal = Validator::validate_rule(&decimal, &rule, "amount");
+        let as_text = Validator::validate_rule(&text.to_string(), &rule, "amount");
+        assert_eq!(
+            (as_decimal.is_some(), as_text.is_some()),
+            (refused, refused),
+            "{text}"
+        );
+    }
+    assert!(Validator::validate_rule(&1_000_i64, &rule, "amount").is_none());
+    // Past a `Decimal`'s 28 digits, text is counted as written, not rounded.
+    let fine = format!("0.{}1", "0".repeat(28));
+    assert!(
+        Validator::validate_rule(&fine, &ValidationRule::DecimalPlaces(28), "amount").is_some()
+    );
+    // Scientific text counts the places of the value it spells.
+    for (text, refused) in [
+        ("1e-5", true),
+        ("1.5e-3", true),
+        ("1.25e2", false),
+        ("100e-2", false),
+    ] {
+        let as_text = Validator::validate_rule(&text.to_string(), &rule, "amount");
+        assert_eq!(as_text.is_some(), refused, "{text}");
+    }
+    // Floats count the digits of their shortest spelling, an `f32` its own.
+    assert!(Validator::validate_rule(&10.005_f64, &rule, "amount").is_some());
+    assert!(Validator::validate_rule(&0.7_f32, &rule, "amount").is_none());
+    assert!(Validator::validate_rule(&serde_json::json!(10.005), &rule, "amount").is_some());
+    assert!(Validator::validate_rule(&serde_json::json!(12), &rule, "amount").is_none());
+    assert_eq!(
+        Validator::validate_rule(&Decimal::from_str("1.234").unwrap(), &rule, "amount").unwrap(),
+        "The amount must have at most 2 decimal places"
+    );
+}

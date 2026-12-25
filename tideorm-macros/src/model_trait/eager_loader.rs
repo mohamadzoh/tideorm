@@ -22,6 +22,13 @@ pub(super) fn generate_eager_loader_impl(ctx: &BuildContext) -> TokenStream2 {
         .iter()
         .map(|field| build_relation_arm(ctx, field));
 
+    let loaded_arms = ctx.relation_fields.iter().filter_map(|field| {
+        eager_lookup(ctx, field)?;
+        let name = field.name();
+        let ident = field.ident();
+        Some(quote! { #name => Some(self.#ident.is_loaded()), })
+    });
+
     let validation_arms = ctx.relation_fields.iter().map(|field| {
         let name = field.name();
         if let Some(
@@ -55,6 +62,13 @@ pub(super) fn generate_eager_loader_impl(ctx: &BuildContext) -> TokenStream2 {
                     }
                 }
                 Ok(())
+            }
+
+            fn __relation_is_loaded(&self, name: &str) -> Option<bool> {
+                match name {
+                    #(#loaded_arms)*
+                    _ => None,
+                }
             }
 
             async fn __eager_load(
@@ -114,7 +128,7 @@ fn build_relation_arm(ctx: &BuildContext, field: &ModelField) -> TokenStream2 {
         #relation_name => {
             let related = #resolve_nested(#related, relation_tree.get_nested(#relation_name)).await?;
             for (model, related) in models.iter_mut().zip(related) {
-                model.#ident.set_cached(related);
+                model.#ident.__set_loaded(related);
             }
         }
     }
@@ -243,8 +257,14 @@ fn keyed_lookup(
     };
     let parent_keys = parent_keys(&parent_key_ident);
 
+    // A shape the derive refuses is reported where the relation is wired.
+    let shape = crate::relation_gen::relation_shape(field)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| quote!(::tideorm::relations::RelationShape::default()));
+
     Some(quote! {
-        ::tideorm::relations::#lookup::<#related_ty>(#parent_keys, #related_key, #morph_type).await?
+        ::tideorm::relations::#lookup::<#related_ty>(#parent_keys, #related_key, #morph_type, #shape).await?
     })
 }
 

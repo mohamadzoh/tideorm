@@ -78,18 +78,18 @@ pub(crate) fn push_quoted_table<M: crate::model::ModelMeta>(
     push_quoted_qualified(out, db_type, M::schema_name(), M::table_name());
 }
 
-/// `M`'s own columns as a projection, each qualified with `qualifier` when given.
+/// A model's `columns` as a projection, each qualified with `qualifier` when given.
 ///
 /// Model reads name their columns instead of selecting `*`, so a column added
 /// to the table cannot change the result shape of a statement a connection has
 /// already prepared: PostgreSQL rejects that statement (`cached plan must not
 /// change result type`) until the connection is recycled, and SQLite's driver
 /// mis-decodes its rows.
-pub(crate) fn model_columns_sql<M: crate::model::ModelMeta>(
+pub(crate) fn model_columns_sql(
+    columns: &[&str],
     db_type: DatabaseType,
     qualifier: Option<&str>,
 ) -> String {
-    let columns = M::column_names();
     let mut sql = String::with_capacity(columns.len() * 24);
     for (index, column) in columns.iter().enumerate() {
         if index > 0 {

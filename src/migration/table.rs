@@ -1,3 +1,4 @@
+use crate::error::Result;
 use crate::internal::sql_safety::quote_ident;
 use crate::model::IndexDefinition;
 
@@ -132,7 +133,8 @@ pub struct TableBuilder {
     name: String,
     database_type: DatabaseType,
     columns: Vec<ColumnDefinition>,
-    indexes: Vec<IndexDefinition>,
+    /// Each index with its partial index's predicate.
+    indexes: Vec<(IndexDefinition, Option<String>)>,
     primary_key: Option<String>,
     unique_constraints: Vec<UniqueConstraint>,
     composite_primary_key: Option<Vec<String>>,
@@ -223,13 +225,31 @@ impl TableBuilder {
         )
     }
 
-    ddl::index_methods!(index, index_named, unique_index, unique_index_named);
+    ddl::index_methods!(
+        index,
+        index_named,
+        unique_index,
+        unique_index_named;
+        index_where,
+        index_named_where,
+        unique_index_where,
+        unique_index_named_where
+    );
 
-    fn push_index(&mut self, name: String, columns: &[&str], unique: bool) -> &mut Self {
-        self.indexes.push(IndexDefinition::new(
-            name,
-            columns.iter().map(|column| column.to_string()).collect(),
-            unique,
+    fn push_index(
+        &mut self,
+        name: String,
+        columns: &[&str],
+        unique: bool,
+        predicate: Option<&str>,
+    ) -> &mut Self {
+        self.indexes.push((
+            IndexDefinition::new(
+                name,
+                columns.iter().map(|column| column.to_string()).collect(),
+                unique,
+            ),
+            predicate.map(str::to_string),
         ));
         self
     }
@@ -308,22 +328,22 @@ impl TableBuilder {
         )
     }
 
-    /// Each index as `(name, CREATE INDEX statement)`.
-    pub(crate) fn build_indexes(&self, if_not_exists: bool) -> Vec<(&str, String)> {
+    /// Each index as `(name, CREATE INDEX statement)`, or the error for a
+    /// partial index the backend cannot create.
+    pub(crate) fn build_indexes(&self, if_not_exists: bool) -> Result<Vec<(&str, String)>> {
         let table = ddl::quote_table(self.database_type, &self.name);
 
         self.indexes
             .iter()
-            .map(|index| {
-                let sql = ddl::create_index(
+            .map(|(index, predicate)| {
+                let sql = ddl::create_index_where(
                     self.database_type,
-                    &index.name,
                     &table,
-                    &index.columns,
-                    index.unique,
+                    index,
+                    predicate.as_deref(),
                     if_not_exists,
-                );
-                (index.name.as_str(), sql)
+                )?;
+                Ok((index.name.as_str(), sql))
             })
             .collect()
     }

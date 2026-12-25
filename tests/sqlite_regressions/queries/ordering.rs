@@ -1,0 +1,395 @@
+//! Orders by a list of values or by a count of related rows, related
+//! counts read beside each row, and filters by calendar day, year and now.
+
+use crate::fixtures::memory_database;
+use tideorm::prelude::*;
+
+#[tideorm::model(table = "ordering_authors")]
+struct Author {
+    #[tideorm(primary_key)]
+    id: i64,
+    name: String,
+    status: String,
+}
+
+#[tideorm::model(table = "ordering_books", soft_delete)]
+struct Book {
+    #[tideorm(primary_key)]
+    id: i64,
+    author_id: i64,
+    published: bool,
+    deleted_at: Option<DateTime<Utc>>,
+}
+
+/// Ada has three live books (two published) and a trashed one, Grace one
+/// unpublished, Edsger none.
+async fn library() -> Database {
+    memory_database(
+        "CREATE TABLE ordering_authors(id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL);
+         INSERT INTO ordering_authors VALUES
+             (1, 'Ada', 'done'), (2, 'Grace', 'urgent'), (3, 'Edsger', 'open'), (4, 'Barbara', 'urgent');
+         CREATE TABLE ordering_books(id INTEGER PRIMARY KEY, author_id INTEGER NOT NULL, \
+             published BOOLEAN NOT NULL, deleted_at TEXT);
+         INSERT INTO ordering_books VALUES
+             (1, 1, 1, NULL), (2, 1, 1, NULL), (3, 1, 0, NULL), (4, 2, 0, NULL),
+             (5, 1, 1, '2024-01-01T00:00:00+00:00')",
+    )
+    .await
+}
+
+fn names(authors: &[Author]) -> Vec<&str> {
+    authors.iter().map(|author| author.name.as_str()).collect()
+}
+
+#[tokio::test]
+async fn in_order_of_keeps_the_listed_rows_in_the_listed_order() {
+    let db = library().await;
+    let authors = Author::query_with(&db)
+        .in_order_of(Author::STATUS, ["urgent", "open", "done"])
+        .order_asc(Author::ID)
+        .get()
+        .await
+        .unwrap();
+    assert_eq!(names(&authors), ["Grace", "Barbara", "Edsger", "Ada"]);
+
+    // Only the listed values match, and a repeated value keeps its first place.
+    let authors = Author::query_with(&db)
+        .in_order_of(Author::ID, [3, 1, 3])
+        .get()
+        .await
+        .unwrap();
+    assert_eq!(names(&authors), ["Edsger", "Ada"]);
+
+    // An empty list matches nothing, as where_in() of one does.
+    let none = Author::query_with(&db)
+        .in_order_of(Author::ID, Vec::<i64>::new())
+        .get()
+        .await
+        .unwrap();
+    assert!(none.is_empty());
+
+    // The order holds through first(), paging and count().
+    let query = || Author::query_with(&db).in_order_of(Author::ID, [4, 2, 1]);
+    assert_eq!(query().first().await.unwrap().unwrap().name, "Barbara");
+    let page = query().paginate(2, 2).await.unwrap();
+    assert_eq!((names(&page.items), page.total), (vec!["Ada"], 3));
+    assert_eq!(query().count().await.unwrap(), 3);
+    let preview = query().debug().to_string();
+    assert!(preview.contains("CASE"), "{preview}");
+}
+
+#[tokio::test]
+async fn rows_order_by_how_many_related_rows_they_have() {
+    let db = library().await;
+    let by_books = |order| {
+        Author::query_with(&db)
+            .order_by_related_count::<Book>(Book::AUTHOR_ID, Author::ID, order, |books| books)
+            .order_asc(Author::ID)
+    };
+    let most = by_books(Order::Desc).get().await.unwrap();
+    assert_eq!(names(&most), ["Ada", "Grace", "Edsger", "Barbara"]);
+    let fewest = by_books(Order::Asc).limit(2).get().await.unwrap();
+    assert_eq!(names(&fewest), ["Edsger", "Barbara"]);
+
+    let by_book_4 = Author::query_with(&db)
+        .order_by_related_count::<Book>(Book::AUTHOR_ID, Author::ID, Order::Desc, |books| {
+            books.where_eq(Book::ID, 4)
+        })
+        .order_asc(Author::ID)
+        .limit(2)
+        .get()
+        .await
+        .unwrap();
+    // Counted unconstrained, Ada (3) would lead Grace (1).
+    assert_eq!(names(&by_book_4), ["Grace", "Ada"]);
+
+    let raw = Author::query_with(&db)
+        .order_by_related_count::<Book>(Book::AUTHOR_ID, Author::ID, Order::Desc, |books| {
+            books.where_raw("1 = 1")
+        })
+        .get()
+        .await;
+    assert!(
+        raw.is_ok(),
+        "raw SQL in the count is the developer's own: {raw:?}"
+    );
+
+    let unknown = Author::query_with(&db)
+        .order_by_related_count::<Book>("no_such_column", Author::ID, Order::Desc, |books| books)
+        .get()
+        .await
+        .unwrap_err();
+    assert!(unknown.to_string().contains("no_such_column"), "{unknown}");
+
+    let union = Author::query_with(&db)
+        .order_by_related_count::<Book>(Book::AUTHOR_ID, Author::ID, Order::Desc, |books| books)
+        .union(Author::query_with(&db).where_eq(Author::ID, 1))
+        .get()
+        .await
+        .unwrap_err();
+    assert!(union.to_string().contains("union()"), "{union}");
+
+    let grouped = Author::query_with(&db)
+        .select(vec!["status"])
+        .group_by(Author::STATUS)
+        .order_by_related_count::<Book>(Book::AUTHOR_ID, Author::ID, Order::Desc, |books| books)
+        .get_json()
+        .await
+        .unwrap_err();
+    assert!(grouped.to_string().contains("group_by()"), "{grouped}");
+}
+
+#[tideorm::model(table = "ordering_tasks")]
+struct Task {
+    #[tideorm(primary_key)]
+    id: i64,
+    label: Option<String>,
+}
+
+#[tokio::test]
+async fn in_order_of_places_the_rows_holding_null_where_none_is_listed() {
+    let db = memory_database(
+        "CREATE TABLE ordering_tasks(id INTEGER PRIMARY KEY, label TEXT);
+         INSERT INTO ordering_tasks VALUES (1, 'b'), (2, NULL), (3, 'a'), (4, 'c')",
+    )
+    .await;
+    let tasks = Task::query_with(&db)
+        .in_order_of(
+            "label",
+            [Some("a".to_string()), None, Some("b".to_string())],
+        )
+        .get()
+        .await
+        .unwrap();
+    let ids: Vec<i64> = tasks.iter().map(|task| task.id).collect();
+    assert_eq!(ids, [3, 2, 1]);
+}
+
+#[tokio::test]
+async fn related_counts_come_back_beside_each_row() {
+    let db = library().await;
+    let counted = Author::query_with(&db)
+        .where_in(Author::ID, [1, 2, 3])
+        .order_asc(Author::ID)
+        .with_count::<Book>("books", Book::AUTHOR_ID, Author::ID, |books| books)
+        .with_count::<Book>("published", Book::AUTHOR_ID, Author::ID, |books| {
+            books.where_eq(Book::PUBLISHED, true)
+        })
+        .get()
+        .await
+        .unwrap();
+    let read: Vec<(&str, u64, u64)> = counted
+        .iter()
+        .map(|(author, counts)| (author.name.as_str(), counts["books"], counts["published"]))
+        .collect();
+    assert_eq!(read, [("Ada", 3, 2), ("Grace", 1, 0), ("Edsger", 0, 0)]);
+    let (_, counts) = &counted[0];
+    assert_eq!(counts.get("missing"), None);
+    assert_eq!(
+        counts.iter().collect::<Vec<_>>(),
+        [("books", 3), ("published", 2)]
+    );
+    assert_eq!(
+        serde_json::to_string(counts).unwrap(),
+        r#"{"books":3,"published":2}"#
+    );
+
+    let twice = Author::query_with(&db)
+        .with_count::<Book>("books", Book::AUTHOR_ID, Author::ID, |books| books)
+        .with_count::<Book>("books", Book::AUTHOR_ID, Author::ID, |books| books)
+        .get()
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(twice.contains("two counts"), "{twice}");
+
+    let grouped = Author::query_with(&db)
+        .group_by(Author::STATUS)
+        .with_count::<Book>("books", Book::AUTHOR_ID, Author::ID, |books| books)
+        .get()
+        .await;
+    assert!(grouped.is_err());
+}
+
+#[tideorm::model(table = "ordering_events")]
+struct Event {
+    #[tideorm(primary_key)]
+    id: i64,
+    on_day: NaiveDate,
+    at_local: NaiveDateTime,
+    at_utc: DateTime<Utc>,
+}
+
+fn moment(year: i32, month: u32, day: u32, hour: u32) -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(year, month, day)
+        .unwrap()
+        .and_hms_opt(hour, 0, 0)
+        .unwrap()
+}
+
+/// Rows written through the model, so each column holds the text its type
+/// is stored as.
+async fn events() -> Database {
+    let db = memory_database(
+        "CREATE TABLE ordering_events(id INTEGER PRIMARY KEY, on_day DATE NOT NULL, \
+             at_local DATETIME NOT NULL, at_utc TIMESTAMP NOT NULL)",
+    )
+    .await;
+    let now = Utc::now();
+    let event = |id, at: NaiveDateTime| Event {
+        id,
+        on_day: at.date(),
+        at_local: at,
+        at_utc: at.and_utc(),
+    };
+    let rows = vec![
+        event(1, moment(2024, 3, 9, 0)),
+        event(2, moment(2024, 3, 9, 23)),
+        event(3, moment(2024, 3, 10, 0)),
+        event(4, moment(2023, 12, 31, 23)),
+        event(5, (now - chrono::Duration::days(2)).naive_utc()),
+        event(6, (now + chrono::Duration::days(3)).naive_utc()),
+        event(7, now.naive_utc()),
+    ];
+    db.scope(Event::insert_all(rows)).await.unwrap();
+    db
+}
+
+#[tokio::test]
+async fn days_and_years_are_half_open_ranges_of_the_column_s_type() {
+    let db = events().await;
+    let ids = async |query: QueryBuilder<Event>| -> Vec<i64> {
+        query
+            .order_asc(Event::ID)
+            .get()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|event| event.id)
+            .collect()
+    };
+    let day = NaiveDate::from_ymd_opt(2024, 3, 9).unwrap();
+    for (what, query) in [
+        (
+            "DATE",
+            Event::query_with(&db).where_date(Event::ON_DAY, day),
+        ),
+        (
+            "DATETIME",
+            Event::query_with(&db).where_date(Event::AT_LOCAL, day),
+        ),
+        (
+            "TIMESTAMP",
+            Event::query_with(&db).where_date(Event::AT_UTC, day),
+        ),
+    ] {
+        assert_eq!(ids(query).await, [1, 2], "{what}");
+    }
+    for (what, query) in [
+        (
+            "DATE",
+            Event::query_with(&db).where_year(Event::ON_DAY, 2023),
+        ),
+        (
+            "DATETIME",
+            Event::query_with(&db).where_year(Event::AT_LOCAL, 2023),
+        ),
+        (
+            "TIMESTAMP",
+            Event::query_with(&db).where_year(Event::AT_UTC, 2023),
+        ),
+    ] {
+        assert_eq!(ids(query).await, [4], "{what}");
+    }
+    assert_eq!(
+        ids(Event::query_with(&db).where_year(Event::AT_UTC, 2024)).await,
+        [1, 2, 3]
+    );
+
+    // Event 7 was written today, unless midnight passed since.
+    let written_on = db.scope(Event::find(7)).await.unwrap().unwrap().on_day;
+    if written_on == Utc::now().date_naive() {
+        assert_eq!(
+            ids(Event::query_with(&db).where_today(Event::AT_UTC)).await,
+            [7]
+        );
+        assert_eq!(
+            ids(Event::query_with(&db).where_today(Event::ON_DAY)).await,
+            [7]
+        );
+    } else {
+        eprintln!("skipped where_today(): midnight passed while the test ran");
+    }
+    assert_eq!(
+        ids(Event::query_with(&db).where_future(Event::AT_UTC)).await,
+        [6]
+    );
+    assert_eq!(
+        ids(Event::query_with(&db).where_future(Event::AT_LOCAL)).await,
+        [6]
+    );
+    assert_eq!(
+        ids(Event::query_with(&db).where_past(Event::AT_UTC)).await,
+        [1, 2, 3, 4, 5, 7]
+    );
+    assert_eq!(
+        ids(Event::query_with(&db).where_past(Event::ON_DAY)).await,
+        [1, 2, 3, 4, 5]
+    );
+
+    let out_of_range = Event::query_with(&db)
+        .where_date(Event::ON_DAY, NaiveDate::MAX)
+        .get()
+        .await;
+    assert!(out_of_range.is_err());
+    assert!(
+        Event::query_with(&db)
+            .where_year(Event::ON_DAY, i32::MAX)
+            .get()
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn the_last_year_matches_and_a_column_holding_no_date_is_refused() {
+    let db = memory_database(
+        "CREATE TABLE ordering_events(id INTEGER PRIMARY KEY, on_day DATE NOT NULL, \
+             at_local DATETIME NOT NULL, at_utc TIMESTAMP NOT NULL)",
+    )
+    .await;
+    let last = moment(9999, 12, 31, 23);
+    let event = Event {
+        id: 1,
+        on_day: last.date(),
+        at_local: last,
+        at_utc: last.and_utc(),
+    };
+    db.scope(Event::insert_all(vec![event])).await.unwrap();
+    // The range past 9999 ends at its last moment: written as `+10000`, its
+    // end would sort before every date SQLite stores.
+    for query in [
+        Event::query_with(&db).where_year(Event::ON_DAY, 9999),
+        Event::query_with(&db).where_year(Event::AT_LOCAL, 9999),
+        Event::query_with(&db).where_year(Event::AT_UTC, 9999),
+        Event::query_with(&db).where_date(Event::AT_UTC, last.date()),
+    ] {
+        assert_eq!(query.count().await.unwrap(), 1);
+    }
+
+    let error = Event::query_with(&db)
+        .where_date(Event::ID, last.date())
+        .get()
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("date or timestamp column"),
+        "{error}"
+    );
+    let error = Event::query_with(&db)
+        .where_past("ordering_tags.seen_at")
+        .get()
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("join()"), "{error}");
+}

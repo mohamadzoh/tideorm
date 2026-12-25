@@ -130,6 +130,13 @@ impl ValidationBuilder {
         self
     }
 
+    /// Append a rule allowing a `Decimal` at most `places` decimal places.
+    #[must_use]
+    pub fn decimal_places(mut self, places: usize) -> Self {
+        self.rules.push(ValidationRule::DecimalPlaces(places));
+        self
+    }
+
     /// Append a UUID-shape rule.
     #[must_use]
     pub fn uuid(mut self) -> Self {

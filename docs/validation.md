@@ -49,6 +49,7 @@ fn check() {
 | `min_length = n`, `max_length = n`, `length = n` | the length in characters, not bytes | text |
 | `min = n`, `max = n` | the lower or upper bound, inclusive | numbers, `Decimal`, numeric text |
 | `range(min, max)` | both bounds, inclusive | numbers, `Decimal`, numeric text |
+| `decimal_places = n` | at most `n` decimal places, so a column of that scale stores the value as given instead of rounding it (`10.005` fails `decimal_places = 2`); trailing zeros do not count | `Decimal`, decimal text |
 | `regex = "pattern"` | the text matches the pattern | text |
 | `custom = "function"` or `custom = function` | your own function, see [Custom Rules](#custom-rules) | any field |
 
@@ -173,7 +174,7 @@ fn check_username(username: &str) {
 }
 ```
 
-The builder has a method per rule: `required`, `email`, `url`, `min_length`, `max_length`, `length`, `min`, `max`, `range`, `regex`, `alpha`, `alphanumeric`, `numeric`, `uuid`, plus `in_list(values)` and `not_in(values)` for allow and deny lists. `min`, `max` and `range` keep their bounds as written, so `min(18)` compares an integer exactly and a `"0.10"` bound compares a `Decimal` without rounding.
+The builder has a method per rule: `required`, `email`, `url`, `min_length`, `max_length`, `length`, `min`, `max`, `range`, `regex`, `alpha`, `alphanumeric`, `numeric`, `uuid`, `decimal_places`, plus `in_list(values)` and `not_in(values)` for allow and deny lists. `min`, `max` and `range` keep their bounds as written, so `min(18)` compares an integer exactly and a `"0.10"` bound compares a `Decimal` without rounding.
 
 `Validator::validate_rule(&value, &rule, field)` checks one value against one rule and returns the failure message, or `None`. `rule.validate(&value)` does the same with a `Result<(), String>`, and `rule.message(field)` gives the rule's default message. `Validator::is_valid_email(text)` and `Validator::is_valid_url(text)` are the checks behind `email` and `url`.
 

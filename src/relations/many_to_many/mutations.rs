@@ -77,6 +77,8 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
         self.parent_key("HasManyThrough::attach_many")?;
         let ids = linkable_ids(related_ids, "HasManyThrough::attach_many")?;
         let db = self.state.source.database()?;
+        // Checked before the transaction of its own makes the writes look enclosed.
+        crate::model::ensure_in_transaction::<Pivot>(&db.__get_connection()?, "attach_many")?;
         db.atomically(self.attach_ids(&db, ids)).await
     }
 
@@ -205,6 +207,7 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
         )?;
         let wanted = linkable_ids(related_ids, "HasManyThrough::sync")?;
         let db = self.state.source.database()?;
+        crate::model::ensure_in_transaction::<Pivot>(&db.__get_connection()?, "sync")?;
         db.atomically(async {
             let mut unwanted = where_key(self.state.source.query::<Pivot>(), self.foreign_key, pk);
             if !wanted.is_empty() {
@@ -284,6 +287,7 @@ async fn insert_pivot_pairs<Pivot: Model>(
     parent_pk: &Value,
     related_ids: &[Value],
 ) -> Result<()> {
+    crate::model::ensure_in_transaction::<Pivot>(&db.__get_connection()?, "attach")?;
     for chunk in related_ids.chunks(PIVOT_ROWS_PER_STATEMENT) {
         let rows = insert_pivot_rows::<Pivot>(db, foreign_key, related_key, parent_pk, chunk);
         let written = match rows.await? {

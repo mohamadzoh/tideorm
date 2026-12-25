@@ -7,6 +7,7 @@ fn model_local_scope_methods_chain_on_query_builder() {
         .active()
         .verified()
         .role("admin")
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert_eq!(
@@ -24,6 +25,7 @@ fn scope_parameters_may_be_mut_and_name_the_model_as_self() {
     let sql = ScopedQueryTestUser::query()
         .same_role_as(&other)
         .at_most(0)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
 
     assert!(sql.contains("\"role\" = 'editor'"), "{sql}");

@@ -75,9 +75,11 @@ impl Schema {
     {
         let mut builder = TableBuilder::new(name, self.database_type);
         build(&mut builder);
+        // Before the table: MySQL's DDL would keep it after a refused index.
+        let indexes = builder.build_indexes(if_not_exists)?;
         self.execute(&builder.build_create(if_not_exists)).await?;
 
-        for (index, index_sql) in builder.build_indexes(if_not_exists) {
+        for (index, index_sql) in indexes {
             // MySQL has no `CREATE INDEX IF NOT EXISTS`, so a re-run, after a
             // migration its non-transactional DDL left half applied, asks the
             // catalog instead of failing on the index it already made.

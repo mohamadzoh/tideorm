@@ -13,6 +13,8 @@
 #[path = "sqlite_regressions/fixtures.rs"]
 mod fixtures;
 
+#[path = "sqlite_regressions/assertions.rs"]
+mod assertions;
 #[cfg(feature = "attachments")]
 #[path = "sqlite_regressions/attachments.rs"]
 mod attachments;
@@ -34,6 +36,8 @@ mod encryption;
 #[cfg(feature = "entity-manager")]
 #[path = "sqlite_regressions/entity_manager.rs"]
 mod entity_manager;
+#[path = "sqlite_regressions/fill.rs"]
+mod fill;
 #[cfg(feature = "fulltext")]
 #[path = "sqlite_regressions/fulltext.rs"]
 mod fulltext;

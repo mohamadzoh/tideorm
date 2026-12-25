@@ -13,12 +13,11 @@ const MIGRATION_LOCK_KEY: i64 = 0x0054_4944_454F_524D;
 #[cfg(feature = "mysql")]
 const MIGRATION_LOCK_NAME: &str = "tideorm_migrations";
 
-/// How long a migrator waits for the MySQL/MariaDB named lock, in seconds.
-///
-/// `GET_LOCK` requires a timeout, unlike the PostgreSQL advisory lock which
-/// simply waits. It is generous on purpose: the wait covers however long the
-/// migrator that holds the lock takes to finish its own migrations.
-#[cfg(feature = "mysql")]
+/// How long a migrator waits for the MySQL/MariaDB named lock or the
+/// PostgreSQL advisory lock, in seconds. It is generous on purpose: the wait
+/// covers however long the migrator that holds the lock takes to finish its
+/// own migrations.
+#[cfg(any(feature = "mysql", feature = "postgres"))]
 const MIGRATION_LOCK_TIMEOUT_SECONDS: i64 = 300;
 
 /// Which lock: also the index of its slot in a transaction's record.
@@ -172,9 +171,34 @@ impl LedgerLock {
                 release: ("ROLLBACK", None),
             });
         }
-        session
-            .fetch_rows("SELECT pg_advisory_lock($1)", vec![key.clone()])
-            .await?;
+        // Polled, not waited for: a statement blocked in `pg_advisory_lock`
+        // holds a snapshot, which a `CREATE INDEX CONCURRENTLY` in the
+        // holder's non-transactional migration waits for, a deadlock.
+        let started = std::time::Instant::now();
+        loop {
+            let rows = session
+                .fetch_rows("SELECT pg_try_advisory_lock($1)", vec![key.clone()])
+                .await?;
+            let held = match rows.first() {
+                Some(row) => row
+                    .try_get_by_index::<bool>(0)
+                    .map_err(crate::internal::translate_error)?,
+                None => false,
+            };
+            if held {
+                break;
+            }
+            if started.elapsed().as_secs() >= MIGRATION_LOCK_TIMEOUT_SECONDS as u64 {
+                return Err(Error::transaction(format!(
+                    "Timed out after {MIGRATION_LOCK_TIMEOUT_SECONDS}s waiting for the {} lock; another ledger operation is still running",
+                    match kind {
+                        LockKind::Migration => "migration",
+                        LockKind::Seed => "seed",
+                    },
+                )));
+            }
+            crate::internal::driver::__rt::sleep(std::time::Duration::from_millis(250)).await;
+        }
         Ok(Self::Session {
             session,
             release: ("SELECT pg_advisory_unlock($1)", Some(key)),
@@ -263,7 +287,7 @@ fn mysql_lock_name(kind: LockKind, database: Option<&str>) -> String {
     format!("{}:{}", kind.name(), &digest.hex()[..40])
 }
 
-/// Poll a nonblocking OS lock with a runtime-independent timer. Cancelling
+/// Poll a nonblocking OS lock on a timer. Cancelling
 /// this future drops the file immediately; no worker remains blocked on it.
 #[cfg(feature = "sqlite")]
 async fn sqlite_file_lock(path: std::path::PathBuf) -> Result<std::fs::File> {
@@ -278,7 +302,7 @@ async fn sqlite_file_lock(path: std::path::PathBuf) -> Result<std::fs::File> {
         match file.try_lock() {
             Ok(()) => return Ok(file),
             Err(std::fs::TryLockError::WouldBlock) => {
-                async_io::Timer::after(std::time::Duration::from_millis(25)).await;
+                crate::internal::driver::__rt::sleep(std::time::Duration::from_millis(25)).await;
             }
             Err(error) => {
                 return Err(Error::transaction(format!("acquire ledger lock: {error}")));

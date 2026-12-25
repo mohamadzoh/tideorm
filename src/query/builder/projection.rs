@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl<M: Model> QueryBuilder<M> {
+impl<'a> QueryView<'a> {
     /// Each named result column of the projection, with the table and column
     /// it is read from: its alias when it has one, otherwise the column's own
     /// name.
@@ -23,13 +23,16 @@ impl<M: Model> QueryBuilder<M> {
         typed
             .chain(raw)
             .flat_map(|entry| {
-                Self::named_projection_output(entry)
+                self.named_projection_output(entry)
                     .into_iter()
                     .chain(self.joined_wildcard_outputs(entry))
             })
             .chain(subqueries)
             .chain(self.clauses.window_functions.iter().map(|window| {
-                let source = window.function.value_column().and_then(Self::column_source);
+                let source = window
+                    .function
+                    .value_column()
+                    .and_then(|column| self.column_source(column));
                 (window.alias.clone(), source)
             }))
             .collect()
@@ -37,10 +40,10 @@ impl<M: Model> QueryBuilder<M> {
 
     /// The table and column a plain column reference reads, the model's table
     /// when it is unqualified; `None` for an expression.
-    pub(super) fn column_source(reference: &str) -> Option<(String, String)> {
-        let (table, column) = Self::simple_column_reference(reference)?;
+    pub(super) fn column_source(&self, reference: &str) -> Option<(String, String)> {
+        let (table, column) = self.simple_column_reference(reference)?;
         let table = if table.is_empty() {
-            M::table_name()
+            self.model.table_name()
         } else {
             table
         };
@@ -48,17 +51,18 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     pub(super) fn named_projection_output(
+        &self,
         entry: &str,
     ) -> Option<(String, Option<(String, String)>)> {
         let entry = entry.trim();
         let (expression, alias) = Self::split_alias(entry);
-        let source = Self::column_source(expression);
+        let source = self.column_source(expression);
         let name = match alias {
             Some(alias) => alias.trim_matches(|c| c == '"' || c == '`').to_string(),
             None => {
                 let (table, column) = source.as_ref()?;
-                match table == M::table_name() {
-                    true => M::canonical_column_name(column).unwrap_or(column),
+                match table == self.model.table_name() {
+                    true => self.model.canonical_column_name(column).unwrap_or(column),
                     false => column,
                 }
                 .to_string()
@@ -102,7 +106,7 @@ impl<M: Model> QueryBuilder<M> {
         join: &crate::query::JoinClause,
     ) -> &'static [&'static str] {
         if self.is_model_table_qualifier(join.qualifier()) {
-            M::column_names()
+            self.model.column_names()
         } else {
             let (schema, table) = schema_and_table(&join.table);
             crate::sync::registered_column_names(schema, table)
@@ -114,7 +118,7 @@ impl<M: Model> QueryBuilder<M> {
     pub(in crate::query) fn join_named(
         &self,
         qualifier: &str,
-    ) -> Option<&crate::query::JoinClause> {
+    ) -> Option<&'a crate::query::JoinClause> {
         self.clauses.joins.iter().find(|join| {
             join.qualifier() == qualifier || (join.alias.is_none() && join.table == qualifier)
         })
@@ -127,7 +131,8 @@ impl<M: Model> QueryBuilder<M> {
             || self.projection_outputs().iter().any(|(name, source)| {
                 name == primary_key
                     && source.as_ref().is_some_and(|(table, column)| {
-                        table == M::table_name() && M::column_named(column) == primary_key
+                        table == self.model.table_name()
+                            && self.model.column_named(column) == primary_key
                     })
             });
         if original {
@@ -135,7 +140,7 @@ impl<M: Model> QueryBuilder<M> {
         } else {
             Err(Error::query(format!(
                 "chunk() requires the original primary key '{}.{}' in its projection; use get() for a projection that replaces it",
-                M::table_name(),
+                self.model.table_name(),
                 primary_key
             )))
         }
@@ -144,10 +149,11 @@ impl<M: Model> QueryBuilder<M> {
     /// Whether a qualifier names this model's table, including a self-join
     /// alias. Keep explicit schemas distinct from a same-named table elsewhere.
     pub(in crate::query) fn is_model_table_qualifier(&self, qualifier: &str) -> bool {
-        M::owns_table_reference(qualifier)
+        self.model.owns_table_reference(qualifier)
             || self.clauses.joins.iter().any(|join| {
                 join.qualifier() == qualifier
-                    && schema_and_table(&join.table) == (M::schema_name(), M::table_name())
+                    && schema_and_table(&join.table)
+                        == (self.model.schema_name(), self.model.table_name())
             })
     }
 
@@ -158,7 +164,7 @@ impl<M: Model> QueryBuilder<M> {
         column: &str,
     ) -> Option<crate::model::EncryptedColumn> {
         if self.is_model_table_qualifier(table) {
-            return crate::model::__encrypted_column::<M>(column);
+            return self.model.encrypted_column(column);
         }
         let join = self.join_named(table)?;
         let (schema, table) = schema_and_table(&join.table);
@@ -204,8 +210,8 @@ impl<M: Model> QueryBuilder<M> {
     /// the query is rejected by MySQL and MariaDB.
     pub(super) fn validate_projection_names(&self) -> std::result::Result<(), String> {
         let outputs = self.projection_outputs();
-        let model_columns =
-            (0..self.model_projection_count()).flat_map(|_| M::column_names().iter().copied());
+        let model_columns = (0..self.model_projection_count())
+            .flat_map(|_| self.model.column_names().iter().copied());
         let names: Vec<&str> = outputs
             .iter()
             .map(|(name, _)| name.as_str())
@@ -243,7 +249,7 @@ impl<M: Model> QueryBuilder<M> {
             .chain(self.raw_projection())
             .filter(|entry| {
                 let entry = entry.trim();
-                entry == "*" || entry.strip_suffix(".*") == Some(M::table_name())
+                entry == "*" || entry.strip_suffix(".*") == Some(self.model.table_name())
             })
             .count();
         usize::from(implicit) + wildcards
@@ -251,7 +257,7 @@ impl<M: Model> QueryBuilder<M> {
 
     pub(super) fn ensure_distinct_projection_is_comparable(&self) -> Result<()> {
         if self.model_projection_count() > 0 {
-            for &(_, column) in M::encrypted_fields() {
+            for &(_, column) in self.model.encrypted_fields() {
                 self.ensure_encrypted_column_is_comparable(column, "DISTINCT")?;
             }
         }
@@ -282,17 +288,13 @@ impl<M: Model> QueryBuilder<M> {
             .collect();
         if entries.is_empty() && self.clauses.subquery_select_expressions.is_empty() {
             // The default SELECT enumerates model columns in their declared order.
-            for column in M::column_names() {
-                projection
-                    .types
-                    .push(crate::internal::column_type_of::<M>(column));
-                projection
-                    .columns
-                    .push(crate::model::__encrypted_column::<M>(column));
+            for column in self.model.column_names() {
+                projection.types.push(self.model.column_type(column));
+                projection.columns.push(self.model.encrypted_column(column));
             }
         }
         for entry in entries {
-            match Self::named_projection_output(entry) {
+            match self.named_projection_output(entry) {
                 Some((name, Some(source)))
                     if db_sql::is_safe_identifier_segment(&source.0)
                         && db_sql::is_safe_identifier_segment(&source.1) =>
@@ -332,7 +334,7 @@ impl<M: Model> QueryBuilder<M> {
         // Include encrypted wildcard outputs even when their positions are unknown.
         projection.has_encrypted = projection.columns.iter().any(Option::is_some);
         if self.model_projection_count() > 0 {
-            projection.has_encrypted |= M::has_encrypted_fields();
+            projection.has_encrypted |= self.model.has_encrypted_fields();
         }
         for (name, source) in &outputs {
             projection.has_encrypted |= self
@@ -361,8 +363,8 @@ impl<M: Model> QueryBuilder<M> {
                 "a query of '{}' with a raw union arm reads its rows as {}.*, in the table's \
                  column order, which a typed arm does not follow; use raw arms only, typed arms \
                  only, or select() explicit columns in every arm",
-                M::table_name(),
-                M::table_name()
+                self.model.table_name(),
+                self.model.table_name()
             )));
         }
         let left = self.compound_projection();
@@ -418,10 +420,27 @@ impl<M: Model> QueryBuilder<M> {
             || self.raw_projection().next().is_some()
     }
 
+    /// The `select_raw()` expressions, without the `distinct()` marker that
+    /// shares their list.
+    pub(in crate::query) fn raw_projection(self) -> impl Iterator<Item = &'a String> {
+        self.clauses
+            .raw_select_expressions
+            .iter()
+            .filter(|expression| expression.as_str() != DISTINCT_SELECT_MARKER)
+    }
+
+    /// Whether [`distinct()`](QueryBuilder::distinct) was requested for this query.
+    pub(in crate::query) fn is_distinct(&self) -> bool {
+        self.clauses.is_distinct()
+    }
+}
+
+impl<M: Model> QueryBuilder<M> {
     /// This query without its ORDER BY, for a terminal that does not render
     /// one (`count()`, `exists()`), so an ordering it discards cannot fail it.
     pub(in crate::query) fn discarding_order(mut self) -> Self {
         self.clauses.order_by.clear();
+        self.clauses.order_terms.clear();
         self
     }
 
@@ -430,24 +449,10 @@ impl<M: Model> QueryBuilder<M> {
     /// that is never rendered does not have to meet. Any other query keeps its
     /// ORDER BY, so an unsafe one fails `count()` as it fails `get()`.
     pub(in crate::query) fn without_distinct_ordering(self) -> Self {
-        if self.is_distinct() {
+        if self.clauses.is_distinct() {
             self.discarding_order()
         } else {
             self
         }
-    }
-
-    /// The `select_raw()` expressions, without the `distinct()` marker that
-    /// shares their list.
-    pub(in crate::query) fn raw_projection(&self) -> impl Iterator<Item = &String> {
-        self.clauses
-            .raw_select_expressions
-            .iter()
-            .filter(|expression| expression.as_str() != DISTINCT_SELECT_MARKER)
-    }
-
-    /// Whether [`distinct()`](Self::distinct) was requested for this query.
-    pub(in crate::query) fn is_distinct(&self) -> bool {
-        self.clauses.is_distinct()
     }
 }

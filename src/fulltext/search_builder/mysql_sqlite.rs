@@ -62,7 +62,7 @@ impl<T: Model> FullTextSearchBuilder<T> {
         let rank_alias = Self::rank_alias();
         let mut sql = BoundSql::sql(format!(
             "SELECT {}, ",
-            crate::query::db_sql::model_columns_sql::<T>(MYSQL, None)
+            crate::query::db_sql::model_columns_sql(T::column_names(), MYSQL, None)
         ));
         sql.push(self.mysql_match())
             .push(format!(
@@ -156,7 +156,7 @@ impl<T: Model> FullTextSearchBuilder<T> {
     pub(super) fn build_sqlite_sql(&self) -> (String, Vec<Value>) {
         let mut sql = BoundSql::sql(format!(
             "SELECT {}",
-            crate::query::db_sql::model_columns_sql::<T>(SQLITE, Some("t"))
+            crate::query::db_sql::model_columns_sql(T::column_names(), SQLITE, Some("t"))
         ));
         sql.push(self.sqlite_from(self.sqlite_match_operand()))
             .push(self.sqlite_guarded_limit());
@@ -176,7 +176,7 @@ impl<T: Model> FullTextSearchBuilder<T> {
             .map(|_| format!("-bm25({})", quote_ident(SQLITE, &Self::sqlite_fts_table())));
         let mut sql = BoundSql::sql(format!(
             "SELECT {}, {} AS {}",
-            crate::query::db_sql::model_columns_sql::<T>(SQLITE, Some("t")),
+            crate::query::db_sql::model_columns_sql(T::column_names(), SQLITE, Some("t")),
             rank.as_deref().unwrap_or("0.0"),
             Self::rank_alias()
         ));

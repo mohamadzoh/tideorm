@@ -222,6 +222,33 @@ pub trait Model:
         })
     }
 
+    /// The rows these primary keys name, in the order of the first key naming
+    /// each, as [`Model::find`] reads them: one statement per 5,000 keys (250
+    /// composite ones), and a key that names no row, or a trashed one, is
+    /// left out.
+    ///
+    /// Run this example with the `sqlite` feature.
+    ///
+    /// ```
+    /// # #[cfg(feature = "sqlite")]
+    /// # {
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String }
+    /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
+    /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
+    /// # Database::execute("INSERT INTO users (id, name) VALUES (1, 'Ada'), (2, 'Grace'), (3, 'Edsger')").await?;
+    /// let users = User::find_many(vec![3, 9, 1]).await?;
+    /// let names: Vec<_> = users.iter().map(|user| user.name.as_str()).collect();
+    /// assert_eq!(names, ["Edsger", "Ada"]);
+    /// # Ok::<(), tideorm::Error>(())
+    /// # }).unwrap();
+    /// # }
+    /// ```
+    async fn find_many(ids: Vec<Self::PrimaryKey>) -> Result<Vec<Self>> {
+        super::shortcuts::find_many(ids).await
+    }
+
     /// Return whether a record with this primary key exists.
     ///
     /// Soft-delete-enabled models report trashed rows as not existing, matching
@@ -270,10 +297,11 @@ pub trait Model:
         if single_counter_key {
             return self.update().await;
         }
-        // The hooks run by what the write is, so a model with callbacks asks
-        // for the row first. The probe counts trashed rows: saving over one
-        // must update it, not insert into a conflict with it.
-        if self.__has_callbacks() {
+        // The hooks run by what the write is, and an append-only model refuses
+        // the probing `UPDATE`, so either asks for the row first. The probe
+        // counts trashed rows: saving over one must update it, not insert into
+        // a conflict with it.
+        if self.__has_callbacks() || Self::append_only() {
             return if super::exists_including_trashed::<Self>(&self.primary_key()).await? {
                 self.update().await
             } else {
@@ -326,11 +354,85 @@ pub trait Model:
         crud::reload(self).await
     }
 
+    /// Add `by` to `column` of this record's row, in one `UPDATE` that adds
+    /// to the value stored (so concurrent increments all count; a NULL stays
+    /// NULL), and return the row read back by a second statement, so it shows
+    /// later concurrent changes too. Keep the model returned: this one still
+    /// holds the old value, which its next `update()` would write back. A
+    /// managed `updated_at` is set too. No callback or validation runs, and a
+    /// trashed row is reached, as [`reload()`](Model::reload) reaches it; a
+    /// row that is gone is a not-found error, and a key column is refused.
+    ///
+    /// Run this example with the `sqlite` feature.
+    ///
+    /// ```
+    /// # #[cfg(feature = "sqlite")]
+    /// # {
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "posts")]
+    /// # struct Post { #[tideorm(primary_key, auto_increment)] id: i64, views: i64 }
+    /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
+    /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(Post,)>().sync(true).connect().await?;
+    /// let post = Post::create(Post { id: 0, views: 0 }).await?;
+    /// let post = post.increment(Post::VIEWS, 5).await?;
+    /// let post = post.decrement(Post::VIEWS, 2).await?;
+    /// assert_eq!(post.views, 3);
+    /// # Ok::<(), tideorm::Error>(())
+    /// # }).unwrap();
+    /// # }
+    /// ```
+    async fn increment(
+        &self,
+        column: impl crate::columns::IntoColumnName + Send + Sync,
+        by: impl Into<crate::DbValue> + Send,
+    ) -> Result<Self> {
+        super::shortcuts::step(self, &column, by.into(), false).await
+    }
+
+    /// Subtract `by` from `column` of this record's row, as
+    /// [`increment`](Model::increment) adds to it.
+    async fn decrement(
+        &self,
+        column: impl crate::columns::IntoColumnName + Send + Sync,
+        by: impl Into<crate::DbValue> + Send,
+    ) -> Result<Self> {
+        super::shortcuts::step(self, &column, by.into(), true).await
+    }
+
     /// Return whether this model should be treated as not yet persisted.
     ///
     /// `save()` uses this to decide between `INSERT` and `UPDATE`.
     fn is_new(&self) -> bool {
         crud::is_new(self)
+    }
+
+    /// A copy of this model to create as a new row: its auto-increment key
+    /// reset to `0`, its relations unloaded, a soft-deleted original's copy
+    /// live, every other field as it is.
+    /// `create()` or `save()` then inserts it, stamping fresh managed
+    /// timestamps. A key the model sets itself (a UUID, a natural or a
+    /// composite key) is copied: give the copy a new one before saving it.
+    ///
+    /// Run this example with the `sqlite` feature.
+    ///
+    /// ```
+    /// # #[cfg(feature = "sqlite")]
+    /// # {
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "posts")]
+    /// # struct Post { #[tideorm(primary_key, auto_increment)] id: i64, title: String }
+    /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
+    /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(Post,)>().sync(true).connect().await?;
+    /// let post = Post::create(Post { id: 0, title: "Draft".into() }).await?;
+    /// let copy = post.replicate().save().await?;
+    /// assert_ne!(copy.id, post.id);
+    /// assert_eq!(copy.title, "Draft");
+    /// # Ok::<(), tideorm::Error>(())
+    /// # }).unwrap();
+    /// # }
+    /// ```
+    fn replicate(&self) -> Self {
+        super::shortcuts::replicate(self)
     }
 
     /// Return the persisted field names whose values differ from the last snapshot

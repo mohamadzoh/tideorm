@@ -11,6 +11,7 @@ mod case;
 mod context;
 mod crate_name;
 mod entity_gen;
+mod fill;
 mod meta_support;
 mod model_trait;
 mod orm;
@@ -239,6 +240,19 @@ pub fn derive_from_query_result(input: TokenStream) -> TokenStream {
         orm::from_query_result::expand(&ast).unwrap_or_else(syn::Error::into_compile_error),
     )
     .into()
+}
+
+/// Writes an input struct into a model: each field into the model field of its
+/// name, so the model fields an input can set are the ones it declares.
+///
+/// Name the model with `#[fill(model = User)]` (repeat it for several). A
+/// `Sometimes` field writes only when it was sent; any other field writes
+/// through `Into`. A field takes `#[fill(skip)]` to write nothing, or
+/// `#[fill(to = model_field)]` to write another field. See `tideorm::Fill`.
+#[proc_macro_derive(Fill, attributes(fill))]
+pub fn derive_fill(input: TokenStream) -> TokenStream {
+    let ast = parse_macro_input!(input as DeriveInput);
+    crate_name::resolve(fill::expand(&ast).unwrap_or_else(syn::Error::into_compile_error)).into()
 }
 
 #[doc = include_str!("../docs/derive_value_type.md")]

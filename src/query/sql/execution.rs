@@ -5,13 +5,19 @@ use std::future::Future;
 use crate::logging::EngineLog;
 
 mod chunks;
+mod counted;
 mod deletes;
+mod find_or_create;
 mod hash_helpers;
 mod mutation_safety;
 mod reads;
+mod rows;
 mod shaped_reads;
 
 pub use chunks::{Chunks, CursorPage};
+pub use counted::{CountingQuery, RelatedCounts};
+pub use find_or_create::FoundOrCreated;
+pub use rows::{RowStream, SimplePage};
 pub use shaped_reads::Paginated;
 
 use hash_helpers::{hash_or_group, hash_where_condition};
@@ -110,202 +116,6 @@ impl<M: Model> QueryBuilder<M> {
         self
     }
 
-    /// Validate the builder and reject conditions that cannot be rendered.
-    ///
-    /// `ensure_query_is_valid` only checks fragment syntax. A condition whose
-    /// operator and value do not pair up renders to nothing at all, so it is
-    /// rejected here instead of being silently dropped from the WHERE clause.
-    pub(crate) fn ensure_query_is_executable(&self) -> Result<()> {
-        self.ensure_query_is_valid()?;
-        // TiDB parses `SKIP LOCKED` and ignores it, so every worker would get the same rows.
-        if self.clauses.lock_behavior == Some(crate::orm::sql_builder::LockBehavior::SkipLocked)
-            && self.current_db().ok().and_then(|db| db.server())
-                == Some(crate::config::DatabaseServer::TiDb)
-        {
-            return Err(Error::query(
-                "skip_locked(): TiDB has no SKIP LOCKED and would return the rows other transactions hold",
-            ));
-        }
-        self.ensure_conditions_are_representable()?;
-        self.ensure_query_follows_rules()
-    }
-
-    /// Mix the identity of the connection this query runs on into the cache key.
-    ///
-    /// Without this, `query_with(&tenant_a).cache()` and `query_with(&tenant_b)`
-    /// hash identically and one tenant's rows get served to the other, and so
-    /// would a query cached before `Database::set_global()` switched databases.
-    /// What is mixed in is the identity the pool was given when it opened,
-    /// never its address: an allocator reuses an address as soon as the
-    /// connection at it is dropped, so tenant A's closed connection and tenant
-    /// B's freshly opened one can hash the same and B would be served A's rows
-    /// for the rest of the TTL.
-    fn hash_database_identity<H: std::hash::Hasher>(&self, hasher: &mut H) {
-        use std::hash::Hash;
-
-        let database = match self.current_db() {
-            Ok(database) => database,
-            Err(_) => {
-                "tideorm::no-connection".hash(hasher);
-                return;
-            }
-        };
-
-        match database.current_inner() {
-            Ok(connection) => connection.connection().identity().hash(hasher),
-            // A transaction handle carries no pooled identity of its own; keep it
-            // out of the ambient-connection keyspace rather than sharing it.
-            Err(_) => "tideorm::unresolved-connection".hash(hasher),
-        }
-    }
-
-    /// True when this query will execute inside a transaction scope.
-    ///
-    /// The handle the query will actually use is inspected, so an explicitly
-    /// attached transaction (`query_with(&tx)`) is recognised as well as the
-    /// ambient override that `Database::transaction` installs.
-    fn runs_in_transaction(&self) -> bool {
-        let Ok(database) = self.current_db() else {
-            return false;
-        };
-
-        matches!(
-            database.__get_connection(),
-            Ok(crate::database::ConnectionRef::Transaction(..))
-        )
-    }
-
-    /// Every table this query reads, used to tag its cache entry.
-    ///
-    /// A cached payload has to be dropped when *any* of its source tables is
-    /// written, not just the model's own table, so the model's table and every
-    /// joined table and composed operands retain structured source metadata.
-    /// Raw SQL operands additionally use conservative lexical table extraction.
-    pub(crate) fn cache_tables(&self) -> Vec<String> {
-        // The first tag is the declared table name verbatim: every write
-        // invalidates with `M::table_name()`, so that tag has to match it
-        // character for character. Everything after it is a name read off a join
-        // or a rendered operand and is normalized to a bare identifier.
-        let mut tables = vec![M::table_name().to_string()];
-        for table in &self.clauses.dependencies {
-            if !tables.contains(table) {
-                tables.push(table.clone());
-            }
-        }
-        push_table_tag(&mut tables, M::table_name());
-
-        for join in &self.clauses.joins {
-            push_table_tag(&mut tables, &join.table);
-        }
-
-        // An embedded query's tables are among the dependencies already.
-        for union in &self.clauses.unions {
-            if let Operand::Sql { sql, .. } = &union.operand {
-                collect_tables_from_sql(sql, &mut tables);
-            }
-        }
-
-        for cte in &self.clauses.ctes {
-            collect_tables_from_sql(&cte.query_sql, &mut tables);
-        }
-
-        // Raw SQL in the projection, HAVING and ORDER BY can read other
-        // tables through subqueries of its own.
-        for expression in &self.clauses.raw_select_expressions {
-            collect_tables_from_sql(expression, &mut tables);
-        }
-        for having in &self.clauses.having_conditions {
-            if let HavingClause::Raw { sql, .. } = having {
-                collect_tables_from_sql(sql, &mut tables);
-            }
-        }
-        for (column, _) in &self.clauses.order_by {
-            if let Some(expression) = builder::raw_order_by_expression(column) {
-                collect_tables_from_sql(expression, &mut tables);
-            }
-        }
-
-        for condition in self.all_conditions() {
-            collect_condition_tables(condition, &mut tables);
-        }
-
-        tables
-    }
-
-    fn generate_cache_key(&self) -> String {
-        use std::hash::Hash;
-
-        let mut hasher = crate::cache::KeyDigest::new();
-        self.hash_database_identity(&mut hasher);
-        // A caller-supplied key tells apart reads the query's shape alone would
-        // let share an entry; it never stands in for that shape, or `first()`,
-        // `find(id)`, each page of `paginate()` and a relation load on the
-        // builder would all be served one another's rows.
-        self.clauses.cache_key.hash(&mut hasher);
-        self.hash_query_shape(&mut hasher);
-
-        crate::cache::QueryCache::global().key_for(M::table_name(), &hasher.hex())
-    }
-
-    /// Hash what the query reads, with every value it binds: two queries
-    /// differing only in a bound value render the same SQL, so the values
-    /// are hashed with it, embedded queries' included.
-    pub(in crate::query) fn hash_query_shape<H: std::hash::Hasher>(&self, hasher: &mut H) {
-        use std::hash::Hash;
-
-        // Two models can read one table (a full model and a narrower one), and
-        // two schemas can hold tables of one name.
-        std::any::type_name::<M>().hash(hasher);
-        M::schema_name().hash(hasher);
-        M::table_name().hash(hasher);
-        self.self_join_depth.hash(hasher);
-
-        for condition in &self.clauses.conditions {
-            hash_where_condition(condition, hasher);
-        }
-
-        for group in &self.clauses.or_groups {
-            hash_or_group(group, hasher);
-        }
-
-        self.clauses.order_by.hash(hasher);
-        self.clauses.limit_value.hash(hasher);
-        self.clauses.offset_value.hash(hasher);
-        self.clauses.include_trashed.hash(hasher);
-        self.clauses.only_trashed.hash(hasher);
-        self.clauses.select_columns.hash(hasher);
-        self.clauses.raw_select_expressions.hash(hasher);
-
-        for subquery in &self.clauses.subquery_select_expressions {
-            subquery.query.hash_shape(hasher);
-            subquery.alias.hash(hasher);
-        }
-
-        self.clauses.joins.hash(hasher);
-        self.clauses.group_by.hash(hasher);
-
-        for having in &self.clauses.having_conditions {
-            having.hash_into(hasher);
-        }
-
-        for union in &self.clauses.unions {
-            union.operand.hash_into(hasher);
-            union.union_type.hash(hasher);
-        }
-
-        for cte in &self.clauses.ctes {
-            cte.name.hash(hasher);
-            cte.query_sql.hash(hasher);
-            if let Some(query) = &cte.query {
-                query.hash_shape(hasher);
-            }
-            cte.recursive.hash(hasher);
-            cte.columns.hash(hasher);
-        }
-
-        self.clauses.window_functions.hash(hasher);
-    }
-
     /// Run the write `future` to this model's table on `db`, then drop the
     /// cached reads and dirty-tracking snapshots it made stale, recorded in
     /// the transaction it ran in, which replays or restores them as it ends.
@@ -363,9 +173,9 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn get_json(self) -> Result<Vec<serde_json::Value>> {
-        self.ensure_query_is_executable()?;
-        self.ensure_row_limit()?;
-        let (sql, params) = self.build_select_sql_with_params()?;
+        self.view().ensure_query_is_executable()?;
+        self.view().ensure_row_limit()?;
+        let (sql, params) = self.view().build_select_sql_with_params()?;
         self.fetch_json(&sql, params).await
     }
 }
@@ -528,3 +338,204 @@ fn collect_condition_tables(condition: &WhereCondition, tables: &mut Vec<String>
 #[cfg(test)]
 #[path = "../../../tests/unit/query_execution_tests.rs"]
 mod tests;
+
+impl<'a> QueryView<'a> {
+    /// Validate the builder and reject conditions that cannot be rendered.
+    ///
+    /// `ensure_query_is_valid` only checks fragment syntax. A condition whose
+    /// operator and value do not pair up renders to nothing at all, so it is
+    /// rejected here instead of being silently dropped from the WHERE clause.
+    pub(crate) fn ensure_query_is_executable(&self) -> Result<()> {
+        self.ensure_query_is_valid()?;
+        // TiDB parses `SKIP LOCKED` and ignores it, so every worker would get the same rows.
+        if self.clauses.lock_behavior == Some(crate::orm::sql_builder::LockBehavior::SkipLocked)
+            && self.current_db().ok().and_then(|db| db.server())
+                == Some(crate::config::DatabaseServer::TiDb)
+        {
+            return Err(Error::query(
+                "skip_locked(): TiDB has no SKIP LOCKED and would return the rows other transactions hold",
+            ));
+        }
+        self.ensure_conditions_are_representable()?;
+        self.ensure_query_follows_rules()
+    }
+
+    /// Mix the identity of the connection this query runs on into the cache key.
+    ///
+    /// Without this, `query_with(&tenant_a).cache()` and `query_with(&tenant_b)`
+    /// hash identically and one tenant's rows get served to the other, and so
+    /// would a query cached before `Database::set_global()` switched databases.
+    /// What is mixed in is the identity the pool was given when it opened,
+    /// never its address: an allocator reuses an address as soon as the
+    /// connection at it is dropped, so tenant A's closed connection and tenant
+    /// B's freshly opened one can hash the same and B would be served A's rows
+    /// for the rest of the TTL.
+    fn hash_database_identity<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        use std::hash::Hash;
+
+        let database = match self.current_db() {
+            Ok(database) => database,
+            Err(_) => {
+                "tideorm::no-connection".hash(hasher);
+                return;
+            }
+        };
+
+        match database.current_inner() {
+            Ok(connection) => connection.connection().identity().hash(hasher),
+            // A transaction handle carries no pooled identity of its own; keep it
+            // out of the ambient-connection keyspace rather than sharing it.
+            Err(_) => "tideorm::unresolved-connection".hash(hasher),
+        }
+    }
+
+    /// True when this query will execute inside a transaction scope.
+    ///
+    /// The handle the query will actually use is inspected, so an explicitly
+    /// attached transaction (`query_with(&tx)`) is recognised as well as the
+    /// ambient override that `Database::transaction` installs.
+    fn runs_in_transaction(&self) -> bool {
+        let Ok(database) = self.current_db() else {
+            return false;
+        };
+
+        matches!(
+            database.__get_connection(),
+            Ok(crate::database::ConnectionRef::Transaction(..))
+        )
+    }
+
+    /// Every table this query reads, used to tag its cache entry.
+    ///
+    /// A cached payload has to be dropped when *any* of its source tables is
+    /// written, not just the model's own table, so the model's table and every
+    /// joined table and composed operands retain structured source metadata.
+    /// Raw SQL operands additionally use conservative lexical table extraction.
+    pub(crate) fn cache_tables(&self) -> Vec<String> {
+        // The first tag is the declared table name verbatim: every write
+        // invalidates with `self.model.table_name()`, so that tag has to match it
+        // character for character. Everything after it is a name read off a join
+        // or a rendered operand and is normalized to a bare identifier.
+        let mut tables = vec![self.model.table_name().to_string()];
+        for table in &self.clauses.dependencies {
+            if !tables.contains(table) {
+                tables.push(table.clone());
+            }
+        }
+        push_table_tag(&mut tables, self.model.table_name());
+
+        for join in &self.clauses.joins {
+            push_table_tag(&mut tables, &join.table);
+        }
+
+        // An embedded query's tables are among the dependencies already.
+        for union in &self.clauses.unions {
+            if let Operand::Sql { sql, .. } = &union.operand {
+                collect_tables_from_sql(sql, &mut tables);
+            }
+        }
+
+        for cte in &self.clauses.ctes {
+            collect_tables_from_sql(&cte.query_sql, &mut tables);
+        }
+
+        // Raw SQL in the projection, HAVING and ORDER BY can read other
+        // tables through subqueries of its own.
+        for expression in &self.clauses.raw_select_expressions {
+            collect_tables_from_sql(expression, &mut tables);
+        }
+        for having in &self.clauses.having_conditions {
+            if let HavingClause::Raw { sql, .. } = having {
+                collect_tables_from_sql(sql, &mut tables);
+            }
+        }
+        for (column, _) in &self.clauses.order_by {
+            if let Some(expression) = builder::raw_order_by_expression(column) {
+                collect_tables_from_sql(expression, &mut tables);
+            }
+        }
+
+        for condition in self.all_conditions() {
+            collect_condition_tables(condition, &mut tables);
+        }
+
+        tables
+    }
+
+    fn generate_cache_key(&self) -> String {
+        use std::hash::Hash;
+
+        let mut hasher = crate::cache::KeyDigest::new();
+        self.hash_database_identity(&mut hasher);
+        // A caller-supplied key tells apart reads the query's shape alone would
+        // let share an entry; it never stands in for that shape, or `first()`,
+        // `find(id)`, each page of `paginate()` and a relation load on the
+        // builder would all be served one another's rows.
+        self.clauses.cache_key.hash(&mut hasher);
+        self.hash_query_shape(&mut hasher);
+
+        crate::cache::QueryCache::global().key_for(self.model.table_name(), &hasher.hex())
+    }
+
+    /// Hash what the query reads, with every value it binds: two queries
+    /// differing only in a bound value render the same SQL, so the values
+    /// are hashed with it, embedded queries' included.
+    pub(in crate::query) fn hash_query_shape<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        use std::hash::Hash;
+
+        // Two models can read one table (a full model and a narrower one), and
+        // two schemas can hold tables of one name.
+        self.model.type_name().hash(hasher);
+        self.model.schema_name().hash(hasher);
+        self.model.table_name().hash(hasher);
+        self.self_join_depth.hash(hasher);
+
+        for condition in &self.clauses.conditions {
+            hash_where_condition(condition, hasher);
+        }
+
+        for group in &self.clauses.or_groups {
+            hash_or_group(group, hasher);
+        }
+
+        self.clauses.order_by.hash(hasher);
+        for term in &self.clauses.order_terms {
+            term.hash_into(hasher);
+        }
+        self.clauses.limit_value.hash(hasher);
+        self.clauses.offset_value.hash(hasher);
+        self.clauses.include_trashed.hash(hasher);
+        self.clauses.only_trashed.hash(hasher);
+        self.clauses.select_columns.hash(hasher);
+        self.clauses.raw_select_expressions.hash(hasher);
+
+        for subquery in &self.clauses.subquery_select_expressions {
+            subquery.query.hash_shape(hasher);
+            subquery.alias.hash(hasher);
+        }
+
+        self.clauses.joins.hash(hasher);
+        self.clauses.group_by.hash(hasher);
+
+        for having in &self.clauses.having_conditions {
+            having.hash_into(hasher);
+        }
+
+        for union in &self.clauses.unions {
+            union.operand.hash_into(hasher);
+            union.union_type.hash(hasher);
+        }
+
+        for cte in &self.clauses.ctes {
+            cte.name.hash(hasher);
+            cte.query_sql.hash(hasher);
+            if let Some(query) = &cte.query {
+                query.hash_shape(hasher);
+            }
+            cte.recursive.hash(hasher);
+            cte.columns.hash(hasher);
+        }
+
+        self.clauses.window_functions.hash(hasher);
+    }
+}

@@ -5,6 +5,131 @@ All notable changes to TideORM will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-25
+
+Requires `tideorm-engine` 0.4, which requires `tideorm-driver` 0.3.
+
+### Added
+
+- `#[tideorm(append_only)]`: a model whose rows are only inserted. Its `update()`, `delete()`,
+  `increment()`/`decrement()`, a query's `delete()`, `update_all()` and an upsert with columns to
+  update return an error naming the table, before any `before_delete` hook runs; an `update()` of
+  a loaded model with nothing changed and `on_conflict(..).do_nothing()` still run, the latter as
+  an `ON CONFLICT DO NOTHING` that sends no `UPDATE`, so a table refusing updates takes it.
+- `#[tideorm(transaction_only)]`: a model whose rows are written only inside a transaction. An
+  insert, update or delete of them through TideORM (`create()`, `update()`, `delete()`,
+  `insert_all()`, upserts, `first_or_create()`, `increment()`, a query's `delete()` and
+  `update_all()`, pivot `attach()`/`attach_many()`/`sync()`) whose connection is not a
+  transaction's returns an error naming the table, so a write from a task spawned inside
+  `transaction(..)`, which runs on the global database, fails instead of committing on its own.
+- `#[validate(decimal_places = n)]` (and `ValidationRule::DecimalPlaces`,
+  `.decimal_places(n)`) refuses a `Decimal` or decimal text with more than `n` decimal places,
+  which a column of that scale would round without an error.
+- The generated `Debug` prints `<redacted>` for encrypted fields and hidden fields (other than the
+  soft-delete field), so `{:?}` of a model does not carry a secret into a log.
+- `aggregates_per_group(&[Aggregate])` reads one row per group with typed aggregates, so a grouped
+  total needs no `select_raw()`: each row holds the `group_by()` columns in the order they were
+  added, then the aggregates, read into a tuple, a struct (by position) or a `serde_json::Value`.
+  Values read as `aggregates()` reads them: a sum stays exact, and a group column, a `MIN` and a
+  `MAX` read as their column, a joined model's included. Filters, joins, the soft-delete scope,
+  `having()`, CTEs and the ordering apply, and `limit()` and `offset()` count groups. A query
+  without `group_by()`, or with a union, a window function or a row lock, fails, an encrypted
+  column is refused as a group column or an aggregate's input, and the project rules' `max_rows`
+  holds it as it holds `get_json()`. The error `sum()` and the other single-value aggregates
+  return for `group_by()` or `having()` now names it.
+- `after_commit(f)` runs `f` once the transaction the calling code's statements run in commits, at
+  its outermost level, and drops it when that transaction or the savepoint it was queued in rolls
+  back; outside a transaction it runs at once. A callback can call it, so an `after_create` hook sends its email only for a row
+  that stays.
+- `without_callbacks(future)` runs a future with every model's callbacks silenced, for seeders,
+  imports and repairs.
+- `first_or_create(model)` and `update_or_create(model, f)` return the row a query matches, or
+  create `model` with the query's `where_eq` values copied in, as a `FoundOrCreated<M>`. The
+  insert runs on a savepoint, so when a unique index refuses it because another caller created
+  the row first, the row is read and returned as found. A filter the created row might not match
+  (anything but `where_eq` on the model's own columns, a join, an OR group, `offset()`,
+  `skip_locked()`, `only_trashed()`) is refused, as each call could create another row.
+- `sole()` reads the one row a query matches, failing when it matches none or more than one.
+- `stream(size)` reads a query's rows one at a time, in batches as `chunks()` reads them, as a
+  `RowStream<M>` with `next()` that is also a `futures` `Stream`.
+- `simple_paginate(page, per_page)` reads a page without counting the rows, as a `SimplePage<M>`
+  whose `has_more` says whether another page follows.
+- `in_order_of(column, values)` keeps the rows holding one of the values, ordered as the list is.
+- `with_count::<R>(name, foreign_key, local_key, constrain)` reads each row with how many related
+  rows it has, as `Vec<(M, RelatedCounts)>`, and `order_by_related_count::<R>(..)` orders by
+  such a count; both count in a correlated subquery of the one statement.
+- `where_date`, `where_year`, `where_today`, `where_past` and `where_future` filter a date or
+  timestamp column by day, year or the current moment, as half-open ranges typed as the column.
+- `Model::find_many(ids)` reads the rows with those keys in the order given; `model.replicate()`
+  copies a model for creating as a new row; `model.increment(column, by)` and
+  `model.decrement(column, by)` move one column of the model's row in the database and read the
+  row back.
+- `load_relations(&mut models, relations)` eager-loads relations onto models already read, and
+  `load_missing` loads them only onto the models that do not hold them yet.
+- A `has_one` or `has_many` field takes `latest = "column"`, `oldest = "column"` and
+  `filter = "path::to::fn"`, which order and narrow its lazy reads and its eager load: a "latest
+  post" or "published posts" relation beside the plain one.
+- `#[derive(Fill)]` writes an input type's fields into a model's fields of the same name, and
+  `Sometimes<T>` tells a field the input left out from one it set, `null` included.
+- `tideorm::testing` has `assert_database_has`, `assert_database_missing`,
+  `assert_database_count`, `assert_model_exists`, `assert_model_missing` and
+  `assert_soft_deleted`, which panic with the table and the query's SQL (the model assertions
+  with the table and the key).
+- `Migration::transactional()`: a migration returning `false` runs outside a transaction, for
+  statements such as `CREATE INDEX CONCURRENTLY` or SQLite's `VACUUM`.
+- Partial indexes in migrations: `index_where(&columns, predicate)`,
+  `unique_index_where(..)` and their `_named_where` forms on `create_table`, and
+  `add_index_where`, `add_unique_index_where` and their `_named_where` forms on `alter_table`,
+  write `CREATE [UNIQUE] INDEX .. WHERE <predicate>` on PostgreSQL and SQLite, the predicate as
+  given. A generated name ends in `_partial`, so it never takes a full index's name. MySQL and
+  MariaDB have no partial indexes, so there such a migration fails before it runs anything.
+  The catalog's `IndexInfo` says whether an index is `partial`, and a partial unique index no
+  longer makes `ColumnInfo::unique` true.
+- The project rule `forbid_lazy_loading` refuses the reads a relation field makes on demand
+  (`load()`, `load_with()`, `exists()`, `count()`) of a relation `with()` can load, so a query per
+  row fails instead of running.
+- The project rule `forbid_implicit_column_renames` fails `cargo check` on a field whose derived
+  column is not its own name (`last4` reads `last_4`) until `#[tideorm(column = "..")]` names it.
+- `SimplePage::has_next_page()`, named as `Paginated` names it, and `RelatedCounts` serializes as
+  a map of each count's name to the count.
+
+### Changed
+
+- The scope names the new builder methods take (`sole`, `stream`, `in_order_of`, `with_count`,
+  `where_date`, `where_today`, `first_or_create`, and the others above) are reserved: a
+  `#[tideorm::scopes]` method of one of those names no longer compiles. Rename the scope.
+- The PostgreSQL migration and seed lock is polled with `pg_try_advisory_lock` and gives up after
+  300 seconds, as the MySQL one does, instead of waiting in `pg_advisory_lock`, whose blocked
+  statement a running `CREATE INDEX CONCURRENTLY` would wait for.
+- `transaction_retrying` takes `AsyncFnOnce(&Transaction) -> Result<T> + Clone` and runs a clone of
+  the closure per attempt, where it took an `AsyncFn` called by reference: a closure that moves in
+  a value that is not `Clone` no longer compiles (borrow the value instead), and state the closure
+  owns starts afresh on each attempt (share a counter through an `Arc`).
+- **Breaking:** the catalog's `IndexInfo` has a `partial` field, so a struct literal of it names one.
+- A query's checks and SQL rendering compile once, not once per model. In an application of 82
+  models the query builder's code in a debug build shrank by 80%, and the program by a quarter.
+
+### Removed
+
+- The async-std runtime: the `runtime-async-std` feature is gone, and with it the `async-std` and
+  `async-io` dependencies. TideORM runs on Tokio (`runtime-tokio`, on by default); dirty tracking
+  keeps its baselines per Tokio task.
+
+### Fixed
+
+- A PostgreSQL or MySQL URL with an IPv6 host (`postgres://user@[::1]:5432/db`) connects
+  (`tideorm-driver` 0.3).
+- `transaction_retrying` can run inside `tokio::spawn` (or a web handler) when its closure borrows
+  its input, as in `async |_tx| place_order(cart).await`: rustc could not prove the future of an
+  `AsyncFn` called by reference `Send`, so each attempt now runs a clone of the closure (see
+  Changed).
+- A `with()` or `load_relations` path of more than 32 hops is refused before it is walked, where
+  one read from a request could take time quadratic in its length.
+- `aggregates()` reads the `MIN` or `MAX` of an enum column whose variants store a `string_value`
+  as the variant, as `min()` and `max()` already did, and reads each cell of a row as its own
+  type: a `Decimal` beside a value read from text keeps every digit, where the whole row was read
+  again through floats.
+
 ## [0.19.0] - 2026-11-26
 
 ### Added

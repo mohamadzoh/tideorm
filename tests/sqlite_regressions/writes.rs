@@ -1,5 +1,8 @@
 //! Model writes: binary and JSON primary keys, nested saves, decimal ranges,
-//! upserts, batch inserts, and the NaN floats SQLite would store unreadably.
+//! upserts, batch inserts, and the NaN floats SQLite would store unreadably;
+//! the write shortcuts and deferred callback work in `shortcuts`,
+//! append-only models in `append_only`, and models written only inside a
+//! transaction in `transaction_only`.
 
 use crate::fixtures::{
     MoneyRow, Post, global_memory_database, memory_database, row_count, users_and_posts,
@@ -7,6 +10,13 @@ use crate::fixtures::{
 use rust_decimal::Decimal;
 use tideorm::model::{NestedSave, NestedSaveBuilder};
 use tideorm::prelude::*;
+
+#[path = "writes/append_only.rs"]
+mod append_only;
+#[path = "writes/shortcuts.rs"]
+mod shortcuts;
+#[path = "writes/transaction_only.rs"]
+mod transaction_only;
 
 #[tideorm::model(table = "audit_json_keys")]
 struct JsonKey {

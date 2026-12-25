@@ -1,4 +1,4 @@
-use super::QueryBuilder;
+use super::{QueryBuilder, QueryView};
 use crate::model::Model;
 
 // Executable examples emitted beside every generated predicate.
@@ -497,18 +497,6 @@ impl OrGroup {
     }
 }
 
-impl<M: Model> QueryBuilder<M> {
-    /// Every condition of the query: its own, then each OR group's, nested
-    /// ones included.
-    pub(crate) fn all_conditions(&self) -> Vec<&WhereCondition> {
-        let mut conditions: Vec<&WhereCondition> = self.clauses.conditions.iter().collect();
-        for group in &self.clauses.or_groups {
-            group.collect_conditions(&mut conditions);
-        }
-        conditions
-    }
-}
-
 /// A single where condition
 #[derive(Debug, Clone)]
 #[must_use = "a condition filters nothing until a query takes it"]
@@ -520,4 +508,16 @@ pub struct WhereCondition {
     pub operator: Operator,
     /// The operand.
     pub value: ConditionValue,
+}
+
+impl<'a> QueryView<'a> {
+    /// Every condition of the query: its own, then each OR group's, nested
+    /// ones included.
+    pub(crate) fn all_conditions(&self) -> Vec<&'a WhereCondition> {
+        let mut conditions: Vec<&WhereCondition> = self.clauses.conditions.iter().collect();
+        for group in &self.clauses.or_groups {
+            group.collect_conditions(&mut conditions);
+        }
+        conditions
+    }
 }

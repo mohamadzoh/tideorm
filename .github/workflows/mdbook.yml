@@ -56,11 +56,23 @@ jobs:
         run: |
           {
             cat API.md
-            for page in $(grep -o '([a-z-]*\.md)' docs/SUMMARY.md | tr -d '()'); do
+            for page in $(grep -o '([^)]*\.md)' docs/SUMMARY.md | tr -d '()'); do
               printf '\n\n'
               cat "docs/$page"
             done
           } > site/llms-full.txt
+      # Every page of the book, for search engines; docs/robots.txt points to it.
+      - name: Write sitemap.xml
+        run: |
+          {
+            echo '<?xml version="1.0" encoding="UTF-8"?>'
+            echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            echo '  <url><loc>https://tideorm.com/</loc></url>'
+            for page in $(grep -o '([^)]*\.md)' docs/SUMMARY.md | tr -d '()'); do
+              echo "  <url><loc>https://tideorm.com/${page%.md}.html</loc></url>"
+            done
+            echo '</urlset>'
+          } > site/sitemap.xml
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

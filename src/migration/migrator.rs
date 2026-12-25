@@ -110,7 +110,8 @@ impl Migrator {
     /// booting together apply each migration once instead of racing. On
     /// backends with transactional DDL the migration and its ledger row are
     /// committed together, so a statement failing halfway cannot leave an
-    /// applied change with no ledger row.
+    /// applied change with no ledger row, unless the migration opts out with
+    /// [`Migration::transactional`].
     ///
     /// A failing migration stops the run; the ones applied before it stay
     /// applied, and the [`MigrationFailure`] lists them.
@@ -441,8 +442,15 @@ pub(super) async fn run_migration(
 ) -> Result<()> {
     let db_type = db.backend();
     let foreign_keys_off = migration.foreign_keys_off();
+    let transactional = migration.transactional();
+    if !transactional && foreign_keys_off {
+        return Err(Error::configuration(format!(
+            "migration {} returns false from transactional() and true from foreign_keys_off(), which runs it in a transaction of its own: choose one",
+            migration.version()
+        )));
+    }
     let handle = db.clone();
-    in_ddl_scope(db, foreign_keys_off, async move {
+    in_ddl_scope(db, transactional, foreign_keys_off, async move {
         // `Schema` runs its statements on the scope's connection: the
         // transaction opened on `handle`, or `handle` itself where DDL is not
         // transactional.
@@ -471,15 +479,18 @@ pub(super) async fn run_migration(
 /// commit the DDL anyway. `Schema` and the ledger resolve their connection
 /// from the ambient scope, which is what puts them inside the transaction.
 ///
+/// A migration whose `transactional()` is false runs unwrapped everywhere.
+///
 /// With `foreign_keys_off` on SQLite, the transaction runs on a connection
 /// of its own with foreign key enforcement off, which SQLite only changes
 /// outside a transaction, and commits once no foreign key points nowhere.
 async fn in_ddl_scope(
     db: &Database,
+    transactional: bool,
     foreign_keys_off: bool,
     work: impl Future<Output = Result<()>> + Send + 'static,
 ) -> Result<()> {
-    if !supports_transactional_ddl(db.backend()) {
+    if !transactional || !supports_transactional_ddl(db.backend()) {
         return work.await;
     }
     #[cfg(feature = "sqlite")]

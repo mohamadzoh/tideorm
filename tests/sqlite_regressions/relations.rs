@@ -1,9 +1,13 @@
 //! Relation wrappers: their caches, many-to-many links changed in batches,
-//! polymorphic reads, the eager-load terminals and nested saves.
+//! polymorphic reads, the eager-load terminals and nested saves;
+//! shaped relations and eager loads onto models in hand in `shapes`.
 
 use crate::fixtures::{global_memory_database, memory_database};
 use tideorm::model::{NestedSave, NestedSaveBuilder};
 use tideorm::prelude::*;
+
+#[path = "relations/shapes.rs"]
+mod shapes;
 
 #[tideorm::model(table = "rel_authors")]
 struct Author {

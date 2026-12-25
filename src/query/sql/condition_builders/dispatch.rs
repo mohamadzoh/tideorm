@@ -1,6 +1,6 @@
 use super::*;
 
-impl<M: Model> QueryBuilder<M> {
+impl<'a> QueryView<'a> {
     pub(crate) fn build_condition_expression(
         &self,
         condition: &WhereCondition,
@@ -122,13 +122,18 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     pub(crate) fn build_soft_delete_expression(&self, db_type: DatabaseType) -> Option<SimpleExpr> {
-        match query_scope_for::<M>(self.clauses.include_trashed, self.clauses.only_trashed) {
+        match query_scope_for(
+            self.model.soft_delete_enabled(),
+            self.clauses.include_trashed,
+            self.clauses.only_trashed,
+        ) {
             SoftDeleteScope::Disabled | SoftDeleteScope::WithTrashed => None,
-            SoftDeleteScope::ActiveOnly => {
-                Some(self.column_expr(db_type, M::deleted_at_column()).is_null())
-            }
+            SoftDeleteScope::ActiveOnly => Some(
+                self.column_expr(db_type, self.model.deleted_at_column())
+                    .is_null(),
+            ),
             SoftDeleteScope::OnlyTrashed => Some(
-                self.column_expr(db_type, M::deleted_at_column())
+                self.column_expr(db_type, self.model.deleted_at_column())
                     .is_not_null(),
             ),
         }

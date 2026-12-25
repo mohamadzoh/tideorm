@@ -25,11 +25,12 @@ pub(crate) enum SoftDeleteScope {
     OnlyTrashed,
 }
 
-pub(crate) fn query_scope_for<M: Model>(
+pub(crate) fn query_scope_for(
+    soft_delete_enabled: bool,
     include_trashed: bool,
     only_trashed: bool,
 ) -> SoftDeleteScope {
-    if !M::soft_delete_enabled() {
+    if !soft_delete_enabled {
         SoftDeleteScope::Disabled
     } else if only_trashed {
         SoftDeleteScope::OnlyTrashed

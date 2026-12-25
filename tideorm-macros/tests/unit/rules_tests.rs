@@ -89,6 +89,16 @@ fn raw_sql_stays_forbidden_for_the_project_when_a_model_is_exempt() {
 }
 
 #[test]
+fn forbid_lazy_loading_is_a_query_rule_a_related_model_is_exempt_from() {
+    let text = "[rules]\nforbid_lazy_loading = true\n\n[rules.allow]\nComment = [\"forbid_lazy_loading\"]\n";
+    let post = rules_of(text, "Post").unwrap();
+    assert!(post.contains("forbid_lazy_loading:true"), "{post}");
+    assert_eq!(rules_of(text, "Comment"), None);
+    assert_eq!(parsed(text, "Post").limits, Limits::default());
+    assert!(refusal("[rules]\nforbid_lazy_loading = 1\n").contains("true or false"));
+}
+
+#[test]
 fn mistakes_are_refused() {
     assert!(refusal("[rules]\nmax_colums = 3\n").contains("names no rule `max_colums`"));
     assert!(

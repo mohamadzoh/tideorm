@@ -51,7 +51,31 @@ impl<C> Default for RelationState<C> {
     }
 }
 
+/// The entity-manager keys of `rows` for [`RelationState::rebase_baseline`],
+/// leaving out rows not stored yet; `None` when one cannot be made.
+#[cfg(feature = "entity-manager")]
+pub(crate) fn baseline_keys<'a, E: Model + 'a>(
+    rows: impl IntoIterator<Item = &'a E>,
+) -> Option<Vec<String>> {
+    rows.into_iter()
+        .filter_map(|row| crate::entity_manager::model_entity_manager_key(row).transpose())
+        .collect::<Result<_>>()
+        .ok()
+}
+
 impl<C> RelationState<C> {
+    /// Re-base the entity-manager baseline on `keys`, those of the rows an
+    /// eager load just cached, read outside the manager: a tracked copy then
+    /// removes, on save, only the rows it drops from these, never one the
+    /// load did not return, which another owner may hold now. A copy with no
+    /// baseline keeps none, and keys that cannot be made leave none.
+    #[cfg(feature = "entity-manager")]
+    pub(crate) fn rebase_baseline(&mut self, keys: Option<Vec<String>>) {
+        if self.loaded_keys.is_some() {
+            self.loaded_keys = keys;
+        }
+    }
+
     pub(crate) fn cached(&self) -> Option<&C> {
         self.cached.as_ref()
     }
@@ -257,6 +281,17 @@ macro_rules! one_row_cache {
             self.state.set_cached(model.map(Box::new));
         }
 
+        /// What an eager load caches: the row, which also becomes the
+        /// entity-manager baseline a save deletes against.
+        #[doc(hidden)]
+        pub fn __set_loaded(&mut self, model: Option<$model>) {
+            #[cfg(feature = "entity-manager")]
+            let keys = $crate::relations::state::baseline_keys(model.as_ref());
+            self.set_cached(model);
+            #[cfg(feature = "entity-manager")]
+            self.state.rebase_baseline(keys);
+        }
+
         /// The cached row, if one is cached: eager-loaded, loaded through an
         /// entity manager, or deserialized. Never queries and never awaits.
         ///
@@ -298,6 +333,17 @@ macro_rules! many_rows_cache {
         #[doc(hidden)]
         pub fn set_cached(&mut self, models: Vec<$model>) {
             self.state.set_cached(Some(models));
+        }
+
+        /// What an eager load caches: the rows, which also become the
+        /// entity-manager baseline a save deletes against.
+        #[doc(hidden)]
+        pub fn __set_loaded(&mut self, models: Vec<$model>) {
+            #[cfg(feature = "entity-manager")]
+            let keys = $crate::relations::state::baseline_keys(&models);
+            self.set_cached(models);
+            #[cfg(feature = "entity-manager")]
+            self.state.rebase_baseline(keys);
         }
 
         /// The cached rows, if the relation was loaded: eager-loaded, loaded

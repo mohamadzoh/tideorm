@@ -28,7 +28,7 @@ impl<M: Model> QueryBuilder<M> {
         column: impl crate::columns::IntoColumnName,
         direction: Order,
     ) -> Self {
-        let column = Self::own_column(&column);
+        let column = self.view().own_column(&column);
 
         if contains_raw_order_by_marker(&column) {
             self.invalidate_query(format!(
@@ -108,6 +108,7 @@ impl<M: Model> QueryBuilder<M> {
         direction: Order,
     ) -> Self {
         self.clauses.order_by.clear();
+        self.clauses.order_terms.clear();
         self.order_by(column, direction)
     }
 

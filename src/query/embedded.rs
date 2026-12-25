@@ -40,23 +40,23 @@ impl std::fmt::Debug for dyn Embedded {
 
 impl<N: Model> Embedded for QueryBuilder<N> {
     fn select(&self, db_type: DatabaseType) -> Result<SelectStatement> {
-        self.select_statement(db_type)
+        self.view().select_statement(db_type)
     }
 
     fn compound_operand(&self, db_type: DatabaseType) -> Result<SelectStatement> {
-        self.compound_operand_statement(db_type)
+        self.view().compound_operand_statement(db_type)
     }
 
     fn correlated(&self, db_type: DatabaseType) -> Result<(String, String, BoundSql)> {
         // A model related to itself reads the related rows under an alias of
         // their own, so the key on the outer row stays reachable.
-        let related = db_sql::quote_ident(db_type, &self.own_table_ref());
+        let related = db_sql::quote_ident(db_type, &self.view().own_table_ref());
         let from = if self.self_join_depth > 0 {
             format!("{} AS {}", db_sql::quote_table::<N>(db_type), related)
         } else {
             db_sql::quote_table::<N>(db_type)
         };
-        Ok((from, related, self.where_bound(db_type)?))
+        Ok((from, related, self.view().where_bound(db_type)?))
     }
 
     fn pages(&self) -> bool {
@@ -64,7 +64,7 @@ impl<N: Model> Embedded for QueryBuilder<N> {
     }
 
     fn hash_shape(&self, mut hasher: &mut dyn Hasher) {
-        self.hash_query_shape(&mut hasher);
+        self.view().hash_query_shape(&mut hasher);
     }
 
     fn debug(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -75,7 +75,7 @@ impl<N: Model> Embedded for QueryBuilder<N> {
     }
 
     fn raw_sql_refusal(&self) -> Option<crate::Error> {
-        QueryBuilder::raw_sql_refusal(self)
+        self.view().raw_sql_refusal()
     }
 }
 
@@ -97,10 +97,12 @@ enum SubqueryKind {
         keyword: &'static str,
         query: Box<dyn Embedded>,
     },
-    /// `[NOT] EXISTS` over the related rows `related` keeps.
+    /// `[NOT] EXISTS` over the related rows `related` keeps, or with `count`
+    /// a parenthesized `SELECT COUNT(*)` of them.
     Related {
         correlation: Correlation,
         related: Box<dyn Embedded>,
+        count: bool,
     },
     /// `[NOT] EXISTS` over the rows of a table named, not modeled, with
     /// `column`'s value, `None` for NULL, when `condition` is set.
@@ -128,9 +130,16 @@ impl Correlation {
     /// `[NOT ]EXISTS (SELECT 1 FROM <from> WHERE <related>.<fk> = <outer>.<lk>`,
     /// left open for the caller's conditions.
     fn head(&self, db_type: DatabaseType, from: &str, related: &str) -> BoundSql {
+        let keyword = if self.negated { "NOT EXISTS" } else { "EXISTS" };
+        self.opened(db_type, &format!("{keyword} (SELECT 1"), from, related)
+    }
+
+    /// `<start> FROM <from> WHERE <related>.<fk> = <outer>.<lk>`, left open
+    /// for the caller's conditions.
+    fn opened(&self, db_type: DatabaseType, start: &str, from: &str, related: &str) -> BoundSql {
         BoundSql::sql(format!(
-            "{}EXISTS (SELECT 1 FROM {} WHERE {}.{} = {}.{}",
-            if self.negated { "NOT " } else { "" },
+            "{} FROM {} WHERE {}.{} = {}.{}",
+            start,
             from,
             related,
             db_sql::quote_ident(db_type, &self.foreign_key),
@@ -161,6 +170,17 @@ impl Subquery {
         Self(Arc::new(SubqueryKind::Related {
             correlation,
             related: Box::new(related),
+            count: false,
+        }))
+    }
+
+    /// The count of the related rows `related` keeps for the outer row, a
+    /// scalar subquery.
+    pub(crate) fn count(correlation: Correlation, related: impl Embedded + 'static) -> Self {
+        Self(Arc::new(SubqueryKind::Related {
+            correlation,
+            related: Box::new(related),
+            count: true,
         }))
     }
 
@@ -200,9 +220,14 @@ impl Subquery {
             SubqueryKind::Related {
                 correlation,
                 related,
+                count,
             } => {
                 let (from, related, filters) = related.correlated(db_type)?;
-                let mut sql = correlation.head(db_type, &from, &related);
+                let mut sql = if *count {
+                    correlation.opened(db_type, "(SELECT COUNT(*)", &from, &related)
+                } else {
+                    correlation.head(db_type, &from, &related)
+                };
                 if !filters.is_empty() {
                     sql.push(" AND (").push(filters).push(")");
                 }
@@ -259,7 +284,9 @@ impl Subquery {
             SubqueryKind::Related {
                 correlation,
                 related,
+                count,
             } => {
+                count.hash(hasher);
                 correlation.hash(hasher);
                 related.hash_shape(hasher);
             }
@@ -294,6 +321,7 @@ impl std::fmt::Display for Subquery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &*self.0 {
             SubqueryKind::Select { keyword, .. } => write!(f, "{keyword} (subquery)"),
+            SubqueryKind::Related { count: true, .. } => write!(f, "COUNT (related rows)"),
             SubqueryKind::Related { correlation, .. } | SubqueryKind::Table { correlation, .. } => {
                 write!(
                     f,

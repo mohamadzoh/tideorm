@@ -131,6 +131,28 @@ match migrator.run().await {
 
 On backends with transactional DDL (PostgreSQL, SQLite, CockroachDB), a migration and its ledger row commit together, so a statement failing halfway cannot leave an applied change with no ledger row. A rollback reverts a migration and removes its row in one transaction where the backend allows it.
 
+### Migrations Outside a Transaction
+
+Some statements refuse to run inside a transaction: PostgreSQL's `CREATE INDEX CONCURRENTLY` and `ALTER TYPE .. ADD VALUE` (before PostgreSQL 12), SQLite's `VACUUM`. A migration that runs one returns `false` from `transactional()`, and its `up()` or `down()` then runs statement by statement, with its ledger row written after it:
+
+```rust,ignore
+#[async_trait]
+impl Migration for IndexEmailsConcurrently {
+    fn version(&self) -> &str { "20260301_001" }
+    fn name(&self) -> &str { "index_emails_concurrently" }
+    fn transactional(&self) -> bool { false }
+
+    async fn up(&self, schema: &mut Schema) -> tideorm::Result<()> {
+        schema.raw("CREATE INDEX CONCURRENTLY users_email ON users (email)").await
+    }
+    async fn down(&self, schema: &mut Schema) -> tideorm::Result<()> {
+        schema.raw("DROP INDEX CONCURRENTLY users_email").await
+    }
+}
+```
+
+Nothing undoes such a migration's earlier statements when a later one fails: they stay, no ledger row is written, and the next run starts it again from the top, so keep it to statements that can run twice, or to one statement. A `CREATE INDEX CONCURRENTLY` that fails leaves an INVALID index behind, which `IF NOT EXISTS` then keeps: put `DROP INDEX CONCURRENTLY IF EXISTS` before it. It still holds the migration lock, and its statements run on the pool, not on one session, so a `SET` holds for its own statement only. A migration cannot also return `true` from `foreign_keys_off()`, which needs a transaction of its own on SQLite; the pair is refused before the migration runs. `pretend()` still collects its statements in a rolled-back transaction: a statement the migration runs through `Database` itself, not `Schema`, runs there and fails if it refuses a transaction.
+
 ### Rollback Order and the Ledger
 
 The ledger, `_migrations` by default, records which migrations ran and when. A rollback undoes the migration applied most recently, by its ledger entry, not the one with the highest version; after a long-lived branch merges, those are often different migrations. Every entry counts, registered or not: an entry this migrator has no migration for stops the rollback rather than being skipped over.
@@ -144,7 +166,7 @@ The ledger, `_migrations` by default, records which migrations ran and when. A r
 ### One Migration at a Time
 
 - `run_one(name)` runs a pending migration, by version or else by name, even when pending migrations come before it. `rollback_one(name)` reverts an applied one wherever it is in the ledger. Both hold the same lock as `run`.
-- `mark(name, applied)` records a migration as applied without running it, or with `false` removes its record. The MySQL family and YugabyteDB commit DDL as it runs, so a migration whose ledger write failed there leaves its change unrecorded and every later run fails on it; marking it applied reconciles the ledger, and unmarking covers a rollback that dropped the change but kept the row.
+- `mark(name, applied)` records a migration as applied without running it, or with `false` removes its record. The MySQL family and YugabyteDB commit DDL as it runs, and so does any backend for a migration whose `transactional()` is false, so a migration whose ledger write failed there leaves its change unrecorded and every later run fails on it; marking it applied reconciles the ledger, and unmarking covers a rollback that dropped the change but kept the row.
 - `pretend(name, apply)` returns the statements the migration's `up()` (or with `false` its `down()`) would run, without running them. The migration runs with a `Schema` that collects its statements, inside a transaction that is rolled back, so what it runs past the schema (a data backfill) changes nothing, except DDL on the MySQL family and YugabyteDB, which commits as it runs. The schema still reads the database where it must (`has_table`, MySQL's `alter_table`) and sees it before the migrations it pretends. It takes no lock and writes no ledger row.
 
 `run_one`, `rollback_one` and `mark` refuse a migration already in the state they would put it in, and a name two migrations share is ambiguous.
@@ -155,7 +177,7 @@ Concurrent migrators are serialized with a lock, so replicas booting together ap
 
 | Backend | Lock |
 |---|---|
-| PostgreSQL | A session advisory lock (`pg_advisory_lock`), its session's idle and transaction timeouts turned off |
+| PostgreSQL | A session advisory lock, taken with `pg_try_advisory_lock` every 250 ms (a blocked `pg_advisory_lock` would hold a snapshot a running `CREATE INDEX CONCURRENTLY` waits for), its session's idle and transaction timeouts turned off. Waiting longer than 300 seconds fails with an `Error::Transaction` |
 | CockroachDB | A transaction-scoped advisory lock (`pg_advisory_xact_lock`), released by a rollback |
 | MySQL, MariaDB | `GET_LOCK('tideorm_migrations:<database>', 300)`; a name past 64 characters uses a hash of the database name. Waiting longer than 300 seconds fails with an `Error::Transaction` naming the lock. Vitess holds it on a reserved connection |
 | SQLite | An OS lock on a sidecar file, `<database file>.tideorm-migrations.lock`, which must not be deleted; an in-memory database uses an in-process lock |
@@ -279,6 +301,26 @@ schema.create_table("user_roles", |t| {
 ```
 
 `index` and `unique_index` name an index after its table and columns (`idx_<table>_<columns>`, with `_unique` for a unique one); `index_named` and `unique_index_named` take the name. A generated name past 63 bytes is shortened with a hash, since PostgreSQL would otherwise cut two names that share a prefix to one and MySQL refuses them; a model's `#[index]` names are shortened the same way. `primary_key(&columns)` wins over a column declared as the primary key.
+
+#### Partial Indexes
+
+A partial index covers only the rows its predicate holds for. A unique one keeps those rows unique and lets the others repeat, such as an email address only live accounts must not share:
+
+```rust
+schema.create_table("accounts", |t| {
+    t.id();
+    t.string("email").not_null();
+    t.big_integer("tenant_id");
+    t.soft_deletes();
+    t.unique_index_where(&["email"], "deleted_at IS NULL"); // idx_accounts_email_unique_partial
+    t.index_where(&["email"], "deleted_at IS NOT NULL");    // idx_accounts_email_partial
+    t.unique_index_named_where("live_tenant_emails", &["tenant_id", "email"], "deleted_at IS NULL");
+}).await?;
+```
+
+They render `CREATE [UNIQUE] INDEX <name> ON <table> (<columns>) WHERE <predicate>`. The predicate is SQL written into the statement as given, never escaped or checked: pass only your own SQL, never a value from a request. A generated name ends in `_partial` (`_unique_partial` for a unique one), so a partial index never takes the name of the full index on the same columns, which schema sync would take for a model's `#[index]`; two partial indexes on the same columns need names of their own (`index_named_where`, `unique_index_named_where`). `alter_table` adds them with `add_index_where`, `add_unique_index_where`, `add_index_named_where` and `add_unique_index_named_where`.
+
+PostgreSQL and SQLite have partial indexes. MySQL and MariaDB do not, and a full index in its place would refuse rows the predicate leaves out, so there the migration fails with `Error::BackendNotSupported` before it runs anything, the table included. Declare a partial index only where `schema.database_type()` is PostgreSQL or SQLite, or, on MySQL, index a generated column that is NULL where the predicate is false.
 
 ### Foreign Keys
 

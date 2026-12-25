@@ -24,7 +24,7 @@ impl<T: Model> FullTextSearchBuilder<T> {
         let rank_alias = Self::rank_alias();
         let mut sql = BoundSql::sql(format!(
             "SELECT {}, ",
-            crate::query::db_sql::model_columns_sql::<T>(PG, None)
+            crate::query::db_sql::model_columns_sql(T::column_names(), PG, None)
         ));
         let from = format!(
             " FROM {} WHERE ",

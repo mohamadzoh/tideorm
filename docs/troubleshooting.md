@@ -28,7 +28,7 @@ A query that loads models must select every model column, since a row without on
 
 ## A Spawned Task Does Not See the Transaction's Rows
 
-A transaction follows the future it was given. Work started with `tokio::spawn` (or `async_std::task::spawn`) inside it runs on the global database, outside the transaction: it cannot see uncommitted rows and can wait on the transaction's own locks. Await the work inside the transaction, or start it after the transaction ends. See [Transactions](transactions.md).
+A transaction follows the future it was given. Work started with `tokio::spawn` inside it runs on the global database, outside the transaction: it cannot see uncommitted rows and can wait on the transaction's own locks. Await the work inside the transaction, or start it after the transaction ends. See [Transactions](transactions.md).
 
 ## "transaction handle leaked outside the transaction scope"
 

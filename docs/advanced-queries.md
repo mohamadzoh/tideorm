@@ -8,17 +8,16 @@ use tideorm::prelude::*;
 #[derive(serde::Deserialize)]
 struct AuthorPosts {
     author: String,
-    posts: i64,
+    posts: u64,
 }
 
 async fn prolific_authors() -> tideorm::Result<Vec<AuthorPosts>> {
     Post::query()
         .inner_join("users", "posts.user_id", "users.id")
         .where_eq("users.active", true)
-        .select_raw("users.name AS author, COUNT(*) AS posts")
         .group_by("users.name")
         .having(Aggregate::count().gte(10))
-        .get_as()
+        .aggregates_per_group(&[Aggregate::count()])
         .await
 }
 ```
@@ -107,7 +106,7 @@ Grouping joined rows into parents with their children (`JoinResultConsolidator`)
 
 ## Aggregates
 
-`sum`, `avg`, `min`, `max` and `count_distinct` each run one statement and read the result as the type you ask for. `sum` returns that type, zero over no rows; `avg`, `min` and `max` return an `Option`, `None` over no rows; `count_distinct` returns a `u64`. A sum is never read through a float, so an integer total past 2^53 or a `Decimal` total stays exact, and `min`/`max` work on any column type: a number, text, a date. A model's enum column reads as its variants.
+`sum`, `avg`, `min`, `max` and `count_distinct` each run one statement and read the result as the type you ask for. `sum` returns that type, zero over no rows; `avg`, `min` and `max` return an `Option`, `None` over no rows; `count_distinct` returns a `u64`. A sum is never read through a float, so an integer total past 2^53 or a `Decimal` total stays exact (except on SQLite, which has no decimal arithmetic and adds a decimal column as floats), and `min`/`max` work on any column type: a number, text, a date. A model's enum column reads as its variants.
 
 ```rust,ignore
 let revenue: Decimal = Order::query().where_eq("paid", true).sum("total").await?;
@@ -128,21 +127,43 @@ let (orders, revenue, largest): (u64, Decimal, Option<Decimal>) = Order::query()
 
 `Aggregate` offers `count()`, `count_distinct(col)`, `sum(col)`, `avg(col)`, `min(col)` and `max(col)`.
 
-The aggregates honour joins, CTEs, unions and `limit()`/`offset()`, and refuse `group_by()`, `having()` and window functions, since a grouped aggregate has no single answer. `count()` is different: it ignores `limit()` and `offset()`, so a paged query counts its total across every page, while `Aggregate::count()` counts only the rows the limit and offset leave. `count_distinct` refuses an encrypted column.
+The aggregates honour joins, CTEs, unions and `limit()`/`offset()`, and refuse `group_by()`, `having()` and window functions, since a grouped aggregate has no single answer: `aggregates_per_group()` reads one row per group (see [Grouping and Having](#grouping-and-having)). `count()` is different: it ignores `limit()` and `offset()`, so a paged query counts its total across every page, while `Aggregate::count()` counts only the rows the limit and offset leave. `count_distinct` refuses an encrypted column.
 
 ## Grouping and Having
 
-`group_by(column)` groups the rows, and `having(condition)` keeps the groups whose aggregate passes a comparison, with the value bound. Build a condition from an `Aggregate` with `gt`, `gte`, `lt`, `lte`, `eq` or `ne`; several `having` calls must all hold. Read grouped rows with `get_as()` or `get_json()`:
+`group_by(column)` groups the rows, and `having(condition)` keeps the groups whose aggregate passes a comparison, with the value bound. Build a condition from an `Aggregate` with `gt`, `gte`, `lt`, `lte`, `eq` or `ne`; several `having` calls must all hold. `aggregates_per_group(&[..])` reads one row per group: the `group_by()` columns in the order they were added, then the aggregates in the order given, into a tuple, a struct (filled by position) or a `serde_json::Value`:
 
 ```rust,ignore
+let busy_regions: Vec<(String, Decimal, u64)> = Order::query()
+    .where_eq(Order::PAID, true)
+    .group_by(Order::REGION)
+    .having(Aggregate::sum(Order::TOTAL).gt(5_000))
+    .having(Aggregate::count().gte(3))
+    .order_asc(Order::REGION)
+    .limit(10)
+    .aggregates_per_group(&[Aggregate::sum(Order::TOTAL), Aggregate::count()])
+    .await?;
+
 #[derive(serde::Deserialize)]
 struct RegionTotal { region: String, revenue: Decimal }
 
-let busy_regions: Vec<RegionTotal> = Order::query()
-    .select_raw("region, SUM(total) AS revenue")
-    .group_by("region")
-    .having(Aggregate::sum("total").gt(5_000))
-    .having(Aggregate::count().gte(3))
+let totals: Vec<RegionTotal> = Order::query()
+    .group_by(Order::REGION)
+    .aggregates_per_group(&[Aggregate::sum(Order::TOTAL)])
+    .await?;
+```
+
+Each value reads as `aggregates()` reads it: a sum stays exact (as far as the backend computes it so), an `avg`, `min` or `max` over only NULL values is `None`, and a group column, a `min` and a `max` read as their column does, a date as a date, a joined model's column (`"users.name"`) included. An enum column of the model's own read into its enum type reads as its variant, even one stored as its `string_value`; read into a `String` or a `serde_json::Value`, or from a joined model, it is the value stored. The rows whose group column is NULL form one group, whose column reads as `None`. Filters, joins, the soft-delete scope, CTEs and the ordering apply, and `limit()` and `offset()` count groups, not the rows in them. Order by group columns: the outputs carry generated names. The group columns and aggregates replace any `select()` or `distinct()`. A query without `group_by()` fails, as does one with a union, a window function or a row lock, and an encrypted column is refused as a group column and as any aggregate's input but `Aggregate::count()`'s.
+
+An output that is not a column or a single aggregate, such as `SUM(total) - SUM(refunded)`, is still written with `select_raw()` and read with `get_as()` or `get_json()`:
+
+```rust,ignore
+#[derive(serde::Deserialize)]
+struct RegionNet { region: String, net: Decimal }
+
+let net: Vec<RegionNet> = Order::query()
+    .select_raw("region, SUM(total) - SUM(refunded) AS net")
+    .group_by(Order::REGION)
     .get_as()
     .await?;
 ```

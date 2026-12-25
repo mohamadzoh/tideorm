@@ -7,7 +7,9 @@
 use std::fmt::Write as _;
 
 use crate::config::DatabaseType;
+use crate::error::{Error, Result};
 use crate::internal::sql_safety::{column_list, quote_ident, quote_qualified};
+use crate::model::IndexDefinition;
 
 use super::ColumnType;
 use super::types::{can_auto_increment, column_type_sql};
@@ -166,38 +168,106 @@ pub(crate) fn bounded_index_name(name: String) -> String {
 /// [`MAX_IDENTIFIER_BYTES`]. Migrations and models name an index alike, so
 /// sync finds the index a migration created.
 pub(crate) fn index_name(table: &str, columns: &[impl AsRef<str>], unique: bool) -> String {
+    generated_index_name(table, columns, if unique { "_unique" } else { "" })
+}
+
+/// The name a partial index gets when none is given: [`index_name`]'s with
+/// `_partial` added, so it never takes the name of the full index on the same
+/// columns, which schema sync would then take for a model's full index.
+pub(crate) fn partial_index_name(table: &str, columns: &[&str], unique: bool) -> String {
+    let suffix = if unique {
+        "_unique_partial"
+    } else {
+        "_partial"
+    };
+    generated_index_name(table, columns, suffix)
+}
+
+fn generated_index_name(table: &str, columns: &[impl AsRef<str>], suffix: &str) -> String {
     let columns: Vec<&str> = columns.iter().map(AsRef::as_ref).collect();
-    let suffix = if unique { "_unique" } else { "" };
     bounded_index_name(format!("idx_{}_{}{}", table, columns.join("_"), suffix))
 }
 
-/// The four index methods of a builder with `table()` and
-/// `push_index(name, columns, unique)`, under that builder's names.
+/// The index methods of a builder with `table()` and
+/// `push_index(name, columns, unique, predicate)`, under that builder's
+/// names: four for full indexes, then four for partial ones.
 macro_rules! index_methods {
-    ($index:ident, $named:ident, $unique:ident, $unique_named:ident) => {
+    (
+        $index:ident, $named:ident, $unique:ident, $unique_named:ident;
+        $index_where:ident, $named_where:ident, $unique_where:ident, $unique_named_where:ident
+    ) => {
         /// Index `columns` under a generated name, `idx_<table>_<columns>`,
         /// shortened with a hash past 63 bytes: the name a table's own index
         /// and a later added one get alike.
         pub fn $index(&mut self, columns: &[&str]) -> &mut Self {
             let name = $crate::migration::ddl::index_name(self.table(), columns, false);
-            self.push_index(name, columns, false)
+            self.push_index(name, columns, false, None)
         }
 
         /// Index `columns` under `name`.
         pub fn $named(&mut self, name: &str, columns: &[&str]) -> &mut Self {
-            self.push_index(name.to_string(), columns, false)
+            self.push_index(name.to_string(), columns, false, None)
         }
 
         /// A unique index on `columns`, named `idx_<table>_<columns>_unique`
         /// (shortened with a hash past 63 bytes).
         pub fn $unique(&mut self, columns: &[&str]) -> &mut Self {
             let name = $crate::migration::ddl::index_name(self.table(), columns, true);
-            self.push_index(name, columns, true)
+            self.push_index(name, columns, true, None)
         }
 
         /// A unique index on `columns`, named `name`.
         pub fn $unique_named(&mut self, name: &str, columns: &[&str]) -> &mut Self {
-            self.push_index(name.to_string(), columns, true)
+            self.push_index(name.to_string(), columns, true, None)
+        }
+
+        /// A partial index on `columns`, over the rows `predicate` holds for
+        /// (`CREATE INDEX .. WHERE <predicate>`), named
+        /// `idx_<table>_<columns>_partial` (shortened with a hash past 63
+        /// bytes).
+        ///
+        /// `predicate` is SQL written into the statement as given, never
+        /// escaped: pass only your own SQL, never a value from a request.
+        /// PostgreSQL and SQLite have partial indexes; MySQL and MariaDB do
+        /// not, so there the migration fails before it runs anything instead
+        /// of indexing every row. Two partial indexes on the same columns
+        /// need names of their own.
+        pub fn $index_where(&mut self, columns: &[&str], predicate: &str) -> &mut Self {
+            let name = $crate::migration::ddl::partial_index_name(self.table(), columns, false);
+            self.push_index(name, columns, false, Some(predicate))
+        }
+
+        /// A partial index on `columns` under `name`, over the rows
+        /// `predicate` holds for, as the generated-name form writes it.
+        pub fn $named_where(&mut self, name: &str, columns: &[&str], predicate: &str) -> &mut Self {
+            self.push_index(name.to_string(), columns, false, Some(predicate))
+        }
+
+        /// A unique index on `columns` among the rows `predicate` holds for,
+        /// named `idx_<table>_<columns>_unique_partial` (shortened with a hash
+        /// past 63 bytes): `(&["email"], "deleted_at IS NULL")` lets deleted
+        /// rows share an address the live ones keep unique.
+        ///
+        /// `predicate` is SQL written into the statement as given, never
+        /// escaped: pass only your own SQL, never a value from a request.
+        /// PostgreSQL and SQLite have partial indexes; MySQL and MariaDB do
+        /// not, so there the migration fails before it runs anything instead
+        /// of making every row unique. Two partial indexes on the same
+        /// columns need names of their own.
+        pub fn $unique_where(&mut self, columns: &[&str], predicate: &str) -> &mut Self {
+            let name = $crate::migration::ddl::partial_index_name(self.table(), columns, true);
+            self.push_index(name, columns, true, Some(predicate))
+        }
+
+        /// A unique index on `columns` under `name`, among the rows
+        /// `predicate` holds for, as the generated-name form writes it.
+        pub fn $unique_named_where(
+            &mut self,
+            name: &str,
+            columns: &[&str],
+            predicate: &str,
+        ) -> &mut Self {
+            self.push_index(name.to_string(), columns, true, Some(predicate))
         }
     };
 }
@@ -338,6 +408,46 @@ pub(crate) fn create_index(
         table,
         column_list(db_type, columns, "")
     )
+}
+
+/// [`create_index`] for an index a migration builder declares, over the rows
+/// `predicate` holds for when one is given: `.. WHERE <predicate>`, the
+/// developer's SQL as given. MySQL and MariaDB have no partial indexes, and a
+/// full index in its place would refuse rows the predicate leaves out, so
+/// there a predicate is an error.
+pub(crate) fn create_index_where(
+    db_type: DatabaseType,
+    table: &str,
+    index: &IndexDefinition,
+    predicate: Option<&str>,
+    if_not_exists: bool,
+) -> Result<String> {
+    let sql = create_index(
+        db_type,
+        &index.name,
+        table,
+        &index.columns,
+        index.unique,
+        if_not_exists,
+    );
+    match (predicate, db_type) {
+        (None, _) => Ok(sql),
+        (Some(predicate), DatabaseType::Postgres | DatabaseType::SQLite) => {
+            Ok(format!("{sql} WHERE {predicate}"))
+        }
+        (Some(predicate), DatabaseType::MySQL | DatabaseType::MariaDB) => {
+            Err(Error::backend_not_supported(
+                format!(
+                    "{db_type} has no partial indexes, so index '{}' on {table} (WHERE \
+                     {predicate}) is refused rather than created over every row. Declare it \
+                     only where `Schema::database_type()` is PostgreSQL or SQLite, or index a \
+                     generated column that is NULL where the predicate is false.",
+                    index.name
+                ),
+                db_type.to_string(),
+            ))
+        }
+    }
 }
 
 /// `DROP INDEX` of the index `name` on `table`, both in `schema` when one is

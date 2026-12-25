@@ -2,8 +2,8 @@
 //! snapshots and [`QueryBuilder::apply`](super::QueryBuilder::apply) merges
 //! back.
 
-use super::advanced::HavingClause;
-use super::builder::DISTINCT_SELECT_MARKER;
+use super::advanced::{HavingClause, OrderTerm};
+use super::builder::{DISTINCT_SELECT_MARKER, bound_order_entry, bound_order_index};
 use super::structure::SubquerySelect;
 use super::{CTE, JoinClause, OrGroup, Order, UnionClause, WhereCondition, WindowFunction};
 use crate::orm::sql_builder::{LockBehavior, LockType};
@@ -37,6 +37,9 @@ pub(crate) struct Clauses {
     /// significant sort keys. An entry `order_by_raw()` added is a trusted
     /// expression behind a private marker prefix, not a column name.
     pub(crate) order_by: Vec<(String, Order)>,
+    /// The ORDER BY terms holding values or a subquery, which entries of
+    /// `order_by` name by index. **Appended**, the merged entries renumbered.
+    pub(crate) order_terms: Vec<OrderTerm>,
     /// LIMIT. **Last-wins**, mirroring `.limit(5).limit(10)`.
     pub(crate) limit_value: Option<u64>,
     /// OFFSET. **Last-wins.**
@@ -135,7 +138,16 @@ impl Clauses {
             .extend_from_slice(&other.operand_databases);
         self.conditions.extend_from_slice(&other.conditions);
         self.merge_or_groups(other);
-        self.order_by.extend_from_slice(&other.order_by);
+        let offset = self.order_terms.len();
+        self.order_terms.extend_from_slice(&other.order_terms);
+        self.order_by
+            .extend(other.order_by.iter().map(|(term, direction)| {
+                let term = match bound_order_index(term) {
+                    Some(index) => bound_order_entry(offset + index),
+                    None => term.clone(),
+                };
+                (term, *direction)
+            }));
 
         if other.limit_value.is_some() {
             self.limit_value = other.limit_value;

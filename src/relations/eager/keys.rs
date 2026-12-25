@@ -41,6 +41,7 @@ async fn grouped_by_key<M: EagerLoadModel>(
     keys: &[serde_json::Value],
     foreign_key: &str,
     morph_type: Option<(&'static str, &'static str)>,
+    shape: crate::relations::RelationShape<M>,
 ) -> Result<HashMap<ValueKey, Vec<M>>> {
     let key_column = KeyColumn::of::<M>(foreign_key);
     let mut grouped: HashMap<ValueKey, Vec<M>> = HashMap::new();
@@ -56,12 +57,29 @@ async fn grouped_by_key<M: EagerLoadModel>(
 
     // A chunk per query keeps each IN list under the backends'
     // bind-parameter limits however many parents there are.
+    // The key list is TideORM's own; a relation's filter is the developer's
+    // code, which the raw-SQL rules hold as its lazy reads hold it.
+    let scope = match shape.has_filter() {
+        true => crate::rules::RuleScope::Relation,
+        false => crate::rules::RuleScope::Internal,
+    };
     for chunk in lookup_keys.chunks(5_000) {
         let mut query = M::query()
-            .with_rule_scope(crate::rules::RuleScope::Internal)
+            .with_rule_scope(scope)
             .where_in(foreign_key, chunk.to_vec());
         if let Some((type_column, type_value)) = morph_type {
             query = query.where_eq(type_column, type_value);
+        }
+        // Rows keep the declared order within each key's group, so a to-one
+        // relation's first is its `latest`.
+        let query = shape.apply(query);
+        if query.clauses.limit_value.is_some() || query.clauses.offset_value.is_some() {
+            return Err(Error::query(format!(
+                "an eager load of {} cannot apply its relation filter's limit() or offset(): \
+                 one query reads the rows of every parent, so it would cut them all, not each \
+                 parent's; load the relation per parent with load(), or drop the limit",
+                M::table_name()
+            )));
         }
         let rows = query.get().await?;
 
@@ -148,7 +166,7 @@ async fn matching_keys<M: Model>(
     morph_type: Option<(&'static str, &'static str)>,
 ) -> Result<HashMap<ValueKey, Vec<ValueKey>>> {
     let column = M::column_named(foreign_key);
-    let db_type = M::query().db_type_for_sql()?;
+    let db_type = M::query().view().db_type_for_sql()?;
     let lookup = |index: usize, key: &serde_json::Value| {
         // DISTINCT must preserve different byte spellings under case/accent-insensitive collations.
         let exact = db_type
@@ -221,8 +239,9 @@ pub async fn __eager_keyed_many<R: EagerLoadModel>(
     parent_keys: &[serde_json::Value],
     related_key: &str,
     morph_type: Option<(&'static str, &'static str)>,
+    shape: crate::relations::RelationShape<R>,
 ) -> Result<Vec<Vec<R>>> {
-    let by_key = grouped_by_key::<R>(parent_keys, related_key, morph_type).await?;
+    let by_key = grouped_by_key::<R>(parent_keys, related_key, morph_type, shape).await?;
     let keys = KeyColumn::of::<R>(related_key);
     Ok(per_parent_key(&keys, parent_keys, by_key)
         .into_iter()
@@ -236,8 +255,9 @@ pub async fn __eager_keyed_one<R: EagerLoadModel>(
     parent_keys: &[serde_json::Value],
     related_key: &str,
     morph_type: Option<(&'static str, &'static str)>,
+    shape: crate::relations::RelationShape<R>,
 ) -> Result<Vec<Option<R>>> {
-    let by_key = grouped_by_key::<R>(parent_keys, related_key, morph_type).await?;
+    let by_key = grouped_by_key::<R>(parent_keys, related_key, morph_type, shape).await?;
     let first_by_key = by_key
         .into_iter()
         .filter_map(|(key, group)| Some((key, group.into_iter().next()?)))
@@ -286,12 +306,13 @@ pub async fn __eager_through<R: EagerLoadModel, P: EagerLoadModel>(
     related_key: &str,
     related_local_key: &str,
 ) -> Result<Vec<Vec<R>>> {
-    let links = grouped_by_key::<P>(parent_keys, foreign_key, None).await?;
+    let links = grouped_by_key::<P>(parent_keys, foreign_key, None, Default::default()).await?;
     let mut related_keys = Vec::new();
     for link in links.values().flatten() {
         related_keys.push(key_value(link, related_key)?);
     }
-    let related_by_key = grouped_by_key::<R>(&related_keys, related_local_key, None).await?;
+    let related_by_key =
+        grouped_by_key::<R>(&related_keys, related_local_key, None, Default::default()).await?;
 
     let link_keys = KeyColumn::of::<P>(foreign_key);
     let related_keys = KeyColumn::of::<R>(related_local_key);

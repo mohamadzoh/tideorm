@@ -2,22 +2,22 @@
 
 use super::*;
 
-impl<M: Model> QueryBuilder<M> {
+impl<'a> QueryView<'a> {
     /// Normalize a split column reference to the `table.column` form the
     /// distinct-projection comparison uses.
     ///
     /// An unqualified reference belongs to the model's own table, and a
     /// reference into that table is resolved from its Rust field name to its
     /// database column name so the two spellings compare equal.
-    pub(super) fn normalized_column_reference(qualifier: &str, column: &str) -> String {
-        let table = M::table_name();
+    pub(super) fn normalized_column_reference(&self, qualifier: &str, column: &str) -> String {
+        let table = self.model.table_name();
         let qualifier = if qualifier.is_empty() {
             table
         } else {
             qualifier
         };
         let column = if qualifier == table {
-            M::column_named(column)
+            self.model.column_named(column)
         } else {
             column
         };
@@ -41,7 +41,7 @@ impl<M: Model> QueryBuilder<M> {
             return None;
         }
 
-        let table = M::table_name();
+        let table = self.model.table_name();
         let mut references = BTreeSet::new();
 
         // An absent or empty column list renders as the `table.*` fallback,
@@ -52,7 +52,7 @@ impl<M: Model> QueryBuilder<M> {
             .as_ref()
             .filter(|columns| !columns.is_empty())
         else {
-            for column in M::column_names() {
+            for column in self.model.column_names() {
                 references.insert(format!("{}.{}", table, column));
             }
             return Some(references);
@@ -65,8 +65,8 @@ impl<M: Model> QueryBuilder<M> {
                 references.insert(alias.to_string());
             }
 
-            let (qualifier, name) = Self::simple_column_reference(expression)?;
-            references.insert(Self::normalized_column_reference(qualifier, name));
+            let (qualifier, name) = self.simple_column_reference(expression)?;
+            references.insert(self.normalized_column_reference(qualifier, name));
         }
 
         Some(references)
@@ -91,13 +91,19 @@ impl<M: Model> QueryBuilder<M> {
             if raw_order_by_expression(column).is_some() {
                 continue;
             }
+            if super::bound_order_index(column).is_some() {
+                return Err(
+                    "in_order_of(), order_by_related_count() and a relation's latest/oldest order sort by an expression a distinct() query does not select; drop distinct() or order by a selected column"
+                        .to_string(),
+                );
+            }
 
-            let Some((qualifier, name)) = Self::simple_column_reference(order_reference(column))
+            let Some((qualifier, name)) = self.simple_column_reference(order_reference(column))
             else {
                 continue;
             };
 
-            if projection.contains(&Self::normalized_column_reference(qualifier, name))
+            if projection.contains(&self.normalized_column_reference(qualifier, name))
                 || (qualifier.is_empty() && projection.contains(name))
             {
                 continue;
@@ -106,7 +112,7 @@ impl<M: Model> QueryBuilder<M> {
             return Err(format!(
                 "ORDER BY '{}' is not part of the distinct() projection of model '{}'; a SELECT DISTINCT can only be ordered by expressions it selects, so add the column to select() or drop distinct()",
                 column.trim(),
-                M::table_name()
+                self.model.table_name()
             ));
         }
 
@@ -114,6 +120,7 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     pub(super) fn validate_condition(
+        &self,
         condition: &WhereCondition,
         known_qualifiers: Option<&BTreeSet<String>>,
     ) -> std::result::Result<(), String> {
@@ -138,13 +145,13 @@ impl<M: Model> QueryBuilder<M> {
         // verbatim, and `1=1 OR name` turns `where_eq(.., x)` into a filter that
         // matches every row.
         if !condition.column.is_empty() {
-            if !Self::is_column_reference(&condition.column) {
+            if !self.is_column_reference(&condition.column) {
                 return Err(format!(
                     "unsafe WHERE column '{}': expected a column or table.column reference; use where_raw() for trusted SQL expressions and never pass user input to it",
                     condition.column
                 ));
             }
-            Self::validate_model_column_reference(
+            self.validate_model_column_reference(
                 "WHERE column",
                 &condition.column,
                 known_qualifiers,
@@ -153,13 +160,13 @@ impl<M: Model> QueryBuilder<M> {
 
         // The other column of a column comparison is rendered the same way.
         if let ConditionValue::Column(other) = &condition.value {
-            if !Self::is_column_reference(other) {
+            if !self.is_column_reference(other) {
                 return Err(format!(
                     "unsafe WHERE comparison column '{}': expected a column or table.column reference",
                     other
                 ));
             }
-            Self::validate_model_column_reference("WHERE column", other, known_qualifiers)?;
+            self.validate_model_column_reference("WHERE column", other, known_qualifiers)?;
         }
 
         Ok(())
@@ -183,13 +190,14 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     pub(in crate::query) fn validate_window_function(
+        &self,
         window_function: &WindowFunction,
         known_qualifiers: Option<&BTreeSet<String>>,
     ) -> std::result::Result<(), String> {
         db_sql::validate_identifier("window alias", &window_function.alias)?;
 
         for column in &window_function.partition_by {
-            Self::validate_model_column_reference(
+            self.validate_model_column_reference(
                 "window PARTITION BY column",
                 column,
                 known_qualifiers,
@@ -197,7 +205,7 @@ impl<M: Model> QueryBuilder<M> {
         }
 
         for (column, _) in &window_function.order_by {
-            Self::validate_model_column_reference(
+            self.validate_model_column_reference(
                 "window ORDER BY column",
                 column,
                 known_qualifiers,
@@ -206,7 +214,7 @@ impl<M: Model> QueryBuilder<M> {
 
         let function = &window_function.function;
         if let Some(column) = function.column() {
-            Self::validate_model_column_reference(
+            self.validate_model_column_reference(
                 "window function column",
                 column,
                 known_qualifiers,
@@ -224,27 +232,6 @@ impl<M: Model> QueryBuilder<M> {
         }
 
         Ok(())
-    }
-
-    /// Fail this query when `operand`, a query it embeds through `method`,
-    /// could not run on its own; `what` names the operand in the message. The
-    /// tables `operand` reads become this query's cache dependencies too.
-    pub(in crate::query) fn absorb_operand_error<N: Model>(
-        &mut self,
-        what: &str,
-        method: &str,
-        operand: &QueryBuilder<N>,
-    ) {
-        self.clauses.dependencies.extend(operand.cache_tables());
-        self.clauses
-            .operand_databases
-            .extend(operand.database.iter().cloned());
-        self.clauses
-            .operand_databases
-            .extend(operand.clauses.operand_databases.iter().cloned());
-        if let Err(err) = operand.ensure_query_is_executable() {
-            self.invalidate_query(format!("invalid {what} for {method}(): {err}"));
-        }
     }
 
     pub(in crate::query) fn validate_cte_clause(cte: &CTE) -> std::result::Result<(), String> {
@@ -281,13 +268,52 @@ impl<M: Model> QueryBuilder<M> {
         Ok(())
     }
 
+    /// Check the bound ORDER BY term at `index`: a union's ORDER BY sorts
+    /// its result rows by their output names, which such a term is not, and
+    /// `in_order_of()` names a column as a filter does.
+    fn validate_order_term(
+        &self,
+        index: usize,
+        qualifiers: Option<&BTreeSet<String>>,
+    ) -> Result<()> {
+        if !self.clauses.unions.is_empty() {
+            return Err(Error::query(
+                "in_order_of() and order_by_related_count() cannot order a union(), whose ORDER BY sorts its result rows by output name",
+            ));
+        }
+        match self.clauses.order_terms.get(index) {
+            Some(crate::query::advanced::OrderTerm::Position { column, .. }) => {
+                self.ensure_encrypted_input_is_comparable(column, "in_order_of()")?;
+                self.validate_order_or_group_value(
+                    "in_order_of() column",
+                    column,
+                    false,
+                    qualifiers,
+                )
+                .map_err(Error::query)
+            }
+            Some(crate::query::advanced::OrderTerm::Count(_))
+                if !self.clauses.group_by.is_empty() =>
+            {
+                Err(Error::query(
+                    "order_by_related_count() cannot order a group_by() query: its count is correlated with each row's key, which a group does not have",
+                ))
+            }
+            Some(crate::query::advanced::OrderTerm::Count(_)) => Ok(()),
+            None => Err(Error::internal(format!(
+                "ORDER BY term {index} is missing from the query"
+            ))),
+        }
+    }
+
     pub(super) fn validate_query_fragments(&self) -> Result<()> {
         self.ensure_operands_share_connection()?;
         let qualifiers = self.known_qualifiers();
         let qualifiers = Some(&qualifiers);
 
         for condition in self.all_conditions() {
-            Self::validate_condition(condition, qualifiers).map_err(Error::query)?;
+            self.validate_condition(condition, qualifiers)
+                .map_err(Error::query)?;
             // An encrypted `None` is stored as NULL, so only NULL tests mean anything.
             if !condition.column.is_empty()
                 && !matches!(
@@ -303,16 +329,20 @@ impl<M: Model> QueryBuilder<M> {
         }
 
         for (column, _) in &self.clauses.order_by {
+            if let Some(index) = super::bound_order_index(column) {
+                self.validate_order_term(index, qualifiers)?;
+                continue;
+            }
             if raw_order_by_expression(column).is_none() {
                 self.ensure_encrypted_input_is_comparable(order_reference(column), "ORDER BY")?;
             }
-            Self::validate_order_or_group_value("ORDER BY column", column, true, qualifiers)
+            self.validate_order_or_group_value("ORDER BY column", column, true, qualifiers)
                 .map_err(Error::query)?;
         }
 
         for column in &self.clauses.group_by {
             self.ensure_encrypted_input_is_comparable(column, "GROUP BY")?;
-            Self::validate_order_or_group_value("GROUP BY column", column, false, qualifiers)
+            self.validate_order_or_group_value("GROUP BY column", column, false, qualifiers)
                 .map_err(Error::query)?;
         }
 
@@ -333,7 +363,8 @@ impl<M: Model> QueryBuilder<M> {
 
         if let Some(columns) = &self.clauses.select_columns {
             for column in columns {
-                Self::validate_select_value(column, qualifiers).map_err(Error::query)?;
+                self.validate_select_value(column, qualifiers)
+                    .map_err(Error::query)?;
             }
         }
         self.validate_projection_names().map_err(Error::query)?;
@@ -356,9 +387,10 @@ impl<M: Model> QueryBuilder<M> {
         self.ensure_union_projections_are_valid()?;
 
         for window_function in &self.clauses.window_functions {
-            Self::validate_window_function(window_function, qualifiers).map_err(Error::query)?;
+            self.validate_window_function(window_function, qualifiers)
+                .map_err(Error::query)?;
             // Window inputs refer to source columns, not SELECT aliases.
-            let comparable = |column: &str, operation: &str| match Self::column_source(column) {
+            let comparable = |column: &str, operation: &str| match self.column_source(column) {
                 Some((table, column)) => {
                     self.ensure_encrypted_source_is_comparable(&table, &column, operation)
                 }
@@ -386,5 +418,30 @@ impl<M: Model> QueryBuilder<M> {
         }
 
         Ok(())
+    }
+}
+
+impl<M: Model> QueryBuilder<M> {
+    /// Fail this query when `operand`, a query it embeds through `method`,
+    /// could not run on its own; `what` names the operand in the message. The
+    /// tables `operand` reads become this query's cache dependencies too.
+    pub(in crate::query) fn absorb_operand_error<N: Model>(
+        &mut self,
+        what: &str,
+        method: &str,
+        operand: &QueryBuilder<N>,
+    ) {
+        self.clauses
+            .dependencies
+            .extend(operand.view().cache_tables());
+        self.clauses
+            .operand_databases
+            .extend(operand.database.iter().cloned());
+        self.clauses
+            .operand_databases
+            .extend(operand.clauses.operand_databases.iter().cloned());
+        if let Err(err) = operand.view().ensure_query_is_executable() {
+            self.invalidate_query(format!("invalid {what} for {method}(): {err}"));
+        }
     }
 }

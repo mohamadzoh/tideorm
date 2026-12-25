@@ -61,6 +61,7 @@ The rules that read a field's type (`max_json_columns`, `primary_key_types`, `fo
 | `require_foreign_key_index` | `true` | A relation's foreign key column that does not lead an index (or the primary key) of its table |
 | `sensitive_fields` | list of words | A column whose name contains one of the words (any case) and that is neither `hidden` nor [encrypted](encrypted-fields.md) |
 | `forbid_float_columns` | `true` | `f32`/`f64` columns, which round money and counts; use a decimal or an integer |
+| `forbid_implicit_column_renames` | `true` | A field that names no column with `#[tideorm(column = "..")]` and whose derived column is not its own name: digits split off as words, so `last4` reads `last_4` and `sha256` `sha_256` |
 | `max_relation_depth` | number | A longer chain of owned relations from the model |
 | `forbid_relation_cycles` | `true` | A model that its owned relations lead back to |
 
@@ -72,11 +73,12 @@ Query rules are checked as each query runs, and by `validate()`. A broken one fa
 
 | Rule | Value | Refuses |
 |---|---|---|
-| `max_rows` | number, 1 or more | A read of more rows: `get()`, `all()`, `get_json()` or `pluck()` without a `limit()` within it, `paginate()` with a larger page, `chunk()` with a larger batch, a full-text `search()` without such a `limit()`. `count()`, `exists()` and aggregates are not limited |
+| `max_rows` | number, 1 or more | A read of more rows: `get()`, `all()`, `get_json()`, `pluck()`, `aggregates_per_group()` or `with_count(..).get()` without a `limit()` within it, `paginate()` or `simple_paginate()` with a larger page, `chunk()` or `stream()` with a larger batch, `find_many(ids)` with more ids, a full-text `search()` without such a `limit()`. `count()`, `exists()`, `sole()` and the single-row aggregates are not limited |
 | `max_joins` | number | A query with more joins |
 | `max_in_values` | number | A `where_in`/`where_not_in` listing more values |
 | `max_eager_depth` | number | `with("a.b.c")` nesting deeper (that one is 3) |
 | `max_eager_relations` | number | One eager load resolving more relations, at every level |
+| `forbid_lazy_loading` | `true` | A relation field's read on demand, `load()`, `load_with()`, `exists()` or `count()`, of the related model's rows: load the relation with `with()`, `load_relations` or `load_missing` and read it with `get_cached()` instead. The related model's rules decide, so `[rules.allow]` exempts the relations that lead to a model. A relation `with()` cannot load (`self_ref`, `self_ref_many`, `morph_to`) is never refused. A load through an entity manager (`em.load(..)`) that has to query is refused too; one the manager answers from a row it already tracks, or from rows `with()` already loaded, is not |
 | `forbid_raw_sql` | `true` | Raw SQL: `where_raw`, `select_raw`, `order_by_raw`, `having_raw`, `union_raw`, a CTE written as SQL, `lag_with_raw_default`/`lead_with_raw_default`, a `WindowFunctionType::Custom` window function, a batch update's `set_trusted_raw`, and the raw statements of `Database` (`execute`, `raw`, `raw_json`, `raw_as`, their `_with_params` forms, and the handle forms `exec_raw`, `query_raw`, `query_raw_json` and `query_raw_as`) |
 
 A query is held to the rules of its own model. A subquery, union operand or CTE is held to its own model's rules too, so `where_exists(Report::query().where_raw(..))` runs only if `Report` may use raw SQL.
@@ -85,7 +87,7 @@ To find out whether a query passes before running it, call `validate()` (see [Lo
 
 ## What the Rules Leave Alone
 
-- **TideORM's own statements.** The lookups TideORM writes itself (eager loading's key queries, existence checks, pivot reads) are not held to the query rules. A relation's `load()` reads all of the relation's rows, and refuses only raw SQL a `load_with` closure adds.
+- **TideORM's own statements.** The lookups TideORM writes itself (eager loading's key queries, existence checks, pivot reads) are not held to the query rules. A relation's `load()` reads all of the relation's rows. It refuses raw SQL a `load_with` closure adds, and its relation filter's, eager loading included; under `forbid_lazy_loading`, it refuses every on-demand read of a relation `with()` can load.
 - **Migrations.** A migration's statements, `Schema::raw` included, may be raw SQL.
 - **Raw statements that name no model.** `Database::execute`, `raw_json` and `raw_as` have no model to exempt, so they are refused whenever the project forbids raw SQL, even when some models are exempt. `Database::raw::<T>` is held to `T`'s rules.
 

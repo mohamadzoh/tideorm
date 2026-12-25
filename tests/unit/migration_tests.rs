@@ -660,7 +660,7 @@ fn test_create_index_if_not_exists_is_omitted_for_mysql() {
     builder.string("email").not_null();
     builder.index(&["email"]);
 
-    let indexes = builder.build_indexes(true);
+    let indexes = builder.build_indexes(true).unwrap();
     assert_eq!(indexes.len(), 1);
     let (name, sql) = &indexes[0];
     assert_eq!(*name, "idx_users_email");
@@ -678,7 +678,7 @@ fn test_create_index_if_not_exists_is_omitted_for_mysql() {
     ] {
         let mut builder = TableBuilder::new("users", database_type);
         builder.index(&["email"]);
-        let indexes = builder.build_indexes(true);
+        let indexes = builder.build_indexes(true).unwrap();
         assert!(
             indexes[0].1.contains("IF NOT EXISTS"),
             "{:?} supports CREATE INDEX IF NOT EXISTS. Got: {}",
@@ -792,6 +792,7 @@ fn generated_index_names_fit_every_backend() {
     builder.index(&["email"]);
     let names: Vec<String> = builder
         .build_indexes(true)
+        .unwrap()
         .into_iter()
         .map(|(name, _)| name.to_string())
         .collect();
@@ -816,6 +817,7 @@ fn a_model_names_its_indexes_as_a_migration_does() {
     builder.index(&["email"]);
     let migration_names: Vec<String> = builder
         .build_indexes(true)
+        .unwrap()
         .into_iter()
         .map(|(name, _)| name.to_string())
         .collect();
@@ -927,7 +929,7 @@ fn schema_qualified_tables_are_qualified_where_the_backend_takes_it() {
             "{create}"
         );
         assert_eq!(
-            table.build_indexes(false)[0].1,
+            table.build_indexes(false).unwrap()[0].1,
             format!(
                 "CREATE INDEX {} ON {posts} ({})",
                 q("idx_posts_user_id"),
@@ -1224,6 +1226,121 @@ fn indexes_are_added_and_dropped_in_an_alteration() {
             "ALTER TABLE \"users\" DROP COLUMN \"email\"",
         ]
     );
+}
+
+/// PostgreSQL and SQLite write a partial index's predicate as given, under a
+/// generated name no full index on the same columns takes.
+#[test]
+fn partial_indexes_write_their_predicate_where_the_backend_has_them() {
+    for db_type in [DatabaseType::Postgres, DatabaseType::SQLite] {
+        let mut table = TableBuilder::new("users", db_type);
+        table
+            .unique_index(&["email"])
+            .unique_index_where(&["email"], "deleted_at IS NULL")
+            .index_where(&["email"], "active")
+            .unique_index_named_where("live_handles", &["handle"], "deleted_at IS NULL")
+            .index_named_where("recent", &["created_at"], "created_at > '2026-01-01'");
+        assert_eq!(
+            table.build_indexes(true).unwrap(),
+            [
+                (
+                    "idx_users_email_unique",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS \"idx_users_email_unique\" ON \"users\" \
+                     (\"email\")"
+                        .to_string()
+                ),
+                (
+                    "idx_users_email_unique_partial",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS \"idx_users_email_unique_partial\" ON \
+                     \"users\" (\"email\") WHERE deleted_at IS NULL"
+                        .to_string()
+                ),
+                (
+                    "idx_users_email_partial",
+                    "CREATE INDEX IF NOT EXISTS \"idx_users_email_partial\" ON \"users\" \
+                     (\"email\") WHERE active"
+                        .to_string()
+                ),
+                (
+                    "live_handles",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS \"live_handles\" ON \"users\" \
+                     (\"handle\") WHERE deleted_at IS NULL"
+                        .to_string()
+                ),
+                (
+                    "recent",
+                    "CREATE INDEX IF NOT EXISTS \"recent\" ON \"users\" (\"created_at\") \
+                     WHERE created_at > '2026-01-01'"
+                        .to_string()
+                ),
+            ],
+            "{db_type:?}"
+        );
+
+        let mut alter = AlterTableBuilder::new("users", db_type);
+        alter
+            .add_unique_index_where(&["email"], "deleted_at IS NULL")
+            .add_index_where(&["email"], "active")
+            .add_unique_index_named_where("live_handles", &["handle"], "deleted_at IS NULL")
+            .add_index_named_where("recent", &["created_at"], "active");
+        assert_eq!(
+            alter.build().unwrap(),
+            [
+                "CREATE UNIQUE INDEX \"idx_users_email_unique_partial\" ON \"users\" (\"email\") \
+                 WHERE deleted_at IS NULL",
+                "CREATE INDEX \"idx_users_email_partial\" ON \"users\" (\"email\") WHERE active",
+                "CREATE UNIQUE INDEX \"live_handles\" ON \"users\" (\"handle\") \
+                 WHERE deleted_at IS NULL",
+                "CREATE INDEX \"recent\" ON \"users\" (\"created_at\") WHERE active",
+            ],
+            "{db_type:?}"
+        );
+    }
+
+    // SQLite refuses to drop a column a partial index covers, so the
+    // alteration leaves that refusal to it rather than dropping the index.
+    let mut alter = AlterTableBuilder::new("users", DatabaseType::SQLite);
+    alter
+        .add_index_where(&["email"], "active")
+        .drop_column("email");
+    assert_eq!(
+        alter.build().unwrap()[1],
+        "ALTER TABLE \"users\" DROP COLUMN \"email\""
+    );
+}
+
+/// MySQL and MariaDB have no partial indexes: a full one in its place would
+/// index, or refuse as duplicates, rows the predicate leaves out, so the
+/// migration fails, before it creates the table.
+#[tokio::test]
+async fn the_mysql_family_refuses_a_partial_index() {
+    for db_type in [DatabaseType::MySQL, DatabaseType::MariaDB] {
+        let mut table = TableBuilder::new("users", db_type);
+        table.unique_index_where(&["email"], "deleted_at IS NULL");
+        let error = table.build_indexes(false).unwrap_err().to_string();
+        assert!(
+            error.contains("no partial indexes")
+                && error.contains("idx_users_email_unique_partial"),
+            "{error}"
+        );
+
+        let mut alter = AlterTableBuilder::new("users", db_type);
+        alter
+            .add_index(&["email"])
+            .add_index_named_where("recent", &["created_at"], "active");
+        assert!(alter.build().is_err(), "{db_type:?}");
+
+        let mut schema = Schema::new(db_type).pretending();
+        let created = schema
+            .create_table("users", |t| {
+                t.id();
+                t.string("email");
+                t.index_where(&["email"], "active");
+            })
+            .await;
+        assert!(created.is_err(), "{db_type:?}");
+        assert!(schema.into_pretended().is_empty(), "{db_type:?}");
+    }
 }
 
 #[test]

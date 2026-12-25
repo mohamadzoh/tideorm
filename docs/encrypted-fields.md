@@ -6,7 +6,7 @@ An encrypted field is stored encrypted in its column and holds plaintext in your
 
 ```toml
 [dependencies]
-tideorm = { version = "0.19.0", features = ["postgres", "encrypted-fields"] }
+tideorm = { version = "0.20.0", features = ["postgres", "encrypted-fields"] }
 ```
 
 List the fields in the model's `encrypted` option, by field name or column name:
@@ -77,6 +77,8 @@ Every write that stores the model encrypts the field, and every read that builds
 
 A model never holds ciphertext: a row decrypts as it is read, and a write encrypts a copy of the value.
 
+The `Debug` TideORM generates prints `<redacted>` for an encrypted field, so `{:?}` of a model does not carry the plaintext into a log. A `Debug` you derive yourself prints it.
+
 ## Field Types and Columns
 
 An encrypted field can be of any type that implements `Serialize` and `Deserialize`: `String`, numbers, `Option`s, your own structs. The column stores the encrypted JSON of the value as text, so declare it `TEXT` whatever the field's type; schema sync and schema export already do.
@@ -101,7 +103,7 @@ Each write encrypts with a fresh random nonce, so the same value is stored diffe
 |---|---|
 | `where_eq` and the other filters | refused; `where_null` and `where_not_null` work, since `None` is stored as NULL |
 | `DISTINCT`, `count_distinct`, `GROUP BY`, `ORDER BY` | refused |
-| `MIN`, `MAX`, `SUM`, `AVG`, `aggregates()`, HAVING comparisons | refused |
+| `MIN`, `MAX`, `SUM`, `AVG`, `aggregates()`, `aggregates_per_group()`, HAVING comparisons | refused |
 | window functions: `MIN`/`MAX`/`SUM`/`AVG`, `PARTITION BY`, `ORDER BY` | refused |
 | `UNION` | refused when a projection is encrypted, since deduplication would compare ciphertext |
 | `UNION ALL` | allowed with explicit columns or the default projection, when every operand has the same table and column at each encrypted position; refused for raw SQL or wildcard operands |

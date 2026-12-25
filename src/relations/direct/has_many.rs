@@ -49,6 +49,8 @@ pub struct HasMany<E: Model> {
     /// Table of the model owning the relation.
     #[cfg(feature = "entity-manager")]
     pub owner_table: &'static str,
+    /// The order and filter the relation field declares.
+    pub(crate) shape: crate::relations::RelationShape<E>,
     pub(crate) state: RelationState<Vec<E>>,
 }
 
@@ -85,7 +87,9 @@ impl<E: Model> HasMany<E> {
     where
         F: FnOnce(QueryBuilder<E>) -> QueryBuilder<E> + Send,
     {
-        constraint_fn(self.query("HasMany::load_with")?).get().await
+        self.query_with("HasMany::load_with", constraint_fn)?
+            .get()
+            .await
     }
 
     /// Count related rows in the database without materializing them.
@@ -105,7 +109,7 @@ impl<E: Model> HasMany<E> {
 
     crate::relations::state::many_rows_cache!(
         E,
-        "Under an entity manager, the owner's next save deletes a child the relation no longer holds."
+        "Under an entity manager, the owner's next save deletes a child the relation no longer holds, unless the relation declares `latest`, `oldest` or `filter`: a save writes nothing through such a view."
     );
 
     /// The entity-manager identity keys of the cached rows, skipping those not

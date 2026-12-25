@@ -63,6 +63,7 @@ mod helpers;
 mod many_to_many;
 mod polymorphic;
 mod self_referencing;
+mod shape;
 mod state;
 
 pub use direct::{BelongsTo, HasMany, HasOne};
@@ -75,6 +76,7 @@ pub use direct::{BelongsTo, HasMany, HasOne};
 // relation exports.
 pub use eager::{
     EagerLoadModel, EagerQueryBuilder, EagerRelation, Relation, RelationPath, RelationTree,
+    load_missing, load_relations,
 };
 
 #[cfg(feature = "fulltext")]
@@ -82,6 +84,8 @@ pub(crate) use helpers::soft_delete_clause;
 pub use many_to_many::HasManyThrough;
 pub use polymorphic::{MorphMany, MorphOne, MorphTo};
 pub use self_referencing::{SelfRef, SelfRefMany};
+#[doc(hidden)]
+pub use shape::RelationShape;
 #[cfg(feature = "entity-manager")]
 pub(crate) use state::RelationState;
 

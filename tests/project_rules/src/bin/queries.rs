@@ -15,6 +15,8 @@ pub struct User {
     pub posts: HasMany<Post>,
     #[tideorm(has_one = "Profile", foreign_key = "user_id")]
     pub profile: HasOne<Profile>,
+    #[tideorm(has_many = "Post", foreign_key = "user_id", filter = "Post::titled")]
+    pub titled_posts: HasMany<Post>,
 }
 
 #[tideorm::model(table = "posts")]
@@ -26,6 +28,12 @@ pub struct Post {
     pub title: String,
     #[tideorm(belongs_to = "User", foreign_key = "user_id")]
     pub user: BelongsTo<User>,
+}
+
+impl Post {
+    fn titled(query: QueryBuilder<Self>) -> QueryBuilder<Self> {
+        query.where_raw("title <> ''")
+    }
 }
 
 #[tideorm::model(table = "profiles")]
@@ -183,6 +191,13 @@ async fn main() -> tideorm::Result<()> {
         Post::query().cursor_paginate(3, None).await,
     );
     assert_eq!(cursor.items.len(), 3);
+    // find_many() reads as many rows as it is given ids, in queries of its own.
+    refused("find_many(4 ids)", Post::find_many(vec![1, 2, 3, 4]).await, "max_rows");
+    let found = allowed("find_many(3 ids)", Post::find_many(vec![3, 1, 2]).await);
+    assert_eq!(found.iter().map(|post| post.id).collect::<Vec<_>>(), [3, 1, 2]);
+    // sole() reads two rows at most, so it needs no limit() of its own.
+    let sole = allowed("sole()", Post::query().where_eq(Post::ID, 1).sole().await);
+    assert_eq!(sole.id, 1);
 
     // max_in_values = 2
     allowed(
@@ -330,6 +345,13 @@ async fn main() -> tideorm::Result<()> {
         .map(|user| user.posts.get_cached().map_or(0, <[Post]>::len))
         .sum();
     assert_eq!(posts, 8);
+    // A relation filter is the developer's code, held to forbid_raw_sql
+    // however the relation loads.
+    refused(
+        "with(\"titled_posts\")",
+        User::query().limit(3).with("titled_posts").get().await,
+        "forbid_raw_sql",
+    );
     refused(
         "with(\"posts.user\")",
         User::query().limit(3).with("posts.user").get().await,
@@ -341,9 +363,22 @@ async fn main() -> tideorm::Result<()> {
         "max_eager_relations",
     );
     // A relation's own reads are not held to max_rows.
-    let first = allowed("User::find()", User::find(users[0].id).await)
+    let mut first = allowed("User::find()", User::find(users[0].id).await)
         .expect("the first user");
     assert_eq!(allowed("posts.load()", first.posts.load().await).len(), 4);
+
+    // forbid_lazy_loading, with Post exempt: reading Profile or User rows
+    // for a relation on demand is refused, loading them with with() is not.
+    refused("profile.load()", first.profile.load().await, "forbid_lazy_loading");
+    refused("profile.exists()", first.profile.exists().await, "forbid_lazy_loading");
+    let post = allowed("Post::find()", Post::find(1).await).expect("the first post");
+    refused("user.load()", post.user.load().await, "forbid_lazy_loading");
+    allowed("posts.count()", first.posts.count().await);
+    allowed(
+        "load_relations(profile)",
+        load_relations(std::slice::from_mut(&mut first), [User::PROFILE]).await,
+    );
+    assert_eq!(first.profile.get_cached().map(|profile| profile.bio.as_str()), Some("bio"));
 
     println!("all project rules held");
     Ok(())

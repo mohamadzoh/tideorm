@@ -20,6 +20,7 @@ use crate::model::Model;
 mod advanced;
 mod builder;
 mod clauses;
+mod date_filters;
 pub(crate) mod db_sql;
 mod embedded;
 mod filters;
@@ -28,6 +29,7 @@ mod predicates;
 mod rules;
 mod sql;
 mod structure;
+mod view;
 
 pub use advanced::{Aggregate, AggregateCondition, HavingCondition};
 pub(crate) use advanced::{HavingClause, page_offset};
@@ -40,12 +42,16 @@ pub(crate) use filters::{
     comparable_value, condition_example, condition_is_vacuous, condition_methods, is_json_null,
     is_sql_null,
 };
-pub use sql::execution::{Chunks, CursorPage, Paginated};
+pub use sql::execution::{
+    Chunks, CountingQuery, CursorPage, FoundOrCreated, Paginated, RelatedCounts, RowStream,
+    SimplePage,
+};
 pub use structure::{
     CTE, FrameBound, FrameType, JoinResultConsolidator, JoinType, QueryFragment, WindowFunction,
     WindowFunctionType,
 };
 pub(crate) use structure::{JoinClause, UnionClause, UnionType};
+pub(crate) use view::QueryView;
 
 /// Fluent query builder for TideORM models.
 #[derive(Debug, Clone)]

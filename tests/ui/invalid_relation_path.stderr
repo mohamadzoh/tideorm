@@ -37,6 +37,8 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/relations/eager/typed.rs
    |
+   | impl<M, R> Relation<M, R> {
+...
    |     pub fn then<N>(self, next: Relation<R, N>) -> Relation<M, N> {
    |            ^^^^
 

@@ -8,6 +8,7 @@ trait WherePreview {
 impl<M: crate::model::Model> WherePreview for QueryBuilder<M> {
     fn where_preview(&self) -> String {
         let (sql, params) = self
+            .view()
             .build_where_clause_with_condition_for_db(DatabaseType::Postgres)
             .unwrap();
         db_sql::inline_parameters(DatabaseType::Postgres, &sql, &params)
@@ -135,6 +136,7 @@ fn test_has_related_binds_its_condition_value() {
     );
 
     let (where_sql, params) = query
+        .view()
         .build_where_clause_with_condition_for_db(DatabaseType::Postgres)
         .unwrap();
     assert_eq!(
@@ -172,6 +174,7 @@ fn test_has_no_related_renders_not_exists_with_its_condition() {
     );
 
     let (where_sql, params) = query
+        .view()
         .build_where_clause_with_condition_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(
@@ -224,7 +227,7 @@ fn test_relation_filters_reject_unsafe_identifiers() {
             "has_no_related()",
         ),
     ] {
-        let err = query.ensure_query_is_valid().expect_err(expected);
+        let err = query.view().ensure_query_is_valid().expect_err(expected);
         assert!(err.to_string().contains(expected), "{expected}: {err}");
     }
 }
@@ -236,10 +239,12 @@ fn test_where_exists_binds_subquery_values_instead_of_inlining_them() {
         .where_exists(QueryBuilder::<QueryTestUser>::new().where_eq("name", value));
 
     query
+        .view()
         .ensure_query_is_valid()
         .expect("a bound subquery value may not trip the raw-SQL validator");
 
     let (where_sql, params) = query
+        .view()
         .build_where_clause_with_condition_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -267,6 +272,7 @@ fn test_where_in_subquery_renumbers_bound_values_after_earlier_conditions() {
         );
 
     let (where_sql, params) = query
+        .view()
         .build_where_clause_with_condition_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -312,6 +318,7 @@ fn test_subquery_carrying_a_like_escape_clause_stays_parameterized() {
     let query = QueryBuilder::<QueryTestUser>::new().where_exists(subquery);
 
     let (where_sql, params) = query
+        .view()
         .build_where_clause_with_condition_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -347,6 +354,7 @@ fn test_bound_raw_expression_uses_question_mark_placeholders_on_mysql() {
     });
 
     let (where_sql, params) = query
+        .view()
         .build_where_clause_with_condition_for_db(DatabaseType::MySQL)
         .unwrap();
 
@@ -401,6 +409,7 @@ fn test_query_validation_rejects_unknown_columns_and_qualifiers() {
         ),
     ] {
         let message = query
+            .view()
             .ensure_query_is_valid()
             .expect_err("the query names a column it cannot have")
             .to_string();
@@ -419,6 +428,7 @@ fn test_query_validation_rejects_unknown_columns_and_qualifiers() {
             .order_by("p.created_at", Order::Desc),
     ] {
         query
+            .view()
             .ensure_query_is_valid()
             .expect("a joined table and a join alias are valid qualifiers");
     }
@@ -435,6 +445,7 @@ fn test_build_select_sql_with_params_parameterizes_read_filters() {
         .limit(10);
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -454,6 +465,7 @@ fn test_build_select_sql_with_params_uses_mysql_identifier_quoting() {
         .limit(5);
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
 
@@ -474,6 +486,7 @@ fn test_build_select_sql_with_params_parameterizes_postgres_array_predicates() {
         .where_array_overlaps("scores", vec![3, 5]);
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -516,6 +529,7 @@ fn test_build_select_sql_with_params_parameterizes_postgres_json_predicates() {
         .where_json_path_exists("data", "$.user.name");
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -535,6 +549,7 @@ fn test_build_select_sql_with_params_parameterizes_mysql_json_predicates() {
         .where_json_path_exists("data", "$.user.name");
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
 
@@ -557,6 +572,7 @@ fn test_build_select_sql_with_params_parameterizes_sqlite_json_predicates() {
         .where_json_path_exists("data", "$.user.name");
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::SQLite)
         .unwrap();
 
@@ -578,6 +594,7 @@ fn test_build_select_sql_with_params_parameterizes_mysql_array_predicates() {
         .where_array_overlaps("tags", vec!["ops'", "core"]);
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
 
@@ -599,6 +616,7 @@ fn test_build_select_sql_with_params_parameterizes_sqlite_array_predicates() {
         .where_array_overlaps("tags", vec!["ops'", "core"]);
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::SQLite)
         .unwrap();
 
@@ -625,6 +643,7 @@ fn test_build_select_sql_with_params_quotes_reserved_identifiers() {
         .limit(5);
 
     let (postgres_sql, postgres_params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert_eq!(
@@ -634,6 +653,7 @@ fn test_build_select_sql_with_params_quotes_reserved_identifiers() {
     assert_eq!(postgres_params.len(), 1);
 
     let (mysql_sql, mysql_params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
     assert_eq!(
@@ -650,6 +670,7 @@ fn test_build_select_sql_with_params_uses_escape_clause_for_typed_literal_like_h
     let pattern = vec![Value::String(Some(r"%100!%!_\done%".to_string()))];
 
     let (postgres_sql, postgres_params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
     assert!(
@@ -660,6 +681,7 @@ fn test_build_select_sql_with_params_uses_escape_clause_for_typed_literal_like_h
 
     // SQLite tests the literal itself, unescaped, where `LIKE` stops at a NUL.
     let (sqlite_sql, sqlite_params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::SQLite)
         .unwrap();
     assert!(
@@ -672,6 +694,7 @@ fn test_build_select_sql_with_params_uses_escape_clause_for_typed_literal_like_h
     );
 
     let (mysql_sql, mysql_params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
     assert!(
@@ -691,6 +714,7 @@ fn test_build_select_sql_with_params_uses_escape_clause_for_query_contains_helpe
         .end_or();
 
     let (sql, params) = query
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -772,6 +796,7 @@ fn test_window_function_sql_escapes_identifiers_per_backend() {
     ] {
         let (sql, params) = QueryBuilder::<QueryTestUser>::new()
             .first_value("first_name", column, "id", column, Order::Asc)
+            .view()
             .build_select_sql_with_params_for_db(db_type)
             .unwrap();
 
@@ -808,7 +833,9 @@ fn test_apply_merges_fragment_order_limit_offset_select_and_cache() {
     );
     assert_eq!(merged.clauses.cache_key.as_deref(), Some("fragment-key"));
 
-    let sql = merged.build_select_sql_for_db(DatabaseType::Postgres);
+    let sql = merged
+        .view()
+        .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         sql.contains("ORDER BY \"name\" ASC, \"id\" DESC"),
         "sql: {sql}"
@@ -855,10 +882,12 @@ fn test_consolidate_keeps_having_parameters_bound() {
 
     let rebuilt = QueryBuilder::<QueryTestUser>::new().apply(&fragment);
     rebuilt
+        .view()
         .ensure_query_is_valid()
         .expect("round-tripped HAVING clause should still validate");
 
     let (sql, params) = rebuilt
+        .view()
         .build_select_sql_with_params_for_db(DatabaseType::Postgres)
         .unwrap();
 
@@ -879,6 +908,7 @@ fn test_having_placeholder_count_mismatch_is_rejected() {
         });
 
     let err = query
+        .view()
         .ensure_query_is_valid()
         .expect_err("a HAVING clause with an unbound placeholder must be rejected");
 
@@ -975,8 +1005,14 @@ fn test_count_and_exists_ignore_an_ordering_they_do_not_render() {
         .select(vec!["name"])
         .distinct()
         .order_desc("id");
-    assert!(query.ensure_query_is_valid().is_err());
-    assert!(query.discarding_order().ensure_query_is_valid().is_ok());
+    assert!(query.view().ensure_query_is_valid().is_err());
+    assert!(
+        query
+            .discarding_order()
+            .view()
+            .ensure_query_is_valid()
+            .is_ok()
+    );
 }
 
 #[tideorm::model(table = "hashed_rows")]
@@ -990,6 +1026,7 @@ struct HashedRow {
 fn test_window_columns_take_rust_field_names() {
     let sql = QueryBuilder::<HashedRow>::new()
         .row_number("rn", "sha256", "sha256", Order::Asc)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(sql.contains("PARTITION BY \"sha_256\""), "{sql}");
     assert!(sql.contains("ORDER BY \"sha_256\" ASC"), "{sql}");
@@ -1000,6 +1037,7 @@ fn test_window_columns_take_rust_field_names() {
 fn test_window_shorthands_take_any_number_of_partition_columns() {
     let none = QueryBuilder::<HashedRow>::new()
         .ntile("bucket", 4, (), "id", Order::Asc)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         none.contains("NTILE(4) OVER (ORDER BY \"id\" ASC)"),
@@ -1008,6 +1046,7 @@ fn test_window_shorthands_take_any_number_of_partition_columns() {
 
     let two = QueryBuilder::<HashedRow>::new()
         .running_sum("total", "id", ("sha256", HashedRow::ID), "id", Order::Asc)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         two.contains(
@@ -1018,6 +1057,7 @@ fn test_window_shorthands_take_any_number_of_partition_columns() {
 
     let lag = QueryBuilder::<HashedRow>::new()
         .lag("previous", "id", 2, (), "id", Order::Asc)
+        .view()
         .build_select_sql_for_db(DatabaseType::Postgres);
     assert!(
         lag.contains("LAG(\"id\", 2) OVER (ORDER BY \"id\" ASC)"),

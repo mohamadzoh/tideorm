@@ -5,7 +5,7 @@ Full-text search finds the rows whose text columns hold the words of a search, r
 It requires the `fulltext` feature:
 
 ```toml
-tideorm = { version = "0.19.0", features = ["postgres", "fulltext"] }
+tideorm = { version = "0.20.0", features = ["postgres", "fulltext"] }
 ```
 
 ```rust

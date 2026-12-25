@@ -40,7 +40,15 @@ async fn register(email: String, name: String) -> tideorm::Result<User> {
 }
 ```
 
-For an auto-increment key, `0` marks a model that is not saved yet, so you do not set the key when building a new model. `create()` and `insert_all()` let the database number a key still at `0` and write a key the model holds, as an upsert does; reset a loaded model's key to `0` before creating a copy of it.
+For an auto-increment key, `0` marks a model that is not saved yet, so you do not set the key when building a new model. `create()` and `insert_all()` let the database number a key still at `0` and write a key the model holds, as an upsert does; reset a loaded model's key to `0` before creating a copy of it, or take the copy with `replicate()`.
+
+`model.replicate()` returns a copy ready to create as a new row: its auto-increment key reset to `0` and its relations unloaded, so the copy holds none of the original's related rows. Any other key (natural, UUID, composite) is copied as it is, for you to change.
+
+```rust,ignore
+let mut draft = post.replicate();
+draft.title = format!("{} (copy)", post.title);
+let draft = draft.save().await?;
+```
 
 After writing a key the model holds, TideORM moves PostgreSQL's sequence for the key past it, so the next key the database numbers does not collide with it. This needs `UPDATE` permission on the sequence; without it, the sequence is left alone. MySQL's `AUTO_INCREMENT` and SQLite's rowid move by themselves.
 
@@ -50,6 +58,7 @@ After writing a key the model holds, TideORM moves PostgreSQL's sequence for the
 |---|---|
 | `User::find(id)` | `Option<User>` for that key |
 | `User::find_or_fail(id)` | the `User`, or `Error::NotFound` ("users with id = 7 not found") |
+| `User::find_many(ids)` | the rows with those keys, in the order of `ids`; a key no row has is skipped |
 | `User::find_with(id, &db)` | `find` on a specific database |
 | `User::exists(id)` | `true` when the key exists |
 | `User::all()` | every row. There is no limit, so use a query or `paginate` for tables that grow |
@@ -75,7 +84,9 @@ async fn reads() -> tideorm::Result<()> {
 
 `paginate` returns a validation error when `page` or `per_page` is 0, or when `per_page` or the page's offset is past `i64::MAX`. For another order, use `User::query().order_asc(..).paginate(page, per_page)`.
 
-On a [soft-delete model](soft-deletes.md) every read leaves trashed rows out, `find(id)` and `exists(id)` included.
+On a [soft-delete model](soft-deletes.md) every read leaves trashed rows out, `find(id)`, `find_many(ids)` and `exists(id)` included.
+
+`find_many(ids)` reads the keys in one query per 5,000 (250 for a composite key), outside any transaction of its own, so a long list is not one snapshot, and returns the rows in the order the keys were given, each once: a key repeated in `ids` is read once, and a composite key is passed as a tuple. A row the database matched under a case-insensitive collation but not byte for byte (`'ADA'` for `'ada'`) comes after the others.
 
 `model.reload()` reads the row again and returns a fresh copy, leaving the one in hand unchanged. It reads a trashed row too, and returns `Error::NotFound` when the row is gone. `model.is_new()` says whether `save()` would insert.
 
@@ -121,6 +132,38 @@ if written == 0 {
 
 Or lock the row for the read-check-write, as [Transactions](transactions.md) shows.
 
+### Counters
+
+`model.increment(column, by)` adds to a column in the database and `model.decrement(column, by)` subtracts, in one `UPDATE .. SET column = column + ?` on the model's row, so two increments at once both count, whatever value the model in hand holds. Both return the row read back, and set `updated_at` when the model has one. They run no callbacks or validation, like a batch update; a trashed row moves too, and a row that is gone is `Error::NotFound`.
+
+```rust,ignore
+let post = post.increment(Post::columns.views, 1).await?;
+let account = account.decrement(Account::columns.balance, amount).await?;
+```
+
+### Filling a Model From Input
+
+`#[derive(Fill)]` on an input type, with `#[fill(model = User)]`, writes its fields into a model's fields of the same name: `input.fill(&mut user)`, or `input.filled(user)` for the filled model. Only the fields the input declares can be written, so a request body that also sends `admin: true` changes nothing it should not, and a name the model lacks fails to compile. `#[fill(to = field)]` writes a field to another model field, `#[fill(skip)]` leaves one out, and `#[fill(model = ..)]` may name several models. Two fields writing one model field, or a `skip` field with a `to`, fail to compile. `fill` moves each field out of the input, so an input type cannot implement `Drop`.
+
+A field of type `Sometimes<T>` writes only when the input set it: serde reads a missing key as `Sometimes::Omitted` (with `#[serde(default)]`) and a present one as `Sometimes::Set(value)`, so a `Sometimes<Option<T>>` tells "leave the field alone" from "set it to null". Any other field always writes, converted with `Into`.
+
+```rust,ignore
+#[derive(serde::Deserialize, Fill)]
+#[fill(model = User)]
+struct UpdateProfile {
+    #[serde(default)]
+    name: Sometimes<String>,
+    #[serde(default)]
+    nickname: Sometimes<Option<String>>,
+}
+
+let mut user = User::find_or_fail(id).await?;
+body.fill(&mut user);
+let user = user.update().await?; // writes only what the body changed
+```
+
+`Sometimes<T>` also has `is_set()`, `is_omitted()`, `into_option()`, `map()`, `apply(&mut target)` and `apply_into(&mut target)`; it serializes as its value, or `null` when omitted (skip it with `#[serde(skip_serializing_if = "Sometimes::is_omitted")]`).
+
 ## How save() Decides
 
 `save()` chooses between an insert and an update by the primary key:
@@ -165,6 +208,7 @@ On a soft-delete model, `delete()`, `destroy()`, `query().delete()` and `delete_
 | `m.delete()`, `Model::destroy(id)` | delete; `after_delete` only when a row went | no | none | `Ok(0)` | rows affected |
 | `Model::insert_all(models)` | none | yes, every model before any is written | as create | always inserts | the stored rows, in input order |
 | `Model::on_conflict(..)`, `insert_or_update(..)` | none | yes | an insert sets both; an update refreshes `updated_at` only when it is in the update set | inserts | the stored row |
+| `m.increment(col, by)`, `m.decrement(col, by)` | none | no | sets `updated_at` | `Error::NotFound` | the stored row |
 | `update_all()`…`execute()` | none | no | none: set `updated_at` yourself | `Ok(0)` | rows affected |
 | `query()`…`delete()`, `delete_all()` | none | no | none | `Ok(0)` | rows affected |
 

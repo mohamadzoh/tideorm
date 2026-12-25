@@ -34,8 +34,6 @@ type Slots = Vec<(Slot, SnapshotEntry)>;
 enum Task {
     #[cfg(feature = "runtime-tokio")]
     Tokio(tokio::task::Id),
-    #[cfg(feature = "runtime-async-std")]
-    AsyncStd(async_std::task::TaskId),
 }
 
 /// The task running this code; `None` outside one, such as in a `block_on`
@@ -44,10 +42,6 @@ fn current_task() -> Option<Task> {
     #[cfg(feature = "runtime-tokio")]
     if let Some(id) = tokio::task::try_id() {
         return Some(Task::Tokio(id));
-    }
-    #[cfg(feature = "runtime-async-std")]
-    if let Some(task) = async_std::task::try_current() {
-        return Some(Task::AsyncStd(task.id()));
     }
     None
 }

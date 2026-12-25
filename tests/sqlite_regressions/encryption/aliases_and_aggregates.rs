@@ -321,3 +321,57 @@ async fn encrypted_columns_cannot_order_rows() {
             .is_ok()
     );
 }
+
+/// A group of ciphertexts holds one row each, and an aggregate of them would
+/// compare ciphertext: `aggregates_per_group()` refuses an encrypted group
+/// column, the model's or a joined one, and an encrypted aggregate input,
+/// while a count reads no value.
+#[tokio::test]
+async fn per_group_aggregates_refuse_encrypted_groups_and_inputs() {
+    let db = memory_database(
+        "CREATE TABLE audit_secrets(id INTEGER PRIMARY KEY,value TEXT); \
+         CREATE TABLE audit_numbers(id INTEGER PRIMARY KEY,value INTEGER); \
+         INSERT INTO audit_numbers VALUES(1,10),(2,20)",
+    )
+    .await;
+    encrypted_error(
+        Secret::query_with(&db)
+            .group_by(Secret::VALUE)
+            .aggregates_per_group::<serde_json::Value>(&[Aggregate::count()])
+            .await,
+    );
+    encrypted_error(
+        Number::query_with(&db)
+            .inner_join_as("audit_secrets", "s", "audit_numbers.id", "s.id")
+            .group_by("s.value")
+            .aggregates_per_group::<serde_json::Value>(&[Aggregate::count()])
+            .await,
+    );
+    for aggregate in [
+        Aggregate::sum("value"),
+        Aggregate::avg("value"),
+        Aggregate::min("value"),
+        Aggregate::max("value"),
+        Aggregate::count_distinct("value"),
+    ] {
+        encrypted_error(
+            Secret::query_with(&db)
+                .group_by("id")
+                .aggregates_per_group::<serde_json::Value>(&[aggregate])
+                .await,
+        );
+    }
+    let counted: Vec<(i64, u64)> = Secret::query_with(&db)
+        .group_by("id")
+        .aggregates_per_group(&[Aggregate::count()])
+        .await
+        .unwrap();
+    assert!(counted.is_empty());
+    let numbers: Vec<(i64, i64)> = Number::query_with(&db)
+        .group_by("id")
+        .order_asc("id")
+        .aggregates_per_group(&[Aggregate::sum("value")])
+        .await
+        .unwrap();
+    assert_eq!(numbers, [(1, 10), (2, 20)]);
+}

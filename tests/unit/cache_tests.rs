@@ -377,12 +377,12 @@ fn a_transaction_replays_its_invalidations_when_it_commits() {
         }
         // Another request caches the committed rows meanwhile.
         fill();
-        std::mem::take(&mut *savepoint.lock()).replay();
+        std::mem::take(&mut *savepoint.lock()).replay().run();
         assert!(!cached());
         fill();
     }
     assert!(cached(), "only the outer commit replays what is left");
-    std::mem::take(&mut *outer.lock()).replay();
+    std::mem::take(&mut *outer.lock()).replay().run();
     assert!(!cached());
 
     QueryCache::init_global(previous);

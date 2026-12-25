@@ -18,7 +18,7 @@ impl<M: Model> QueryBuilder<M> {
         operation: &str,
         trash_scope_counts: bool,
     ) -> Result<(String, Vec<Value>)> {
-        let db_type = self.db_type_for_sql()?;
+        let db_type = self.view().db_type_for_sql()?;
         let (where_sql, params) = self
             .mutation_where_bound(db_type, operation, trash_scope_counts)?
             .build(db_type.dialect());
@@ -57,7 +57,7 @@ impl<M: Model> QueryBuilder<M> {
             self.ensure_not_only_trashed("delete")?;
             return self.soft_delete().await;
         }
-        self.ensure_query_is_executable()?;
+        self.view().ensure_query_is_executable()?;
         self.ensure_mutation_query_is_safe("delete")?;
         self.ensure_mutation_has_explicit_filters("delete")?;
 
@@ -90,21 +90,26 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn delete_all(self) -> Result<u64> {
-        self.ensure_query_is_executable()?;
+        self.view().ensure_query_is_executable()?;
         self.ensure_mutation_query_is_safe("delete_all")?;
         self.ensure_mutation_has_no_explicit_filters("delete_all")?;
 
-        let db_type = self.db_type_for_sql()?;
+        let db_type = self.view().db_type_for_sql()?;
         if M::soft_delete_enabled() {
             self.ensure_not_only_trashed("delete_all")?;
             // The live rows: marking a trashed row again would change nothing
             // but its stamp.
             let query = self.live_rows_only();
-            let (sql, params) =
-                Self::deleted_at_update_sql(db_type, deletion_stamp(), query.where_bound(db_type)?);
+            let (sql, params) = Self::deleted_at_update_sql(
+                db_type,
+                deletion_stamp(),
+                query.view().where_bound(db_type)?,
+            );
             return query.run_mutation(&sql, params).await;
         }
-        let (scope_sql, params) = self.build_where_clause_with_condition_for_db(db_type)?;
+        let (scope_sql, params) = self
+            .view()
+            .build_where_clause_with_condition_for_db(db_type)?;
         let mut sql = format!("DELETE FROM {}", db_sql::quote_table::<M>(db_type));
         if !scope_sql.is_empty() {
             sql.push_str(" WHERE ");
@@ -177,7 +182,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn soft_delete(self) -> Result<u64> {
-        self.ensure_query_is_executable()?;
+        self.view().ensure_query_is_executable()?;
         self.ensure_mutation_query_is_safe("soft_delete")?;
 
         if !M::soft_delete_enabled() {
@@ -192,7 +197,7 @@ impl<M: Model> QueryBuilder<M> {
         // Marking a trashed row again would change nothing but its stamp,
         // which a retention purge reads.
         let query = self.live_rows_only();
-        let (sql, params) = query.build_soft_delete_sql(query.db_type_for_sql()?)?;
+        let (sql, params) = query.build_soft_delete_sql(query.view().db_type_for_sql()?)?;
         query.run_mutation(&sql, params).await
     }
 
@@ -215,7 +220,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn restore(self) -> Result<u64> {
-        self.ensure_query_is_executable()?;
+        self.view().ensure_query_is_executable()?;
         self.ensure_mutation_query_is_safe("restore")?;
 
         if !M::soft_delete_enabled() {
@@ -227,7 +232,7 @@ impl<M: Model> QueryBuilder<M> {
         self.ensure_trash_mutation_has_filters("restore")?;
         // Judged before the scope is forced below: only a caller's own
         // `only_trashed()` lets the filters match every trashed row.
-        let db_type = self.db_type_for_sql()?;
+        let db_type = self.view().db_type_for_sql()?;
         self.ensure_mutation_can_exclude_a_row(db_type, "restore", true)?;
 
         // `restore()` only ever targets trashed rows, so the scope is forced here
@@ -241,7 +246,7 @@ impl<M: Model> QueryBuilder<M> {
         query.clauses.only_trashed = true;
         query.clauses.include_trashed = false;
 
-        let filter = query.where_bound(db_type)?;
+        let filter = query.view().where_bound(db_type)?;
         let (sql, params) = Self::deleted_at_update_sql(db_type, "NULL", filter);
 
         query.run_mutation(&sql, params).await
@@ -265,7 +270,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn force_delete(self) -> Result<u64> {
-        self.ensure_query_is_executable()?;
+        self.view().ensure_query_is_executable()?;
         self.ensure_mutation_query_is_safe("force_delete")?;
         self.ensure_trash_mutation_has_filters("force_delete")?;
 

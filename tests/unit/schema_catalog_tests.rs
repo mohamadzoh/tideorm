@@ -27,6 +27,7 @@ mod sqlite {
                  slug TEXT, FOREIGN KEY (a, b) REFERENCES pairs);
              CREATE INDEX idx_posts_expr ON posts (lower(slug), user_id);
              CREATE UNIQUE INDEX idx_posts_slug ON posts (slug);
+             CREATE UNIQUE INDEX idx_posts_live_user ON posts (user_id) WHERE slug IS NOT NULL;
              CREATE VIEW user_ids AS SELECT id FROM users;
              CREATE TABLE ledger (id INTEGER PRIMARY KEY AUTOINCREMENT);",
         )
@@ -97,7 +98,8 @@ mod sqlite {
             .map(|column| column.name.as_str())
             .collect();
         assert_eq!(keyed, ["user_id", "a", "b"]);
-        // A unique index of several columns makes none of them unique.
+        // A unique index of several columns makes none of them unique, and a
+        // partial one leaves its column free to repeat.
         assert!(
             posts
                 .iter()
@@ -127,6 +129,7 @@ mod sqlite {
             unique,
             primary,
             whole_columns: true,
+            partial: false,
         };
 
         assert_eq!(
@@ -135,6 +138,10 @@ mod sqlite {
                 IndexInfo {
                     whole_columns: false,
                     ..index("idx_posts_expr", &["user_id"], false, false)
+                },
+                IndexInfo {
+                    partial: true,
+                    ..index("idx_posts_live_user", &["user_id"], true, false)
                 },
                 index("idx_posts_slug", &["slug"], true, false),
             ]

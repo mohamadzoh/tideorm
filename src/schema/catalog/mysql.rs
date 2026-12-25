@@ -21,7 +21,8 @@ pub(super) const QUERIES: Queries = Queries {
     // part has a `sub_part`.
     indexes: "SELECT index_name AS name, column_name AS column_name, non_unique = 0 AS is_unique, \
               index_name = 'PRIMARY' AS is_primary, \
-              column_name IS NOT NULL AND sub_part IS NULL AS whole_column FROM information_schema.statistics \
+              column_name IS NOT NULL AND sub_part IS NULL AS whole_column, FALSE AS is_partial \
+              FROM information_schema.statistics \
               WHERE table_schema = COALESCE(?, DATABASE()) AND table_name = ? ORDER BY index_name, seq_in_index",
     foreign_keys: "SELECT column_name AS column_name, referenced_table_name AS references_table, \
                    referenced_column_name AS references_column FROM information_schema.key_column_usage \

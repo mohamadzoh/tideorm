@@ -193,16 +193,28 @@ impl AlterTableBuilder {
         add_index,
         add_index_named,
         add_unique_index,
-        add_unique_index_named
+        add_unique_index_named;
+        add_index_where,
+        add_index_named_where,
+        add_unique_index_where,
+        add_unique_index_named_where
     );
 
-    fn push_index(&mut self, name: String, columns: &[&str], unique: bool) -> &mut Self {
-        self.operations
-            .push(AlterOperation::AddIndex(IndexDefinition::new(
+    fn push_index(
+        &mut self,
+        name: String,
+        columns: &[&str],
+        unique: bool,
+        predicate: Option<&str>,
+    ) -> &mut Self {
+        self.operations.push(AlterOperation::AddIndex(
+            IndexDefinition::new(
                 name,
                 columns.iter().map(|column| column.to_string()).collect(),
                 unique,
-            )));
+            ),
+            predicate.map(str::to_string),
+        ));
         self
     }
 
@@ -284,7 +296,7 @@ impl AlterTableBuilder {
                     }
                 }
                 AlterOperation::ChangeColumn(..)
-                | AlterOperation::AddIndex(_)
+                | AlterOperation::AddIndex(..)
                 | AlterOperation::DropIndex(_)
                 | AlterOperation::AddForeignKey(_)
                 | AlterOperation::DropForeignKey(_) => {}
@@ -345,7 +357,8 @@ enum AlterOperation {
     DropColumn(String),
     RenameColumn(String, String),
     ChangeColumn(String, ColumnChange),
-    AddIndex(IndexDefinition),
+    /// An index, with a partial index's predicate.
+    AddIndex(IndexDefinition, Option<String>),
     DropIndex(String),
     AddForeignKey(ForeignKey),
     DropForeignKey(String),

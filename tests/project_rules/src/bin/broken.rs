@@ -38,6 +38,16 @@ pub struct BadName {
     pub id: i64,
 }
 
+/// `last4` reads `last_4`; `sha256` names its column.
+#[tideorm::model(table = "cards")]
+pub struct Card {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    pub last4: String,
+    #[tideorm(column = "sha256")]
+    pub sha256: String,
+}
+
 #[tideorm::model(table = "authors")]
 pub struct Author {
     #[tideorm(primary_key, auto_increment)]

@@ -50,6 +50,8 @@ pub struct HasOne<E: Model> {
     /// Table of the model owning the relation.
     #[cfg(feature = "entity-manager")]
     pub owner_table: &'static str,
+    /// The order and filter the relation field declares.
+    pub(crate) shape: crate::relations::RelationShape<E>,
     pub(crate) state: RelationState<Box<E>>,
 }
 
@@ -84,7 +86,7 @@ impl<E: Model> HasOne<E> {
     where
         F: FnOnce(QueryBuilder<E>) -> QueryBuilder<E> + Send,
     {
-        constraint_fn(self.query("HasOne::load_with")?)
+        self.query_with("HasOne::load_with", constraint_fn)?
             .first()
             .await
     }
@@ -99,7 +101,7 @@ impl<E: Model> HasOne<E> {
 
     crate::relations::state::one_row_cache!(
         E,
-        "Under an entity manager, the owner's next save deletes a child the relation no longer holds."
+        "Under an entity manager, the owner's next save deletes a child the relation no longer holds, unless the relation declares `latest`, `oldest` or `filter`: a save writes nothing through such a view."
     );
 }
 
@@ -129,6 +131,7 @@ where
             .parent_key(CONTEXT)
             .cloned()
             .and_then(|key| Ok((self.foreign_key, key, self.query(CONTEXT)?)));
-        load_one_in_entity_manager(&mut self.state, entity_manager, lookup, true).await
+        let plain = self.shape.is_plain();
+        load_one_in_entity_manager(&mut self.state, entity_manager, lookup, true, plain).await
     }
 }

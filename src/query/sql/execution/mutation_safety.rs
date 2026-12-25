@@ -2,6 +2,8 @@ use super::*;
 
 impl<M: Model> QueryBuilder<M> {
     pub(crate) fn ensure_mutation_query_is_safe(&self, operation: &str) -> Result<()> {
+        crate::model::ensure_not_append_only::<M>(operation)?;
+        self.ensure_runs_in_transaction(operation)?;
         match self.mutation_blocker() {
             Some(part) => Err(Error::query(format!(
                 "{} keeps a query's filters and scope only; {} cannot be part of it",
@@ -13,7 +15,7 @@ impl<M: Model> QueryBuilder<M> {
 
     fn has_explicit_mutation_filters(&self) -> bool {
         let is_vacuous = |condition: &WhereCondition| {
-            condition_is_vacuous(condition, |column| self.is_json_column(column))
+            condition_is_vacuous(condition, |column| self.view().is_json_column(column))
         };
         self.clauses
             .conditions
@@ -77,9 +79,9 @@ impl<M: Model> QueryBuilder<M> {
         trash_scope_counts: bool,
     ) -> Result<()> {
         let condition = if trash_scope_counts && self.clauses.only_trashed {
-            self.build_condition_for_db(db_type)
+            self.view().build_condition_for_db(db_type)
         } else {
-            self.filter_condition(db_type)
+            self.view().filter_condition(db_type)
         };
         if condition.is_trivially_true() {
             return Err(Error::query(format!(
@@ -98,8 +100,23 @@ impl<M: Model> QueryBuilder<M> {
         operation: &str,
         trash_scope_counts: bool,
     ) -> Result<BoundSql> {
+        crate::model::ensure_not_append_only::<M>(operation)?;
+        self.ensure_runs_in_transaction(operation)?;
         self.ensure_mutation_can_exclude_a_row(db_type, operation, trash_scope_counts)?;
-        Self::render_condition(db_type, &self.build_condition_for_db(db_type))
+        crate::query::QueryView::render_condition(
+            db_type,
+            &self.view().build_condition_for_db(db_type),
+        )
+    }
+
+    /// Refuse `operation` on a `transaction_only` model unless the connection
+    /// this query runs on is a transaction's.
+    pub(super) fn ensure_runs_in_transaction(&self, operation: &str) -> Result<()> {
+        if !M::transaction_only() {
+            return Ok(());
+        }
+        let connection = self.current_db()?.__get_connection()?;
+        crate::model::ensure_in_transaction::<M>(&connection, operation)
     }
 
     pub(crate) fn ensure_mutation_has_no_explicit_filters(&self, operation: &str) -> Result<()> {

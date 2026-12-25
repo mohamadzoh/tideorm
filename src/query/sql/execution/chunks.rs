@@ -171,7 +171,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub fn chunks(self, chunk_size: u64) -> Result<Chunks<M>> {
-        self.ensure_query_is_executable()?;
+        self.view().ensure_query_is_executable()?;
         self.ensure_query_is_chunkable(chunk_size)?;
         if self.clauses.rule_scope.checks_rows() {
             crate::rules::ensure_rows_allowed::<M>(
@@ -181,7 +181,7 @@ impl<M: Model> QueryBuilder<M> {
         }
 
         let primary_key = Self::chunk_primary_key_column()?;
-        self.ensure_chunk_key_is_original(primary_key)?;
+        self.view().ensure_chunk_key_is_original(primary_key)?;
         let cursor_column = format!("{}.{}", M::table_name(), primary_key);
         let order = self.chunk_order(primary_key)?;
         let remaining = self.clauses.limit_value;

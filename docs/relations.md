@@ -83,6 +83,36 @@ The `has_one`/`has_many`/`belongs_to`/`has_many_through` attribute may be left o
 | `related_key` | The pivot column holding the related model's key (`HasManyThrough`) | Required |
 | `pivot` | The pivot table (`HasManyThrough`) | The pivot model's table |
 | `morph_name` | The prefix of the `<name>_type` and `<name>_id` columns (polymorphic relations) | Required |
+| `latest`, `oldest` | A column of the related model to order its rows by, newest or oldest first (`HasOne`/`HasMany`) | No order |
+| `filter` | The path of a `fn(QueryBuilder<R>) -> QueryBuilder<R>` that narrows the related rows (`HasOne`/`HasMany`) | Every related row |
+
+### Ordered and Filtered Relations
+
+`latest`, `oldest` and `filter` shape every read of a `HasOne` or `HasMany` field, its lazy `load()`, `load_with()`, `exists()` and `count()` and its eager load alike. On a `HasOne`, `latest` picks the newest related row, which makes a relation of "the latest post", and `filter` a relation of "the published posts", beside the plain one:
+
+```rust,ignore
+#[tideorm::model(table = "users")]
+pub struct User {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    #[tideorm(has_many = "Post", foreign_key = "user_id")]
+    pub posts: HasMany<Post>,
+    #[tideorm(has_one = "Post", foreign_key = "user_id", latest = "published_at")]
+    pub latest_post: HasOne<Post>,
+    #[tideorm(has_many = "Post", foreign_key = "user_id", filter = "Post::published", latest = "published_at")]
+    pub published_posts: HasMany<Post>,
+}
+
+impl Post {
+    fn published(query: QueryBuilder<Self>) -> QueryBuilder<Self> {
+        query.where_eq(Post::PUBLISHED, true)
+    }
+}
+
+let users = User::query().with(User::LATEST_POST).get().await?;
+```
+
+The filter function gets the relation's query, already narrowed to the owner's rows, and may add any filter; `load_with` adds to it in turn. `latest` and `oldest` exclude each other, and on any other relation kind they and `filter` are a compile error. Rows holding NULL in the order column come last on every backend, and rows with an equal one come in key order, so a `HasOne` reads the same row each time. The declared order comes first: an `order_by` in the filter or in a `load_with` closure only breaks the ties left, and `reorder()` there replaces it. A filter that adds `or_where_*` joins the query's one OR group, which a `load_with` closure's `or_where_*` would join too: write an OR inside a filter with `where_any`. An eager load refuses a filter with a `limit()` or `offset()`, which would cut the rows of every parent at once. Through an entity manager, a shaped relation reads the rows its query picks and is a view of rows the plain relation owns: a save writes nothing through it, neither deleting the rows it no longer holds nor saving its copies, so save an edited row itself or through the plain relation.
 
 The derive emits a constant per relation, named after the field in upper case (`User::POSTS == "posts"`). Use it wherever a relation name is a string, such as `with(User::POSTS)`. Each relation `with()` can load also gets a typed one, `User::relations.posts`; see [Eager Loading](#eager-loading).
 
@@ -104,7 +134,7 @@ let has_posts: bool = user.posts.exists().await?;
 let post_count: u64 = user.posts.count().await?;
 ```
 
-`load()` returns rows in no particular order. To order, filter or page them, use `load_with`, whose closure gets the relation's query already filtered and adds to it:
+`load()` returns rows in no particular order, unless the field declares one (see [Ordered and Filtered Relations](#ordered-and-filtered-relations)). To order, filter or page them, use `load_with`, whose closure gets the relation's query already filtered and adds to it:
 
 ```rust
 let recent_posts = user.posts.load_with(|query| {
@@ -161,7 +191,7 @@ for user in &users {
 }
 ```
 
-Name a nested relation with a dot: `with("posts.comments")` loads every user's posts and every post's comments. Calls accumulate, and shared prefixes load once. A relation name is checked when the query runs; a typo is an "Unknown relation" error.
+Name a nested relation with a dot: `with("posts.comments")` loads every user's posts and every post's comments. Calls accumulate, and shared prefixes load once. A relation name is checked when the query runs; a typo is an "Unknown relation" error. A path takes at most 32 hops: a longer one is refused whole, the same way, before any of it loads.
 
 A typed relation is checked as the query compiles. `User::relations` has one field per relation `with()` can load, named as the relation field: `User::relations.posts` is a `Relation<User, Post>`, and `then` continues a path from the model it reaches:
 
@@ -191,6 +221,22 @@ Eager loading works for `HasOne`, `HasMany`, `BelongsTo`, `HasManyThrough`, `Mor
 
 Keys match by value, as the database matches them: an `i64` key finds the rows of an `i32` foreign key or of a text `*_id` column holding it. Where the column's collation matches keys that differ in case or accents (SQLite `NOCASE`, MySQL's default collations), each row goes to the parent whose key it holds byte for byte.
 
+### Loading Onto Models Already Read
+
+`load_relations(&mut models, relations)` eager-loads relations onto models you already hold, as `with()` would have: one query per relation and level for all of them, the rows set in each wrapper for `get_cached()`. It reads the database of the current scope, so wrap the call in `db.scope(..)` for models another handle read. It takes the same names and typed relations as `with()`, checks them the same way, and reads a relation again when it is already loaded. `load_missing(&mut models, relations)` loads a relation only onto the models that do not hold it yet, from `with()`, an earlier load or a deserialized payload, and runs no query when every model holds it; it decides at the root of a path, so `"posts.comments"` loads both levels for the models without posts and nothing for the others.
+
+```rust,ignore
+let mut users = User::query().where_eq(User::ACTIVE, true).get().await?;
+if wants_posts {
+    load_relations(&mut users, [User::POSTS]).await?;
+}
+load_missing(&mut users, [User::relations.profile]).await?;
+```
+
+### Refusing Lazy Loads
+
+A loop that calls `load()` once per row runs a query per row. The project rule `forbid_lazy_loading` (see [Project Rules](project-rules.md)) refuses every read a relation field makes on demand, `load()`, `load_with()`, `exists()` and `count()`, with an error that points at `with()` and `get_cached()`. It is judged by the related model's rules, so `[rules.allow]` exempts a relation by its related model. Eager loads, `load_relations` and `load_missing` are not lazy and stay allowed, and so is a relation `with()` cannot load (`self_ref`, `self_ref_many`, `morph_to`). A load through an entity manager is refused when it has to query; one the manager answers from a row it already tracks, or from rows `with()` already loaded, is not.
+
 ### Hidden Attributes in Eager-Loaded Payloads
 
 `to_json()` writes a cached relation inline, and filters each payload by the **target model's** `hidden` list, at any depth. A `User` that declares `hidden = "password_hash"` keeps it out of `post.to_json(None)`, though the call was made on `Post`:
@@ -209,6 +255,34 @@ The owning model's `hidden` list is not applied to a relation payload, so a colu
 ### Relations and Serde
 
 TideORM's generated serde writes a relation's cached rows when they are loaded, and leaves the wrappers out of the stored columns. Deserializing a model rebuilds its wrappers from its own key fields and keeps the cached payload, so a JSON round trip keeps loaded relations. A wrapper deserialized on its own, outside a model, carries only its cache, not the keys it would query by. `MorphTo` keeps no cache: it serializes nothing and ignores a payload.
+
+## Counting Related Rows
+
+`with_count::<R>(name, foreign_key, local_key, constrain)` reads each row together with how many related `R` rows it has, counted by a correlated subquery in the same statement. The keys are those of [`where_has`](advanced-queries.md#filtering-by-related-rows): `foreign_key` is `R`'s column that holds this model's `local_key`. `constrain` narrows the rows counted (`|q| q` counts them all), and `R`'s soft-delete scope applies. Chain `with_count` for more counts, each under a name of its own, and finish with `get()`, which returns `Vec<(M, RelatedCounts)>`; read a count with `counts["name"]` or `counts.get("name")`:
+
+```rust,ignore
+let authors = User::query()
+    .where_eq(User::ACTIVE, true)
+    .with_count::<Post>("posts", Post::USER_ID, User::ID, |q| q)
+    .with_count::<Post>("published", Post::USER_ID, User::ID, |q| q.where_eq(Post::PUBLISHED, true))
+    .get()
+    .await?;
+for (author, counts) in &authors {
+    println!("{}: {} posts, {} published", author.name, counts["posts"], counts["published"]);
+}
+```
+
+A row with no related rows counts 0. The query keeps its filters, order and limit; a union or `group_by()` is refused, since its rows are not the model's. To order by a count instead, use `order_by_related_count::<R>(foreign_key, local_key, direction, constrain)`, which takes the same keys and closure:
+
+```rust,ignore
+let most_published = User::query()
+    .order_by_related_count::<Post>(Post::USER_ID, User::ID, Order::Desc, |q| q.where_eq(Post::PUBLISHED, true))
+    .limit(10)
+    .get()
+    .await?;
+```
+
+To sum or average related values per row, group a query of the related model with [`aggregates_per_group`](advanced-queries.md#grouping-and-having).
 
 ## Many-to-Many
 

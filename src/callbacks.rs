@@ -22,6 +22,8 @@
 //!
 //! Implement `Callbacks` on your model type and override only the hooks you
 //! actually need.
+//! [`without_callbacks`] runs writes with every hook silenced, and
+//! [`after_commit`] defers work until the enclosing transaction commits.
 
 use crate::error::Result;
 
@@ -154,6 +156,109 @@ pub trait Callbacks: Sized {
     }
 }
 
+thread_local! {
+    /// How many [`without_callbacks`] scopes the current poll is inside.
+    static SILENCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the current poll runs inside [`without_callbacks`].
+fn silenced() -> bool {
+    SILENCED.with(|depth| depth.get() > 0)
+}
+
+/// One [`without_callbacks`] scope, closed when it drops.
+struct Silence;
+
+impl Silence {
+    fn enter() -> Self {
+        SILENCED.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+
+impl Drop for Silence {
+    fn drop(&mut self) {
+        SILENCED.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+
+/// Run `future` with every model callback silenced: the writes it awaits
+/// run no `before_*` or `after_*` hook, as a backfill or an import that
+/// should not send the emails an `after_create` sends. Validation still
+/// runs. The scope covers what `future` awaits, on whatever thread runs it,
+/// and not a task it spawns.
+///
+/// Run this example with the `sqlite` feature.
+///
+/// ```
+/// # #[cfg(feature = "sqlite")]
+/// # {
+/// use tideorm::prelude::*;
+/// # #[tideorm::model(table = "users")]
+/// # struct User { #[tideorm(primary_key, auto_increment)] id: i64, name: String }
+/// impl Callbacks for User {
+///     fn before_save(&mut self) -> tideorm::Result<()> {
+///         self.name = self.name.to_uppercase();
+///         Ok(())
+///     }
+/// }
+/// # tokio::runtime::Runtime::new().unwrap().block_on(async {
+/// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
+/// let loud = User::create(User { id: 0, name: "ada".into() }).await?;
+/// assert_eq!(loud.name, "ADA");
+/// let quiet = without_callbacks(User::create(User { id: 0, name: "grace".into() })).await?;
+/// assert_eq!(quiet.name, "grace");
+/// # Ok::<(), tideorm::Error>(())
+/// # }).unwrap();
+/// # }
+/// ```
+pub fn without_callbacks<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    crate::internal::per_poll(future, Silence::enter)
+}
+
+/// Run `hook` once the transaction the calling code's statements run in
+/// commits, or at once when they run in none (a pool's `db.scope()`, even
+/// inside another database's transaction): the place for work that must not happen for a
+/// write that rolls back, such as sending an email or queueing a job from
+/// an `after_create` callback.
+///
+/// Inside a savepoint the hook waits for the outermost transaction: a
+/// savepoint's commit hands it on, and a rollback, of the savepoint or of
+/// any transaction around it, drops it unrun. Hooks run in the order they
+/// were queued, after the commit and in the code that awaited it; a hook
+/// that panics unwinds through that call once the rest have run, after
+/// the data is committed. A commit that fails, or is cancelled before it reports,
+/// runs none. Work a hook should await belongs in a task it spawns.
+///
+/// Run this example with the `sqlite` feature.
+///
+/// ```
+/// # #[cfg(feature = "sqlite")]
+/// # {
+/// use std::sync::{Arc, Mutex};
+/// use tideorm::prelude::*;
+/// # #[tideorm::model(table = "users")]
+/// # struct User { #[tideorm(primary_key, auto_increment)] id: i64, name: String }
+/// # tokio::runtime::Runtime::new().unwrap().block_on(async {
+/// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
+/// let sent = Arc::new(Mutex::new(Vec::new()));
+/// let outbox = sent.clone();
+/// require_db()?.transaction(async |_| {
+///     let user = User::create(User { id: 0, name: "Ada".into() }).await?;
+///     after_commit(move || outbox.lock().unwrap().push(user.name));
+///     assert!(sent.lock().unwrap().is_empty(), "not before the commit");
+///     Ok(())
+/// })
+/// .await?;
+/// assert_eq!(*sent.lock().unwrap(), ["Ada"]);
+/// # Ok::<(), tideorm::Error>(())
+/// # }).unwrap();
+/// # }
+/// ```
+pub fn after_commit(hook: impl FnOnce() + Send + 'static) {
+    crate::cache::after_commit(Box::new(hook));
+}
+
 // The `*Dispatch` traits below implement autoref specialization: a bounded impl
 // on `&mut T` / `&T` (requiring `T: Callbacks`) plus an unbounded no-op fallback
 // on `&&mut T` / `&&T`. `Callbacks` is optional, so this is how a model that
@@ -194,6 +299,9 @@ pub trait AfterCreateDispatch<T> {
 
 impl<T: Callbacks> AfterCreateDispatch<T> for &T {
     fn run_after_create(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.after_create()?;
         self.after_save()
     }
@@ -212,6 +320,9 @@ pub trait BeforeValidationDispatch<T> {
 
 impl<T: Callbacks> BeforeValidationDispatch<T> for &mut T {
     fn run_before_validation(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.before_validation()
     }
 }
@@ -229,6 +340,9 @@ pub trait AfterValidationDispatch<T> {
 
 impl<T: Callbacks> AfterValidationDispatch<T> for &T {
     fn run_after_validation(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.after_validation()
     }
 }
@@ -246,6 +360,9 @@ pub trait BeforeSaveDispatch<T> {
 
 impl<T: Callbacks> BeforeSaveDispatch<T> for &mut T {
     fn run_before_save(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.before_save()
     }
 }
@@ -263,6 +380,9 @@ pub trait BeforeCreateOnlyDispatch<T> {
 
 impl<T: Callbacks> BeforeCreateOnlyDispatch<T> for &mut T {
     fn run_before_create_only(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.before_create()
     }
 }
@@ -280,6 +400,9 @@ pub trait BeforeUpdateOnlyDispatch<T> {
 
 impl<T: Callbacks> BeforeUpdateOnlyDispatch<T> for &mut T {
     fn run_before_update_only(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.before_update()
     }
 }
@@ -297,6 +420,9 @@ pub trait AfterUpdateDispatch<T> {
 
 impl<T: Callbacks> AfterUpdateDispatch<T> for &T {
     fn run_after_update(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.after_update()?;
         self.after_save()
     }
@@ -315,6 +441,9 @@ pub trait BeforeDeleteDispatch<T> {
 
 impl<T: Callbacks> BeforeDeleteDispatch<T> for &T {
     fn run_before_delete(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.before_delete()
     }
 }
@@ -332,6 +461,9 @@ pub trait AfterDeleteDispatch<T> {
 
 impl<T: Callbacks> AfterDeleteDispatch<T> for &T {
     fn run_after_delete(self) -> Result<()> {
+        if silenced() {
+            return Ok(());
+        }
         self.after_delete()
     }
 }

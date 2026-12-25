@@ -38,6 +38,10 @@ pub struct PendingInvalidations {
     databases: HashSet<Arc<str>>,
     all: bool,
     undo: Vec<Box<dyn FnOnce() + Send>>,
+    /// What to run once the transaction commits: handed to the enclosing
+    /// transaction by a savepoint's commit, run by an independent one's, and
+    /// dropped unrun by a rollback.
+    on_commit: Vec<Box<dyn FnOnce() + Send>>,
     /// The migration and seed locks, which survive savepoint completion
     /// until the enclosing transaction commits or rolls back. Each mutex also
     /// serializes the operations of its kind sharing that transaction. The
@@ -82,6 +86,7 @@ impl PendingInvalidations {
             databases: HashSet::new(),
             all: false,
             undo: Vec::new(),
+            on_commit: Vec::new(),
             ledger_locks,
         }
     }
@@ -106,13 +111,20 @@ impl PendingInvalidations {
     /// Invalidate again what the transaction's writes invalidated, now that it
     /// has committed. Inside an enclosing transaction this records it there
     /// as well, to be replayed when that one commits. Only a savepoint hands
-    /// it undo steps: an independent transaction's commit is already final.
-    pub(crate) fn replay(mut self) {
+    /// it undo steps and its after-commit work: an independent transaction's
+    /// commit is already final, and returns the work for its caller to run
+    /// once no record is locked.
+    #[must_use = "the after-commit work of an independent transaction must be run"]
+    pub(crate) fn replay(mut self) -> AfterCommit {
         let undo = std::mem::take(&mut self.undo);
+        let mut on_commit = std::mem::take(&mut self.on_commit);
         if let Some(enclosing) = &self.enclosing {
-            enclosing.lock().undo.extend(undo);
+            let mut enclosing = enclosing.lock();
+            enclosing.undo.extend(undo);
+            enclosing.on_commit.append(&mut on_commit);
         }
         self.replay_invalidations();
+        AfterCommit(on_commit)
     }
 
     /// Invalidate again what the transaction's writes invalidated, recording
@@ -161,6 +173,42 @@ pub(crate) fn replace(record: Option<Record>) -> PendingGuard {
 /// transaction nothing can roll back, and `undo` is dropped unrun.
 pub(crate) fn undo_on_rollback(undo: impl FnOnce() + Send + 'static) {
     record(|pending| pending.undo.push(Box::new(undo)));
+}
+
+/// Run `hook` once the innermost open transaction commits, or now when no
+/// transaction is open.
+pub(crate) fn after_commit(hook: Box<dyn FnOnce() + Send>) {
+    let now = CURRENT.with(|slot| match slot.borrow().as_ref() {
+        Some(pending) => {
+            pending.lock().on_commit.push(hook);
+            None
+        }
+        None => Some(hook),
+    });
+    if let Some(hook) = now {
+        hook();
+    }
+}
+
+/// The work queued with [`after_commit`] for a transaction that has
+/// committed, in the order it was queued.
+pub(crate) struct AfterCommit(Vec<Box<dyn FnOnce() + Send>>);
+
+impl AfterCommit {
+    /// Run the work, in the scope of the code that ended the transaction.
+    /// A hook that panics does not stop the ones queued after it, since the
+    /// data is committed either way: the first panic resumes once all ran.
+    pub(crate) fn run(self) {
+        let mut panicked = None;
+        for hook in self.0 {
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(hook)) {
+                panicked.get_or_insert(payload);
+            }
+        }
+        if let Some(payload) = panicked {
+            std::panic::resume_unwind(payload);
+        }
+    }
 }
 
 /// Whether a transaction is open in the current poll.

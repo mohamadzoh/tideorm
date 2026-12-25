@@ -54,7 +54,10 @@ fn test_generate_cache_key_is_stable_for_equivalent_structured_queries() {
             .limit(10)
     };
 
-    assert_eq!(build().generate_cache_key(), build().generate_cache_key());
+    assert_eq!(
+        build().view().generate_cache_key(),
+        build().view().generate_cache_key()
+    );
 }
 
 #[test]
@@ -67,7 +70,10 @@ fn test_generate_cache_key_changes_when_window_definition_changes() {
             .order_by("score", Order::Desc),
     );
 
-    assert_ne!(baseline.generate_cache_key(), changed.generate_cache_key());
+    assert_ne!(
+        baseline.view().generate_cache_key(),
+        changed.view().generate_cache_key()
+    );
 }
 
 #[test]
@@ -77,8 +83,8 @@ fn test_explicit_cache_key_is_namespaced_per_model() {
     let post_query = CacheKeyTestPost::query().cache_with_key("recent", ttl);
 
     assert_ne!(
-        user_query.generate_cache_key(),
-        post_query.generate_cache_key()
+        user_query.view().generate_cache_key(),
+        post_query.view().generate_cache_key()
     );
 }
 
@@ -116,17 +122,19 @@ fn test_operand_bound_values_participate_in_the_cache_key() {
         ),
     ] {
         assert_eq!(
-            one.build_select_sql_with_params_for_db(DatabaseType::Postgres)
+            one.view()
+                .build_select_sql_with_params_for_db(DatabaseType::Postgres)
                 .unwrap()
                 .0,
-            two.build_select_sql_with_params_for_db(DatabaseType::Postgres)
+            two.view()
+                .build_select_sql_with_params_for_db(DatabaseType::Postgres)
                 .unwrap()
                 .0,
             "{operand}"
         );
         assert_ne!(
-            one.generate_cache_key(),
-            two.generate_cache_key(),
+            one.view().generate_cache_key(),
+            two.view().generate_cache_key(),
             "{operand}"
         );
     }
@@ -207,14 +215,14 @@ fn test_cache_tags_cover_joined_and_union_operand_tables() {
         "cache_key_test_posts.id",
         "cache_key_test_users.id",
     );
-    assert_eq!(joined.cache_tables(), vec![posts, users.clone()]);
+    assert_eq!(joined.view().cache_tables(), vec![posts, users.clone()]);
 
     for composed in [
         CacheKeyTestPost::query().union(CacheKeyTestUser::query()),
         CacheKeyTestPost::query().union_all(CacheKeyTestUser::query()),
     ] {
         assert!(composed.clauses.dependencies.contains(&users));
-        assert!(composed.cache_tables().contains(&users));
+        assert!(composed.view().cache_tables().contains(&users));
     }
 }
 
@@ -418,6 +426,7 @@ fn test_cache_keys_preserve_binding_representations() {
     let key = |value: Value| {
         CacheKeyTestUser::query()
             .where_raw_with("id = ?", vec![value])
+            .view()
             .generate_cache_key()
     };
     let a = Value::from(rust_decimal::Decimal::new(10, 1));

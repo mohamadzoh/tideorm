@@ -106,13 +106,34 @@ A transaction ends only its own level. Rolling one back first rolls back the lev
 
 Two nested transactions run side by side with `join!` take turns, one savepoint at a time.
 
+## Running Code After the Commit
+
+`after_commit(f)` queues `f`, a synchronous `FnOnce`, to run once the transaction the calling code's statements run in has committed, or at once when they run in none (a pool's `db.scope()`, even inside another database's transaction): the place to send an email, publish an event or schedule a job for a write that must not be announced when it rolls back. Outside a transaction `f` runs at once, so code that calls it works either way, and a [callback](callbacks.md#work-after-the-commit) can call it.
+
+```rust,ignore
+db.transaction(async |_| {
+    let order = Order::create(order).await?;
+    after_commit(move || {
+        tokio::spawn(notify_warehouse(order.id));
+    });
+    Ok(())
+})
+.await?;
+```
+
+- In a savepoint, `f` waits for the outermost transaction: the savepoint's commit hands it to the transaction around it, and a rollback of the savepoint, or of any transaction around it, drops it unrun.
+- The queued work runs in the order it was queued, after the commit, in the code that awaited it. A panic in `f` unwinds through that call once the rest of the work has run, after the data is committed.
+- `test_transaction` always rolls back, so work queued inside one never runs: assert on what the test wrote, not on what a hook would send.
+- A commit that fails, or is cancelled before it reports, runs none of it.
+- `f` cannot await. Spawn a task for work that does.
+
 ## Transactions and Concurrent Tasks
 
 A transaction, like a `scope`, follows the future it was given: it is installed each time that future is polled. So:
 
 - calls awaited in the closure join it;
 - futures run together inside it with `join!`, `try_join!` or `select!` join it too, since they are polled as part of its future. They share its one connection, so their statements run one after another;
-- a task started with `tokio::spawn` (or `async_std::task::spawn`) does **not**. It is polled on its own, so its calls run on the global database, outside the transaction: they commit on their own and stay if the transaction rolls back, they cannot see its uncommitted rows, and they can wait on locks it holds.
+- a task started with `tokio::spawn` does **not**. It is polled on its own, so its calls run on the global database, outside the transaction: they commit on their own and stay if the transaction rolls back, they cannot see its uncommitted rows, and they can wait on locks it holds.
 
 ```rust
 let user = db.transaction(async move |_tx| {
@@ -128,6 +149,8 @@ let user = db.transaction(async move |_tx| {
 let db = tenant_db.clone();
 tokio::spawn(async move { db.scope(send_welcome(&user)).await });
 ```
+
+A model marked `#[tideorm(transaction_only)]` turns such a write into an error: an insert, update or delete of its rows that would run outside a transaction is refused, naming the table, so a spawned task's write fails instead of committing on its own. See [Struct Options](models.md#struct-options).
 
 ## Isolation Level and Access Mode
 
@@ -217,7 +240,7 @@ async fn transfer_with_retry(db: &Database, from: i64, to: i64, amount: i64) -> 
 }
 ```
 
-The closure can run more than once, so send emails and other effects outside the database after it returns. Inside another transaction on the same pool it runs once, as a savepoint that ignores `options` (the enclosing transaction began with its own): a deadlock or a serialization failure aborts the enclosing transaction, so retry that one. It never retries a lost connection: one lost while the `COMMIT` is on the wire leaves the outcome unknown, and the database may have committed. Make retried work safe to repeat, or check for its effect first. [Errors](errors.md#retrying-a-transaction) has the details. See [Compatible Servers](compatible-servers.md) for the transaction behaviour of CockroachDB, TiDB and Vitess.
+The closure can run more than once, so send emails and other effects outside the database after it returns. Each attempt runs a clone of the closure, so what it moves in must be `Clone`; borrow anything that is not. Inside another transaction on the same pool it runs once, as a savepoint that ignores `options` (the enclosing transaction began with its own): a deadlock or a serialization failure aborts the enclosing transaction, so retry that one. It never retries a lost connection: one lost while the `COMMIT` is on the wire leaves the outcome unknown, and the database may have committed. Make retried work safe to repeat, or check for its effect first. [Errors](errors.md#retrying-a-transaction) has the details. See [Compatible Servers](compatible-servers.md) for the transaction behaviour of CockroachDB, TiDB and Vitess.
 
 ## Leaked Handles
 

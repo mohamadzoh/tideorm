@@ -23,10 +23,12 @@ use crate::internal::InternalModel;
 use crate::model::Model;
 use crate::query::QueryBuilder;
 
+mod in_hand;
 pub(super) mod keys;
 mod paths;
 mod typed;
 
+pub use in_hand::{load_missing, load_relations};
 pub use paths::{RelationPath, RelationTree};
 pub use typed::{EagerRelation, Relation};
 
@@ -81,6 +83,12 @@ pub trait EagerLoadModel: Model + InternalModel {
     async fn __eager_load(models: &mut [Self], relation_tree: &RelationTree) -> Result<()>
     where
         Self: Sized;
+
+    /// Whether the relation `name` holds a load; `None` for a name with no
+    /// eager path.
+    fn __relation_is_loaded(&self, _name: &str) -> Option<bool> {
+        None
+    }
 }
 
 /// Resolve the next level of a to-many relation for every parent at once.
@@ -157,14 +165,7 @@ impl<M: Model> EagerQueryBuilder<M> {
     /// # }
     /// ```
     pub fn with(mut self, relation: impl EagerRelation<M>) -> Self {
-        let relation = relation.eager_path();
-        let path = if relation.split('.').any(str::is_empty) {
-            RelationPath {
-                segments: vec![relation.to_owned()],
-            }
-        } else {
-            RelationPath::parse(relation)
-        };
+        let path = RelationPath::eager(relation.eager_path());
         self.relation_tree.add_path(&path);
         self
     }

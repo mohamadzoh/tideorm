@@ -41,13 +41,31 @@ fn generate_debug_impl(ctx: &BuildContext) -> TokenStream2 {
         return quote! {};
     }
     let struct_name = &ctx.struct_name;
-    let field_idents = ctx.fields.iter().map(ModelField::ident);
-    let field_names = ctx.fields.iter().map(ModelField::name);
+    // An encrypted or hidden field holds a secret in plain text, which `{:?}`
+    // would carry into logs; the soft-delete column is hidden by default only.
+    let soft_delete = ctx.soft_delete.as_ref().map(|(field, _)| field);
+    // The `files` field holds every attachment, so a hidden one hides it all.
+    let hides_attachment = ctx
+        .hidden_attrs
+        .iter()
+        .any(|name| ctx.has_one_files.contains(name) || ctx.has_many_files.contains(name));
+    let fields = ctx.fields.iter().map(|field| {
+        let name = field.name();
+        let ident = field.ident();
+        if ctx.is_encrypted(field)
+            || (ctx.hidden_attrs.contains(&name) && soft_delete != Some(ident))
+            || (hides_attachment && name == "files")
+        {
+            quote!(.field(#name, &::std::format_args!("<redacted>")))
+        } else {
+            quote!(.field(#name, &self.#ident))
+        }
+    });
     quote! {
         impl ::std::fmt::Debug for #struct_name {
             fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 f.debug_struct(#struct_name_str)
-                    #(.field(#field_names, &self.#field_idents))*
+                    #(#fields)*
                     .finish()
             }
         }

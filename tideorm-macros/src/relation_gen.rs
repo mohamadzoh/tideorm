@@ -83,6 +83,12 @@ fn build_relation_assignment(ctx: &BuildContext, field: &ModelField) -> syn::Res
                 }
             };
             let relation_name = field.name();
+            // A mistake in the shape is reported with the context's
+            // attribute errors.
+            let constructor = match relation_shape(field).ok().flatten() {
+                Some(shape) => quote!(#constructor.__shaped(#shape)),
+                None => constructor,
+            };
             quote! {
                 let relation = #constructor.with_parent_pk(
                     self.#local_key_ident.clone(),
@@ -170,4 +176,52 @@ fn build_relation_assignment(ctx: &BuildContext, field: &ModelField) -> syn::Res
         #relation
         self.#ident = relation;
     })
+}
+
+/// The `RelationShape` a relation field's `latest`, `oldest` and `filter`
+/// declare, or `None` when it declares none; an error for them on another
+/// kind of relation, or for `latest` and `oldest` together.
+pub(crate) fn relation_shape(field: &ModelField) -> syn::Result<Option<TokenStream2>> {
+    let (latest, oldest, filter) = (&field.latest, &field.oldest, &field.filter);
+    if latest.is_none() && oldest.is_none() && filter.is_none() {
+        return Ok(None);
+    }
+    let error = |message: &str| syn::Error::new_spanned(field.ident(), message);
+    if !matches!(
+        field.relation_kind(),
+        Some(RelationKind::HasOne | RelationKind::HasMany)
+    ) {
+        return Err(error(
+            "`latest`, `oldest` and `filter` shape a `has_one` or `has_many` relation only",
+        ));
+    }
+    let order = match (latest, oldest) {
+        (Some(_), Some(_)) => {
+            return Err(error(
+                "a relation is ordered by `latest` or by `oldest`, not both",
+            ));
+        }
+        (Some(column), None) => quote!(Some((#column, ::tideorm::query::Order::Desc))),
+        (None, Some(column)) => quote!(Some((#column, ::tideorm::query::Order::Asc))),
+        (None, None) => quote!(None),
+    };
+    let related = field
+        .related_types()
+        .into_iter()
+        .next()
+        .ok_or_else(|| error("the relation names no related model"))?;
+    let filter = match filter {
+        Some(path) => {
+            let path: syn::Path = syn::parse_str(path).map_err(|_| {
+                error("`filter` takes the path of a function, such as \"Post::published\"")
+            })?;
+            quote! {
+                Some(#path as fn(::tideorm::query::QueryBuilder<#related>) -> ::tideorm::query::QueryBuilder<#related>)
+            }
+        }
+        None => quote!(None),
+    };
+    Ok(Some(
+        quote!(::tideorm::relations::RelationShape::<#related>::new(#order, #filter)),
+    ))
 }

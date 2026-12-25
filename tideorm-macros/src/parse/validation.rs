@@ -24,6 +24,7 @@ enum Applies {
     Any,
     Text,
     Number,
+    Decimal,
 }
 
 /// Every rule `#[validate(..)]` accepts: its name, its `ValidationRule`
@@ -42,6 +43,12 @@ const RULES: &[(&str, &str, Arity, Applies)] = &[
     ("min", "Min", Arity::Number, Applies::Number),
     ("max", "Max", Arity::Number, Applies::Number),
     ("range", "Range", Arity::Range, Applies::Number),
+    (
+        "decimal_places",
+        "DecimalPlaces",
+        Arity::Count,
+        Applies::Decimal,
+    ),
     ("regex", "Regex", Arity::Text, Applies::Text),
 ];
 
@@ -203,6 +210,10 @@ fn ensure_validation_compatibility(
         Applies::Number => (
             field.supports_numeric_validations(),
             "a numeric field or string field",
+        ),
+        Applies::Decimal => (
+            field.base_type_is(&["Decimal"]) || field.supports_string_validations(),
+            "a Decimal or string field",
         ),
     };
     if compatible {

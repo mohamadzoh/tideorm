@@ -9,7 +9,7 @@ struct RuleUser {
 }
 
 fn raw_in(query: &QueryBuilder<RuleUser>) -> Option<&'static str> {
-    query.raw_sql_used()
+    query.view().raw_sql_used()
 }
 
 #[test]
@@ -74,5 +74,5 @@ fn conditions_of_or_groups_are_read() {
         .or_where_eq("name", "a")
         .or_where_in("name", ["b", "c"])
         .end_or();
-    assert_eq!(query.all_conditions().len(), 3);
+    assert_eq!(query.view().all_conditions().len(), 3);
 }

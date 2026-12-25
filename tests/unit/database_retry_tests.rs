@@ -156,3 +156,23 @@ mod sqlite {
         assert!(written(&db).await.is_empty());
     }
 }
+
+/// Compiles only while a retried transaction whose closure holds a borrowed
+/// input across an await can be spawned, as a web handler's future is.
+#[allow(dead_code)]
+fn a_retried_transaction_borrowing_its_input_is_send(
+    db: &'static Database,
+) -> impl Future<Output = Result<usize>> + Send {
+    async fn place_order(cart: &[u32], _tx: &Transaction) -> Result<usize> {
+        crate::internal::driver::__rt::yield_now().await;
+        Ok(cart.len())
+    }
+    async move {
+        let cart = vec![1, 2];
+        let cart = &cart;
+        db.transaction_retrying(TransactionOptions::default(), 3, async |tx| {
+            place_order(cart, tx).await
+        })
+        .await
+    }
+}

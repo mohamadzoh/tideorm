@@ -42,6 +42,9 @@ pub struct Rules {
     pub max_in_values: Option<u32>,
     /// No raw SQL: raw query fragments and the raw statements of `Database`.
     pub forbid_raw_sql: bool,
+    /// No relation read on demand: a relation field's `load()`, `load_with()`,
+    /// `count()` or `exists()` reading rows of the model.
+    pub forbid_lazy_loading: bool,
 }
 
 impl Rules {
@@ -53,6 +56,7 @@ impl Rules {
         max_joins: None,
         max_in_values: None,
         forbid_raw_sql: false,
+        forbid_lazy_loading: false,
     };
 }
 
@@ -67,6 +71,9 @@ pub(crate) enum RuleScope {
     RowsChecked,
     /// A relation's own query: only raw SQL, which a `load_with` closure may add.
     Relation,
+    /// A relation field's read on demand (`load()`, `load_with()`, `count()`,
+    /// `exists()`): raw SQL and `forbid_lazy_loading`.
+    Lazy,
     /// A lookup TideORM writes itself: no rule.
     Internal,
 }
@@ -124,7 +131,17 @@ pub(crate) fn ensure_rows_allowed<M: ModelMeta>(
     what: impl std::fmt::Display,
     rows: Option<u64>,
 ) -> Result<()> {
-    let Some(max) = M::__rules().max_rows else {
+    ensure_rows_allowed_by(M::__rules(), std::any::type_name::<M>(), what, rows)
+}
+
+/// [`ensure_rows_allowed`] for the model `type_name` names, held to `rules`.
+pub(crate) fn ensure_rows_allowed_by(
+    rules: &Rules,
+    type_name: &str,
+    what: impl std::fmt::Display,
+    rows: Option<u64>,
+) -> Result<()> {
+    let Some(max) = rules.max_rows else {
         return Ok(());
     };
     let reads = match rows {
@@ -135,7 +152,7 @@ pub(crate) fn ensure_rows_allowed<M: ModelMeta>(
     Err(Error::query(format!(
         "{reads} of {}, and the project rules allow at most {max} per query \
          (max_rows in tideorm.toml): read at most that many with limit(), paginate() or chunk()",
-        short_name(std::any::type_name::<M>())
+        short_name(type_name)
     )))
 }
 

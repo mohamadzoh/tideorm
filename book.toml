@@ -1,5 +1,6 @@
 [book]
 title = "TideORM"
+description = "TideORM, an async ActiveRecord ORM for Rust: your structs are the models and their relations are fields, on PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, YugabyteDB, TiDB and Vitess."
 authors = ["TideORM contributors"]
 language = "en"
 src = "docs"
