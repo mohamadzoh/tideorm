@@ -320,7 +320,7 @@ Schema sync can also register compiled models by source path with glob-style pat
 ## Stability
 
 - **Nothing breaks within a minor version.** Patch releases (0.20.x) only fix bugs. Code that compiles against 0.20.0 compiles against every later 0.20 release.
-- **Breaking changes wait for the next minor version (0.20).** It is announced on GitHub at least four weeks before it ships, with an upgrade note for every change.
+- **Breaking changes wait for the next minor version (0.21),** with an upgrade note for every change.
 - **Fixes are batched into patch releases,** not published one at a time.
 - **The minimum supported Rust version is 1.94.**
 
