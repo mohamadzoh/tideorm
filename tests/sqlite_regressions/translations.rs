@@ -78,3 +78,148 @@ async fn to_json_in_renders_one_language() {
     let rendered = Article::try_collection_to_json(articles.as_slice(), None).unwrap();
     assert_eq!(rendered[0]["title"], "Hello");
 }
+
+#[tideorm::model(
+    table = "translated_secrets",
+    translatable = "title",
+    hidden = "secret"
+)]
+struct Guarded {
+    #[tideorm(primary_key)]
+    id: i64,
+    title: String,
+    secret: String,
+    translations: Option<serde_json::Value>,
+}
+
+impl HasTranslations for Guarded {
+    fn translatable_fields() -> Vec<&'static str> {
+        vec!["title"]
+    }
+
+    fn allowed_languages() -> Vec<String> {
+        vec!["en".to_string()]
+    }
+
+    fn fallback_language() -> String {
+        "en".to_string()
+    }
+
+    fn get_translations_data(&self) -> Result<TranslationsData, TranslationError> {
+        Ok(self
+            .translations
+            .as_ref()
+            .map_or_else(TranslationsData::new, TranslationsData::from_json))
+    }
+
+    fn set_translations_data(&mut self, data: TranslationsData) -> Result<(), TranslationError> {
+        self.translations = Some(data.to_json());
+        Ok(())
+    }
+
+    fn get_default_value(&self, _field: &str) -> Result<serde_json::Value, TranslationError> {
+        Ok(serde_json::json!(self.title))
+    }
+}
+
+#[test]
+fn translated_json_leaves_hidden_fields_out() {
+    let model = Guarded {
+        id: 1,
+        title: "Hello".into(),
+        secret: "s3cret".into(),
+        translations: None,
+    };
+    for json in [
+        model.to_translated_json_in("en"),
+        model.to_translated_json(None),
+        model.to_json_with_all_translations(),
+    ] {
+        assert_eq!(json["title"], "Hello", "{json}");
+        assert!(json.get("secret").is_none(), "{json}");
+    }
+}
+
+#[tideorm::model(table = "typed_translations")]
+struct TypedPost {
+    #[tideorm(primary_key)]
+    id: i64,
+    title: tideorm::translations::Translated,
+    summary: Option<tideorm::translations::Translated<String>>,
+    views: i64,
+}
+
+#[tideorm::model(table = "json_twin")]
+struct JsonTwin {
+    #[tideorm(primary_key)]
+    id: i64,
+    title: serde_json::Value,
+    summary: Option<serde_json::Value>,
+}
+
+#[tokio::test]
+async fn a_translated_field_is_stored_in_its_own_column() {
+    use tideorm::translations::Translated;
+
+    let db = global_memory_database(
+        "CREATE TABLE typed_translations(id INTEGER PRIMARY KEY, title JSON NOT NULL, summary JSON, views INTEGER NOT NULL)",
+    )
+    .await;
+    let title = Translated::from([("en", "Shoes"), ("ar", "أحذية")]);
+    TypedPost::create(TypedPost {
+        id: 1,
+        title: title.clone(),
+        summary: None,
+        views: 0,
+    })
+    .await
+    .unwrap();
+
+    let mut post = TypedPost::find(1).await.unwrap().unwrap();
+    assert_eq!(post.title, title);
+    assert_eq!(post.summary, None);
+
+    // Only the changed column is written, so a concurrent write of another stays.
+    db.exec_raw("UPDATE typed_translations SET views = 7")
+        .await
+        .unwrap();
+    post.title.set("en", "Boots");
+    post.update().await.unwrap();
+    let stored = TypedPost::find(1).await.unwrap().unwrap();
+    assert_eq!(stored.title.get("en").map(String::as_str), Some("Boots"));
+    assert_eq!(stored.title.get("ar").map(String::as_str), Some("أحذية"));
+    assert_eq!(stored.views, 7);
+
+    let found = TypedPost::query()
+        .where_json_contains(TypedPost::columns.title, serde_json::json!({"en": "Boots"}))
+        .get()
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+
+    for malformed in ["'\"Shoes\"'", "'{\"en\": 1}'", "'null'"] {
+        db.exec_raw(&format!(
+            "UPDATE typed_translations SET title = {malformed}"
+        ))
+        .await
+        .unwrap();
+        let error = TypedPost::find(1).await.unwrap_err().to_string();
+        assert!(error.contains("title"), "{malformed}: {error}");
+    }
+}
+
+#[test]
+fn a_translated_field_syncs_as_a_json_field_does() {
+    let types = |schema: tideorm::sync::ModelSchema| {
+        schema
+            .columns
+            .iter()
+            .filter(|column| column.name != "views")
+            .map(|column| format!("{column:?}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        types(TypedPost::__get_sync_schema()),
+        types(JsonTwin::__get_sync_schema())
+    );
+}

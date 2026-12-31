@@ -3,6 +3,7 @@ use super::*;
 use std::future::Future;
 
 use crate::logging::EngineLog;
+use crate::query::advanced::OrderTerm;
 
 mod chunks;
 mod counted;
@@ -20,6 +21,7 @@ pub use find_or_create::FoundOrCreated;
 pub use rows::{RowStream, SimplePage};
 pub use shaped_reads::Paginated;
 
+pub(in crate::query) use hash_helpers::hash_expression;
 use hash_helpers::{hash_or_group, hash_where_condition};
 
 impl<M: Model> QueryBuilder<M> {
@@ -454,6 +456,11 @@ impl<'a> QueryView<'a> {
                 collect_tables_from_sql(expression, &mut tables);
             }
         }
+        for term in &self.clauses.order_terms {
+            if let OrderTerm::Raw { sql, .. } = term {
+                collect_tables_from_sql(sql, &mut tables);
+            }
+        }
 
         for condition in self.all_conditions() {
             collect_condition_tables(condition, &mut tables);
@@ -516,6 +523,7 @@ impl<'a> QueryView<'a> {
 
         self.clauses.joins.hash(hasher);
         self.clauses.group_by.hash(hasher);
+        self.clauses.outputs.hash(hasher);
 
         for having in &self.clauses.having_conditions {
             having.hash_into(hasher);

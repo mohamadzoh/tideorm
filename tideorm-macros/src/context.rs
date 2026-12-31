@@ -11,6 +11,7 @@ use crate::parse::{
     resolve_db_field, unraw_ident, variant_ident,
 };
 use crate::relation_gen::build_relation_wiring;
+use crate::type_paths::with_self_named;
 use helpers::*;
 
 pub(crate) struct BuildContext {
@@ -24,6 +25,8 @@ pub(crate) struct BuildContext {
     pub(crate) schema_name: Option<String>,
     /// The soft-delete timestamp field and its column, when `soft_delete` is on.
     pub(crate) soft_delete: Option<(Ident, String)>,
+    /// `read_only`: a view, or a table something else writes.
+    pub(crate) read_only: bool,
     /// `append_only`: the model's rows are only ever inserted.
     pub(crate) append_only: bool,
     /// `transaction_only`: the model's rows are written only inside a
@@ -170,6 +173,13 @@ impl BuildContext {
                  add soft_delete, or drop deleted_at_column",
             ));
         }
+        if input.read_only && (input.append_only || input.transaction_only) {
+            return Err(syn::Error::new_spanned(
+                &input.ident,
+                "#[tideorm(read_only)] already refuses every write, so it cannot be combined \
+                 with #[tideorm(append_only)] or #[tideorm(transaction_only)]",
+            ));
+        }
         // A soft delete is an UPDATE, which an append-only table refuses.
         if input.append_only && input.soft_delete {
             return Err(syn::Error::new_spanned(
@@ -198,7 +208,13 @@ impl BuildContext {
         let searchable = list("searchable", input.searchable.as_ref())?;
 
         let fields: Vec<ModelField> = match &input.data {
-            darling::ast::Data::Struct(fields) => fields.iter().cloned().collect(),
+            darling::ast::Data::Struct(fields) => fields
+                .iter()
+                .map(|field| ModelField {
+                    ty: with_self_named(&field.ty, &struct_name),
+                    ..field.clone()
+                })
+                .collect(),
             _ => {
                 return Err(syn::Error::new_spanned(
                     &input.ident,
@@ -320,6 +336,7 @@ impl BuildContext {
             table_name,
             schema_name,
             soft_delete,
+            read_only: input.read_only,
             append_only: input.append_only,
             transaction_only: input.transaction_only,
             should_gen_debug,

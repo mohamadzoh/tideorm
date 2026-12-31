@@ -1,4 +1,5 @@
 use super::*;
+use crate::query::expression::{Expression, ExpressionNode};
 
 /// The banner every SQL preview starts with.
 const PREVIEW_BANNER: &str = "-- DEBUG PREVIEW (not executable, values are approximate)";
@@ -131,7 +132,12 @@ impl<'a> QueryView<'a> {
             info.add_order_by(format!("{} {}", term, direction.as_str()));
         }
 
-        info.group_by.clone_from(&self.clauses.group_by);
+        info.group_by = self
+            .clauses
+            .group_by
+            .iter()
+            .map(|group| Self::describe_expression(group, false))
+            .collect();
         info.limit = self.clauses.limit_value;
         info.offset = self.clauses.offset_value;
 
@@ -169,6 +175,7 @@ impl<'a> QueryView<'a> {
             Operator::Lte => "<=",
             Operator::Like => "LIKE",
             Operator::Contains => "CONTAINS",
+            Operator::IContains => "ICONTAINS",
             Operator::StartsWith => "STARTS_WITH",
             Operator::EndsWith => "ENDS_WITH",
             Operator::NotLike => "NOT LIKE",
@@ -199,6 +206,7 @@ impl<'a> QueryView<'a> {
             | ConditionValue::List(_)
             | ConditionValue::Range(..)
             | ConditionValue::Subquery(_)
+            | ConditionValue::Expression(_)
                 if redact =>
             {
                 "?".to_string()
@@ -222,6 +230,12 @@ impl<'a> QueryView<'a> {
                     format!("{} {}", condition.column, value)
                 }
             }
+            (operator, ConditionValue::Expression(comparison)) => format!(
+                "{} {} {}",
+                Self::describe_expression(&comparison.left, redact),
+                Self::operator_label(operator),
+                Self::describe_expression(&comparison.right, redact)
+            ),
             (Operator::IsNull | Operator::IsNotNull, ConditionValue::None) => {
                 format!(
                     "{} {}",
@@ -238,6 +252,40 @@ impl<'a> QueryView<'a> {
         }
     }
 
+    /// `expression` as a description shows it; with `redact`, a value is `?`.
+    pub(in crate::query) fn describe_expression(expression: &Expression, redact: bool) -> String {
+        let part = |expression: &Expression| Self::describe_expression(expression, redact);
+        match &expression.0 {
+            ExpressionNode::Column(column) => column.clone(),
+            ExpressionNode::Value(_) if redact => "?".to_string(),
+            ExpressionNode::Value(value) => crate::internal::value_document(value).to_string(),
+            ExpressionNode::Invalid(reason) => format!("<invalid: {reason}>"),
+            ExpressionNode::Arithmetic(left, operator, right) => {
+                format!("({} {operator} {})", part(left), part(right))
+            }
+            ExpressionNode::Coalesce(values) => {
+                let values: Vec<_> = values.iter().map(part).collect();
+                format!("COALESCE({})", values.join(", "))
+            }
+            ExpressionNode::Case { arms, otherwise } => {
+                let mut text = String::from("CASE");
+                for (condition, then) in arms {
+                    let condition = Self::describe_or_group(condition, redact);
+                    text.push_str(&format!(" WHEN {condition} THEN {}", part(then)));
+                }
+                if let Some(otherwise) = otherwise {
+                    text.push_str(&format!(" ELSE {}", part(otherwise)));
+                }
+                text.push_str(" END");
+                text
+            }
+            ExpressionNode::Bucket { of, unit, zone } => {
+                format!("BUCKET({}, {unit:?}, {zone:?})", part(of))
+            }
+            ExpressionNode::One => "1".to_string(),
+        }
+    }
+
     /// A HAVING clause as `db_type` writes it, its values left as markers:
     /// an error context reaches logs.
     pub(in crate::query) fn describe_having_clause(
@@ -245,9 +293,10 @@ impl<'a> QueryView<'a> {
         db_type: DatabaseType,
         clause: &HavingClause,
     ) -> String {
-        self.having_bound(db_type, clause)
-            .build(db_type.dialect())
-            .0
+        match self.having_bound(db_type, clause) {
+            Ok(bound) => bound.build(db_type.dialect()).0,
+            Err(error) => format!("<invalid: {error}>"),
+        }
     }
 
     /// The backend a preview renders for: the one the query runs on, or

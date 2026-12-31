@@ -11,40 +11,41 @@
 
 - [Full guide and API cheat sheet in one file](https://tideorm.com/llms-full.txt): every page below, after the cheat sheet, as plain Markdown
 - [API cheat sheet](https://github.com/mohamadzoh/tideorm/blob/master/API.md): model shape, query methods, terminals and features on one page
-- [Introduction](https://tideorm.com/introduction.html): what TideORM is and a first look
-- [Installation](https://tideorm.com/installation.html): cargo features, backends and the Tokio runtime
-- [Quick Start](https://tideorm.com/quick-start.html): a complete SQLite program
-- [Configuration](https://tideorm.com/configuration.html): `TideConfig`, pools and global state
-- [Databases](https://tideorm.com/databases.html): backend differences and type mappings
-- [Compatible Servers](https://tideorm.com/compatible-servers.html): CockroachDB, YugabyteDB, TiDB and Vitess
-- [Defining Models](https://tideorm.com/models.html): struct and field options, keys and indexes
-- [Reading and Writing](https://tideorm.com/crud.html): `find`, `create`, `save`, `update`, `delete`, batches and upserts
-- [Validation](https://tideorm.com/validation.html): `#[validate]` rules
-- [Callbacks and Timestamps](https://tideorm.com/callbacks.html): lifecycle hooks and managed timestamps
-- [Soft Deletes and Scopes](https://tideorm.com/soft-deletes.html): trashed rows and reusable filters
-- [Typed Columns](https://tideorm.com/typed-columns.html): compile-time checked columns and values
-- [Encrypted Fields](https://tideorm.com/encrypted-fields.html): fields stored encrypted
-- [Tokenization](https://tideorm.com/tokenization.html): encrypted, URL-safe tokens for primary keys
-- [Query Builder](https://tideorm.com/queries.html): filters, OR groups, ordering and pagination
-- [Joins, Aggregates and Advanced SQL](https://tideorm.com/advanced-queries.html): joins, grouping, subqueries, unions, CTEs and window functions
-- [JSON and Arrays](https://tideorm.com/json-and-arrays.html): JSON and array columns
-- [Full-Text Search](https://tideorm.com/full-text-search.html): search modes, ranking and highlighting
-- [Raw SQL](https://tideorm.com/raw-sql.html): parameterized raw statements and their markers
-- [Query Cache](https://tideorm.com/caching.html): cached reads and invalidation
-- [Relations](https://tideorm.com/relations.html): relation fields, eager and lazy loading
-- [File Attachments](https://tideorm.com/attachments.html): attachment slots
-- [Translations](https://tideorm.com/translations.html): translated fields
-- [Entity Manager](https://tideorm.com/entity-manager.html): identity map, unit of work and `flush()`
-- [Transactions](https://tideorm.com/transactions.html): ambient transactions, savepoints and retries
-- [Migrations](https://tideorm.com/migrations.html): the `Schema` builder and `Migrator`
-- [Seeding](https://tideorm.com/seeding.html): seeders and their ledger
-- [Schema Sync and Export](https://tideorm.com/schema.html): development sync, schema export and the catalog reader
-- [Errors](https://tideorm.com/errors.html): `tideorm::Error` and how to classify it
-- [Logging and Profiling](https://tideorm.com/profiling.html): query logging and timing
-- [Project Rules](https://tideorm.com/project-rules.html): `tideorm.toml` rules checked at compile time
-- [Testing](https://tideorm.com/testing.html): testing applications that use TideORM
-- [Benchmarking](https://tideorm.com/benchmarking.html): TideORM's own benchmarks, for working on TideORM
-- [Troubleshooting](https://tideorm.com/troubleshooting.html): common errors and their fixes
+- [Introduction](https://tideorm.com/introduction.md): what TideORM is and a first look
+- [Installation](https://tideorm.com/installation.md): cargo features, backends and the Tokio runtime
+- [Quick Start](https://tideorm.com/quick-start.md): a complete SQLite program
+- [Configuration](https://tideorm.com/configuration.md): `TideConfig`, pools and global state
+- [Databases](https://tideorm.com/databases.md): backend differences and type mappings
+- [Compatible Servers](https://tideorm.com/compatible-servers.md): CockroachDB, YugabyteDB, TiDB and Vitess
+- [Defining Models](https://tideorm.com/models.md): struct and field options, keys and indexes
+- [Reading and Writing](https://tideorm.com/crud.md): `find`, `create`, `save`, `update`, `delete`, batches and upserts
+- [Validation](https://tideorm.com/validation.md): `#[validate]` rules
+- [Callbacks and Timestamps](https://tideorm.com/callbacks.md): lifecycle hooks and managed timestamps
+- [Soft Deletes and Scopes](https://tideorm.com/soft-deletes.md): trashed rows and reusable filters
+- [Typed Columns](https://tideorm.com/typed-columns.md): compile-time checked columns and values
+- [Encrypted Fields](https://tideorm.com/encrypted-fields.md): fields stored encrypted
+- [Tokenization](https://tideorm.com/tokenization.md): encrypted, URL-safe tokens for primary keys
+- [Query Builder](https://tideorm.com/queries.md): filters, OR groups, ordering and pagination
+- [Joins, Aggregates and Advanced SQL](https://tideorm.com/advanced-queries.md): joins, grouping, subqueries, unions, CTEs and window functions
+- [JSON and Arrays](https://tideorm.com/json-and-arrays.md): JSON and array columns
+- [Full-Text Search](https://tideorm.com/full-text-search.md): search modes, ranking and highlighting
+- [Raw SQL](https://tideorm.com/raw-sql.md): parameterized raw statements and their markers
+- [Query Cache](https://tideorm.com/caching.md): cached reads and invalidation
+- [Relations](https://tideorm.com/relations.md): relation fields, eager and lazy loading
+- [File Attachments](https://tideorm.com/attachments.md): attachment slots
+- [Translations](https://tideorm.com/translations.md): translated fields
+- [Entity Manager](https://tideorm.com/entity-manager.md): identity map, unit of work and `flush()`
+- [Transactions](https://tideorm.com/transactions.md): ambient transactions, savepoints and retries
+- [Migrations](https://tideorm.com/migrations.md): the `Schema` builder and `Migrator`
+- [Seeding](https://tideorm.com/seeding.md): seeders and their ledger
+- [Schema Sync and Export](https://tideorm.com/schema.md): development sync, schema export and the catalog reader
+- [Errors](https://tideorm.com/errors.md): `tideorm::Error` and how to classify it
+- [When Mistakes Are Caught](https://tideorm.com/when-mistakes-are-caught.md): what fails to compile, what is refused at run time, and checking a query without a database
+- [Logging and Profiling](https://tideorm.com/profiling.md): query logging and timing
+- [Project Rules](https://tideorm.com/project-rules.md): `tideorm.toml` rules checked at compile time
+- [Testing](https://tideorm.com/testing.md): testing applications that use TideORM
+- [Benchmarking](https://tideorm.com/benchmarking.md): TideORM's own benchmarks, for working on TideORM
+- [Troubleshooting](https://tideorm.com/troubleshooting.md): common errors and their fixes
 
 ## Optional
 

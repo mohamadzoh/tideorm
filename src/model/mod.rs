@@ -15,8 +15,9 @@ pub(crate) use crud::ensure_in_transaction;
 pub(crate) use crud::ensure_not_append_only;
 pub(crate) use crud::reload_by_key;
 #[doc(hidden)]
-pub use crud::{__delete_row, __ensure_deletable, __insert_row, __update_row};
+pub use crud::{__delete_row, __ensure_deletable, __ensure_writable, __insert_row, __update_row};
 mod dirty_tracking;
+pub(crate) use dirty_tracking::forget_deleted_at;
 #[cfg(feature = "encrypted-fields")]
 mod encryption;
 mod fill;
@@ -33,7 +34,7 @@ pub use fill::Fill;
 pub use meta::{IndexDefinition, ModelMeta, RelationPayloadFilter};
 pub use nested::{NestedSave, NestedSaveBuilder, SavedRelation};
 #[doc(hidden)]
-pub use upsert::__upsert;
+pub use upsert::{__insert_if_absent, __upsert};
 
 /// A type a model field's column can hold; the derive names one per field.
 #[doc(hidden)]

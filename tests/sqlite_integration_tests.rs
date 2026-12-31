@@ -67,6 +67,9 @@ mod parity;
 #[path = "support/catalog_parity.rs"]
 mod catalog_parity;
 
+#[path = "support/features/mod.rs"]
+mod features;
+
 async fn assert_profiled_operation<T, Fut>(label: &str, future: Fut) -> T
 where
     Fut: Future<Output = tideorm::Result<T>>,

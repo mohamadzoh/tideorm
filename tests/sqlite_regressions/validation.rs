@@ -168,3 +168,22 @@ fn custom_rules_call_their_function() {
     assert_eq!(errors.field_errors("name"), ["'admin' is reserved"]);
     assert_eq!(errors.field_errors("seats"), ["must be even"]);
 }
+
+#[test]
+fn numeric_rules_refuse_text_that_is_no_number_and_email_takes_an_apostrophe() {
+    use tideorm::validation::{ValidationRule, Validator};
+    for rule in [
+        ValidationRule::Min(1.0),
+        ValidationRule::Max(10.0),
+        ValidationRule::Range(1.0, 10.0),
+        ValidationRule::RangeExact("1".into(), "10".into()),
+    ] {
+        for text in ["abc", "", "inf"] {
+            let failed = Validator::validate_rule(&text.to_string(), &rule, "qty");
+            assert!(failed.is_some(), "{rule:?}: {text:?}");
+        }
+        assert!(Validator::validate_rule(&"5".to_string(), &rule, "qty").is_none());
+        assert!(Validator::validate_rule(&None::<String>, &rule, "qty").is_none());
+    }
+    assert!(Validator::is_valid_email("o'brien@example.com"));
+}

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{EagerLoadModel, key_value};
 use crate::error::{Error, Result};
-use crate::internal::{column_type_of, json_to_column_value};
+use crate::internal::{DbValue, column_type_of, json_to_column_value, value_document};
 use crate::model::Model;
 use crate::orm::ColumnType;
 use crate::orm::sql_builder::ValueKey;
@@ -26,8 +26,11 @@ impl KeyColumn {
     }
 
     /// `value` as a key of the column.
-    pub(crate) fn key(&self, value: &serde_json::Value) -> ValueKey {
-        ValueKey::new(json_to_column_value(value, self.0.as_ref()))
+    pub(crate) fn key(&self, value: &DbValue) -> ValueKey {
+        ValueKey::new(json_to_column_value(
+            &value_document(value),
+            self.0.as_ref(),
+        ))
     }
 }
 
@@ -38,7 +41,7 @@ impl KeyColumn {
 /// instead of N+1. `morph_type` adds the polymorphic type discriminator as
 /// `(column, value)`.
 async fn grouped_by_key<M: EagerLoadModel>(
-    keys: &[serde_json::Value],
+    keys: &[DbValue],
     foreign_key: &str,
     morph_type: Option<(&'static str, &'static str)>,
     shape: crate::relations::RelationShape<M>,
@@ -49,9 +52,9 @@ async fn grouped_by_key<M: EagerLoadModel>(
     // Each key once: a scan of the list per key would be quadratic in the
     // number of parents.
     let mut seen = HashSet::new();
-    let lookup_keys: Vec<serde_json::Value> = keys
+    let lookup_keys: Vec<DbValue> = keys
         .iter()
-        .filter(|key| !key.is_null() && seen.insert(key_column.key(key)))
+        .filter(|key| !crate::query::is_sql_null(key) && seen.insert(key_column.key(key)))
         .cloned()
         .collect();
 
@@ -135,8 +138,14 @@ async fn grouped_by_key<M: EagerLoadModel>(
 /// matches is the collation's to say (`cafe` and `café` under an
 /// accent-insensitive one, `ss` and `ß` under others), so text keys of which
 /// any is not plain ASCII are left to the database.
-pub(crate) fn fold_together(keys: &[serde_json::Value]) -> bool {
-    let texts: Vec<&str> = keys.iter().filter_map(serde_json::Value::as_str).collect();
+pub(crate) fn fold_together(keys: &[DbValue]) -> bool {
+    let texts: Vec<&str> = keys
+        .iter()
+        .filter_map(|key| match key {
+            DbValue::String(text) => text.as_deref(),
+            _ => None,
+        })
+        .collect();
     if texts.len() < 2 {
         return false;
     }
@@ -161,19 +170,21 @@ const PAIRED_KEYS_PER_QUERY: usize = 200;
 /// collation, mapped from the stored key to the keys it matches.
 async fn matching_keys<M: Model>(
     key_column: &KeyColumn,
-    keys: &[serde_json::Value],
+    keys: &[DbValue],
     foreign_key: &str,
     morph_type: Option<(&'static str, &'static str)>,
 ) -> Result<HashMap<ValueKey, Vec<ValueKey>>> {
     let column = M::column_named(foreign_key);
     let db_type = M::query().view().db_type_for_sql()?;
-    let lookup = |index: usize, key: &serde_json::Value| {
+    let lookup = |index: usize, key: &DbValue| {
         // DISTINCT must preserve different byte spellings under case/accent-insensitive collations.
         let exact = db_type
             .dialect()
             .exact_key(&crate::query::db_sql::format_column(db_type, column));
         let mut query = M::query()
             .with_rule_scope(crate::rules::RuleScope::Internal)
+            // A relation's filter may have read trashed rows, whose keys pair too.
+            .with_trashed()
             .distinct()
             .select(vec![column])
             .select_raw(&format!("{exact} AS tideorm_exact_key"))
@@ -209,7 +220,7 @@ async fn matching_keys<M: Model>(
                         M::table_name()
                     ))
                 })?;
-            let stored = key_column.key(&row[column]);
+            let stored = key_column.key(&DbValue::from(row[column].clone()));
             let key = key_column.key(index);
             if seen.insert((stored.clone(), key.clone())) {
                 pairs.entry(stored).or_default().push(key);
@@ -236,7 +247,7 @@ fn distinct_by_primary_key<M: Model>(models: Vec<&M>) -> Vec<M> {
 /// key, in order, for a to-many relation.
 #[doc(hidden)]
 pub async fn __eager_keyed_many<R: EagerLoadModel>(
-    parent_keys: &[serde_json::Value],
+    parent_keys: &[DbValue],
     related_key: &str,
     morph_type: Option<(&'static str, &'static str)>,
     shape: crate::relations::RelationShape<R>,
@@ -252,7 +263,7 @@ pub async fn __eager_keyed_many<R: EagerLoadModel>(
 /// [`__eager_keyed_many`] for a to-one relation: the first row per parent key.
 #[doc(hidden)]
 pub async fn __eager_keyed_one<R: EagerLoadModel>(
-    parent_keys: &[serde_json::Value],
+    parent_keys: &[DbValue],
     related_key: &str,
     morph_type: Option<(&'static str, &'static str)>,
     shape: crate::relations::RelationShape<R>,
@@ -271,7 +282,7 @@ pub async fn __eager_keyed_one<R: EagerLoadModel>(
 /// the ones before, so parents with distinct keys copy no rows.
 fn per_parent_key<V: Clone>(
     key_column: &KeyColumn,
-    parent_keys: &[serde_json::Value],
+    parent_keys: &[DbValue],
     mut by_key: HashMap<ValueKey, V>,
 ) -> Vec<Option<V>> {
     let keys: Vec<ValueKey> = parent_keys.iter().map(|key| key_column.key(key)).collect();
@@ -301,7 +312,7 @@ fn per_parent_key<V: Clone>(
 /// pivot and related rows. A pair the pivot holds twice is one related row.
 #[doc(hidden)]
 pub async fn __eager_through<R: EagerLoadModel, P: EagerLoadModel>(
-    parent_keys: &[serde_json::Value],
+    parent_keys: &[DbValue],
     foreign_key: &str,
     related_key: &str,
     related_local_key: &str,

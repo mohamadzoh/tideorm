@@ -110,6 +110,23 @@ fn an_encrypted_field_decrypts_only_in_its_own_table_and_column() {
     TokenConfig::reset();
 }
 
+/// A field whose type changed must not put the old plaintext in the error.
+#[test]
+fn a_type_mismatch_error_leaves_the_plaintext_out() {
+    TokenConfig::reset();
+    TokenConfig::set_encryption_key(TEST_KEY);
+    let table = EncryptedFieldModel::table_name();
+    let sealed = encrypt_model_field(&"123-45-6789", table, "pin", "pin")
+        .expect("encrypting should succeed")
+        .expect("a string seals into a payload");
+
+    let error = decrypt_model_field::<u32>(Some(sealed), table, "pin", "pin")
+        .expect_err("text is no number");
+    assert!(error.to_string().contains("'pin'"), "{error}");
+    assert!(!error.to_string().contains("123-45"), "{error}");
+    TokenConfig::reset();
+}
+
 /// Any serde value seals and opens; `null` is NULL, which reads back only
 /// into a field that can hold it.
 #[test]

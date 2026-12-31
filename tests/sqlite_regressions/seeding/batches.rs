@@ -80,3 +80,36 @@ async fn a_failed_seed_batch_reports_the_seeds_done_before_it() {
         "{error}"
     );
 }
+
+/// A rollback finds every seed before it reverts one, and two seeds of one
+/// name are refused before anything runs.
+#[tokio::test]
+async fn a_seed_batch_is_checked_before_it_starts() {
+    let db = crate::fixtures::memory_database("").await;
+    let step = |name| Step(name, Refuses::Nothing);
+    Seeder::new()
+        .add(step("a"))
+        .add(step("b"))
+        .database(&db)
+        .run()
+        .await
+        .unwrap();
+
+    let failure = Seeder::new()
+        .add(step("b"))
+        .database(&db)
+        .reset()
+        .await
+        .unwrap_err();
+    assert!(failure.result.rolled_back.is_empty());
+    assert_eq!(crate::fixtures::row_count(&db, "_seeds").await, 2);
+
+    let twice = Seeder::new()
+        .add(step("a"))
+        .add(step("b"))
+        .add(step("b"))
+        .database(&db);
+    let failure = twice.refresh().await.unwrap_err();
+    assert!(failure.result.rolled_back.is_empty());
+    assert_eq!(crate::fixtures::row_count(&db, "_seeds").await, 2);
+}

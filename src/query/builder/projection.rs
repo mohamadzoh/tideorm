@@ -166,9 +166,11 @@ impl<'a> QueryView<'a> {
         if self.is_model_table_qualifier(table) {
             return self.model.encrypted_column(column);
         }
-        let join = self.join_named(table)?;
-        let (schema, table) = schema_and_table(&join.table);
-        crate::sync::registered_encrypted_column(schema, table, column)
+        if let Some(join) = self.join_named(table) {
+            let (schema, table) = schema_and_table(&join.table);
+            return crate::sync::registered_encrypted_column(schema, table, column);
+        }
+        self.outer_table(table)?.encrypted_column(column)
     }
 
     pub(in crate::query) fn projected_encrypted_column(

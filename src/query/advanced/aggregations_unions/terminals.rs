@@ -10,30 +10,19 @@ impl<M: Model> QueryBuilder<M> {
     /// The query is validated like every other terminal, so a condition that
     /// cannot be rendered is rejected instead of silently widening the rows the
     /// aggregate covers.
-    ///
-    /// `reads_as_column` is set for a `MIN`/`MAX`, whose value is one of the
-    /// column's and is decoded by its type; a sum or a count is a number
-    /// whatever it adds up, so a `SUM` of a boolean is not read as one.
-    pub(super) async fn execute_scalar_aggregate(
-        &self,
+    async fn execute_scalar_aggregate(
+        mut self,
         terminal: &str,
-        column: &str,
+        aggregate: Aggregate,
         alias: &str,
-        reads_as_column: bool,
-        render_expression: impl Fn(&str) -> String,
     ) -> Result<Option<serde_json::Value>> {
+        self.clauses.outputs = vec![(alias.to_string(), GroupValue::Aggregate(aggregate))];
         self.view().ensure_query_is_executable()?;
         self.ensure_scalar_aggregate_is_representable(terminal)?;
 
-        let (sql, params) = self.build_aggregate_sql_with_params_for_db(
-            self.view().db_type_for_sql()?,
-            column,
-            alias,
-            render_expression,
-        )?;
-        let (output_types, sources) = self
-            .view()
-            .extreme_outputs(reads_as_column.then_some((alias, column)));
+        let (sql, params) =
+            self.build_aggregate_sql_with_params_for_db(self.view().db_type_for_sql()?)?;
+        let (output_types, sources) = self.view().typed_outputs();
         let rows = self
             .fetch_aggregate_json(&sql, params, &output_types, &sources)
             .await?;
@@ -82,14 +71,8 @@ impl<M: Model> QueryBuilder<M> {
         let column = self.view().own_column(&column);
         self.view()
             .ensure_encrypted_column_is_comparable(&column, "SUM")?;
-        self.decoded_aggregate(
-            "sum()",
-            &column,
-            AGGREGATE_RESULT_ALIAS,
-            false,
-            sum_expression,
-        )
-        .await
+        self.decoded_aggregate("sum()", Aggregate::Sum(column), AGGREGATE_RESULT_ALIAS)
+            .await
     }
 
     /// Average a column, read as `T` (usually `f64`); `None` over no rows.
@@ -119,10 +102,8 @@ impl<M: Model> QueryBuilder<M> {
         let column = self.view().own_column(&column);
         self.view()
             .ensure_encrypted_column_is_comparable(&column, "AVG")?;
-        self.decoded_aggregate("avg()", &column, AGGREGATE_RESULT_ALIAS, false, |column| {
-            format!("AVG({})", column)
-        })
-        .await
+        self.decoded_aggregate("avg()", Aggregate::Avg(column), AGGREGATE_RESULT_ALIAS)
+            .await
     }
 
     /// The smallest value of a column, read as `T`; `None` over no rows.
@@ -156,7 +137,12 @@ impl<M: Model> QueryBuilder<M> {
         self,
         column: impl crate::columns::IntoColumnName,
     ) -> Result<Option<T>> {
-        self.extreme("MIN", &self.view().own_column(&column)).await
+        let column = self.view().own_column(&column);
+        self.view()
+            .ensure_encrypted_column_is_comparable(&column, "MIN")?;
+        let alias = Self::extreme_alias(&column).unwrap_or(AGGREGATE_RESULT_ALIAS);
+        self.decoded_aggregate("min()", Aggregate::Min(column), alias)
+            .await
     }
 
     /// The largest value of a column, read as `T`; `None` over no rows.
@@ -183,26 +169,12 @@ impl<M: Model> QueryBuilder<M> {
         self,
         column: impl crate::columns::IntoColumnName,
     ) -> Result<Option<T>> {
-        self.extreme("MAX", &self.view().own_column(&column)).await
-    }
-
-    /// Run a `MIN` or `MAX`, aliased as the model column it reads so the
-    /// result is decoded as the model decodes that column.
-    ///
-    /// `function` is one of the two hardcoded names above, never caller input.
-    pub(super) async fn extreme<T: serde::de::DeserializeOwned>(
-        &self,
-        function: &str,
-        column: &str,
-    ) -> Result<Option<T>> {
+        let column = self.view().own_column(&column);
         self.view()
-            .ensure_encrypted_column_is_comparable(column, function)?;
-        let terminal = format!("{}()", function.to_ascii_lowercase());
-        let alias = Self::extreme_alias(column).unwrap_or(AGGREGATE_RESULT_ALIAS);
-        self.decoded_aggregate(&terminal, column, alias, true, |column| {
-            format!("{}({})", function, column)
-        })
-        .await
+            .ensure_encrypted_column_is_comparable(&column, "MAX")?;
+        let alias = Self::extreme_alias(&column).unwrap_or(AGGREGATE_RESULT_ALIAS);
+        self.decoded_aggregate("max()", Aggregate::Max(column), alias)
+            .await
     }
 
     /// The name a `MIN`/`MAX` over `column` is selected as: the model's own
@@ -214,16 +186,18 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     /// Run a scalar aggregate selected as `alias` and decode its value as `T`.
-    pub(super) async fn decoded_aggregate<T: serde::de::DeserializeOwned>(
-        &self,
+    async fn decoded_aggregate<T: serde::de::DeserializeOwned>(
+        self,
         terminal: &str,
-        column: &str,
+        aggregate: Aggregate,
         alias: &str,
-        reads_as_column: bool,
-        render_expression: impl Fn(&str) -> String,
     ) -> Result<T> {
+        let extreme_column = aggregate
+            .extreme_input()
+            .and_then(AggregateInput::column)
+            .map(str::to_string);
         let value = self
-            .execute_scalar_aggregate(terminal, column, alias, reads_as_column, render_expression)
+            .execute_scalar_aggregate(terminal, aggregate, alias)
             .await?
             .ok_or_else(|| {
                 Error::query(format!(
@@ -234,9 +208,9 @@ impl<M: Model> QueryBuilder<M> {
         // A `MIN`/`MAX` reads as the column's field does, an enum as its variant.
         let retry = || {
             number_from_text(&value).or_else(|| {
-                reads_as_column
-                    .then(|| Self::column_document(column, &value))
-                    .flatten()
+                extreme_column
+                    .as_deref()
+                    .and_then(|column| Self::column_document(column, &value))
             })
         };
         decode_aggregate(&value, retry, terminal)
@@ -272,10 +246,8 @@ impl<M: Model> QueryBuilder<M> {
         let value = self
             .execute_scalar_aggregate(
                 "count_distinct()",
-                &column,
+                Aggregate::CountDistinct(column),
                 COUNT_RESULT_ALIAS,
-                false,
-                |column_sql| format!("COUNT(DISTINCT {})", column_sql),
             )
             .await?;
 
@@ -316,7 +288,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn aggregates<T: serde::de::DeserializeOwned>(
-        self,
+        mut self,
         aggregates: &[Aggregate],
     ) -> Result<T> {
         if aggregates.is_empty() {
@@ -326,6 +298,21 @@ impl<M: Model> QueryBuilder<M> {
                 "aggregates()",
             );
         }
+        // A MIN or MAX is selected as its model column's name, the first time
+        // that name comes up, so it is decoded as the model decodes the column.
+        let mut outputs: Vec<(String, GroupValue)> = Vec::with_capacity(aggregates.len());
+        for (index, aggregate) in aggregates.iter().enumerate() {
+            let taken = |name: &str| outputs.iter().any(|(alias, _)| alias == name);
+            let base = aggregate
+                .extreme_input()
+                .and_then(AggregateInput::column)
+                .and_then(Self::extreme_alias)
+                .filter(|name| !taken(name))
+                .map_or_else(|| format!("aggregate_{index}"), str::to_string);
+            let alias = db_sql::unused_name(&base, taken);
+            outputs.push((alias, GroupValue::Aggregate(aggregate.clone())));
+        }
+        self.clauses.outputs = outputs;
         self.view().ensure_query_is_executable()?;
         self.ensure_scalar_aggregate_is_representable("aggregates()")?;
         for (column, operation) in aggregates.iter().filter_map(Aggregate::compared_column) {
@@ -333,53 +320,13 @@ impl<M: Model> QueryBuilder<M> {
                 .ensure_encrypted_column_is_comparable(column, operation)?;
         }
 
-        let db_type = self.view().db_type_for_sql()?;
-        // A MIN or MAX is selected as its model column's name, the first time
-        // that name comes up, so it is decoded as the model decodes the column.
-        let mut aliases: Vec<String> = Vec::with_capacity(aggregates.len());
-        for (index, aggregate) in aggregates.iter().enumerate() {
-            let base = aggregate
-                .extreme_column()
-                .and_then(Self::extreme_alias)
-                .filter(|name| !aliases.iter().any(|alias| alias == name))
-                .map_or_else(|| format!("aggregate_{index}"), str::to_string);
-            let alias =
-                db_sql::unused_name(&base, |name| aliases.iter().any(|alias| alias == name));
-            aliases.push(alias);
-        }
-        let (sql, params) = self.build_projected_aggregate_sql(db_type, |format_column| {
-            aggregates
-                .iter()
-                .zip(&aliases)
-                .map(|(aggregate, alias)| {
-                    format!(
-                        "{} AS {}",
-                        aggregate.render(format_column),
-                        db_sql::quote_ident(db_type, alias)
-                    )
-                })
-                .collect()
-        })?;
-        // Every MIN or MAX reads as its column.
-        let (output_types, sources) =
-            self.view()
-                .extreme_outputs(aggregates.iter().zip(&aliases).filter_map(
-                    |(aggregate, alias)| {
-                        aggregate
-                            .extreme_column()
-                            .map(|column| (alias.as_str(), column))
-                    },
-                ));
+        let (sql, params) =
+            self.build_aggregate_sql_with_params_for_db(self.view().db_type_for_sql()?)?;
+        let (output_types, sources) = self.view().typed_outputs();
         let rows = self
             .fetch_aggregate_json(&sql, params, &output_types, &sources)
             .await?;
-        self.decode_aggregate_row(
-            rows.first(),
-            &aliases,
-            &output_types,
-            &sources,
-            "aggregates()",
-        )
+        self.decode_aggregate_row(rows.first(), &output_types, &sources, "aggregates()")
     }
 }
 
@@ -512,23 +459,40 @@ impl<'a> QueryView<'a> {
         self.column_type(&format!("{table}.{field}"))
     }
 
-    /// How the outputs in `extremes` that read as a column, `MIN`/`MAX`
-    /// results and group columns, each an alias and the column it reads, are
-    /// read back: decoded by the column's type, the model's or a joined
-    /// model's, so a second `MAX` of a timestamp, under an alias of its own,
-    /// still reads as one, and decrypted as that column.
+    /// How the outputs whose value is one of a column's, `MIN`/`MAX` results
+    /// and group values, are read back: decoded by the column's type, the
+    /// model's or a joined model's, so a second `MAX` of a timestamp, under an
+    /// alias of its own, still reads as one, and as the column named beside
+    /// their alias. A computed value reads as the type it is computed in. A
+    /// sum or a count is a number whatever it adds up, so a `SUM` of a boolean
+    /// is not read as one.
     #[allow(clippy::type_complexity)]
-    pub(super) fn extreme_outputs<'e>(
+    pub(super) fn typed_outputs(
         &self,
-        extremes: impl IntoIterator<Item = (&'e str, &'e str)>,
     ) -> (Vec<(String, crate::orm::ColumnType)>, Vec<(String, String)>) {
         let mut output_types = Vec::new();
         let mut sources = Vec::new();
-        for (alias, column) in extremes {
-            if let Some(column_type) = self.aggregate_column_type(column) {
-                output_types.push((alias.to_string(), column_type));
+        for (alias, output) in &self.clauses.outputs {
+            let input = match output {
+                GroupValue::Expression(value) => Some(AggregateInput::Computed(value)),
+                GroupValue::Aggregate(aggregate) => aggregate.extreme_input(),
+            };
+            let Some(input) = input else {
+                continue;
+            };
+            let column_type = match (input.column(), input) {
+                (Some(column), _) => {
+                    sources.push((alias.clone(), column.to_string()));
+                    self.aggregate_column_type(column)
+                }
+                (None, AggregateInput::Computed(value)) => self
+                    .expression_type(value)
+                    .or_else(|| value.is_flag().then_some(crate::orm::ColumnType::Boolean)),
+                (None, _) => None,
+            };
+            if let Some(column_type) = column_type {
+                output_types.push((alias.clone(), column_type));
             }
-            sources.push((alias.to_string(), column.to_string()));
         }
         (output_types, sources)
     }

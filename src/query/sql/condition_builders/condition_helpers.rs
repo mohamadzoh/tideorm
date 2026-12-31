@@ -30,11 +30,15 @@ impl<'a> QueryView<'a> {
     }
 
     /// The type a model declares for a filter's column: the query's own
-    /// model's, else a joined model's.
+    /// model's, else a joined or an enclosing query's model's.
     pub(in crate::query) fn column_type(&self, column: &str) -> Option<crate::orm::ColumnType> {
         self.model
             .column_type(column)
             .or_else(|| self.joined_model_column_type(column))
+            .or_else(|| {
+                let (qualifier, name) = column.rsplit_once('.')?;
+                self.outer_table(qualifier)?.column_type(name)
+            })
     }
 
     /// Decode a projected output using the metadata captured by scalar subqueries.
@@ -76,10 +80,12 @@ impl<'a> QueryView<'a> {
                 if db_sql::is_safe_identifier_segment(table)
                     && db_sql::is_safe_identifier_segment(field) =>
             {
-                let table = if table == self.model.table_name() {
-                    self.own_table_ref()
+                let (table, field) = if table == self.model.table_name() {
+                    (self.own_table_ref(), field)
+                } else if let Some(outer) = self.outer_table(table) {
+                    (outer.sql_name().into(), outer.column(field))
                 } else {
-                    std::borrow::Cow::Borrowed(table)
+                    (std::borrow::Cow::Borrowed(table), field)
                 };
                 return Expr::col((Alias::new(table.into_owned()), Alias::new(field)));
             }
@@ -120,6 +126,12 @@ impl<'a> QueryView<'a> {
                 operator: ComparisonOperator::of(operator)?,
                 other,
             }),
+            (_, ConditionValue::Expression(comparison)) => {
+                Some(ConditionSpec::CompareExpressions {
+                    operator: ComparisonOperator::of(operator)?,
+                    comparison,
+                })
+            }
             // `col = NULL` and `col != NULL` are UNKNOWN for every row, so binding
             // the NULL as a parameter would silently match nothing with no error
             // to explain it. Rewriting here makes both emit the null check
@@ -137,11 +149,15 @@ impl<'a> QueryView<'a> {
                 })
             }
             (
-                Operator::Contains | Operator::StartsWith | Operator::EndsWith,
+                Operator::Contains
+                | Operator::IContains
+                | Operator::StartsWith
+                | Operator::EndsWith,
                 ConditionValue::Single(value),
             ) => Some(ConditionSpec::Literal {
                 leading: !matches!(operator, Operator::StartsWith),
                 trailing: !matches!(operator, Operator::EndsWith),
+                ignore_case: matches!(operator, Operator::IContains),
                 value,
             }),
             (Operator::JsonContains | Operator::JsonContainedBy, ConditionValue::Single(value)) => {

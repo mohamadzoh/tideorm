@@ -423,3 +423,56 @@ async fn array_remove_keeps_every_element_of_a_large_array() {
     assert_eq!(items.len(), kept.len(), "elements were lost");
     assert!(*items == kept, "the kept elements changed or moved");
 }
+
+/// MariaDB rolls the whole transaction back when a row changed since it was
+/// read, so the statements after it are refused: they ran outside it and
+/// committed one by one.
+#[tokio::test]
+async fn a_changed_record_ends_the_transaction() {
+    if backend::DATABASE_TYPE != DatabaseType::MariaDB || !backend::connect().await {
+        return;
+    }
+    let db = require_db().expect("a global database");
+    for sql in [
+        "DROP TABLE IF EXISTS `changed_records`",
+        "CREATE TABLE `changed_records` (`id` INT NOT NULL PRIMARY KEY, `n` INT NOT NULL) ENGINE=InnoDB",
+        "INSERT INTO `changed_records` VALUES (1, 1)",
+    ] {
+        db.exec_raw(sql).await.expect(sql);
+    }
+    let session = db.pin_session().await.expect("pin a session");
+    // The default since MariaDB 11.6.
+    session
+        .exec_raw("SET SESSION innodb_snapshot_isolation = ON")
+        .await
+        .expect("set the isolation");
+    let outcome = session
+        .transaction(async |_| {
+            session
+                .exec_raw("INSERT INTO `changed_records` VALUES (2, 2)")
+                .await?;
+            session
+                .query_raw_json("SELECT `n` FROM `changed_records`")
+                .await?;
+            db.exec_raw("UPDATE `changed_records` SET `n` = 9 WHERE `id` = 1")
+                .await?;
+            let changed = session
+                .exec_raw("UPDATE `changed_records` SET `n` = 3 WHERE `id` = 1")
+                .await
+                .unwrap_err();
+            assert_eq!(changed.failure_kind(), DbFailureKind::SerializationFailure);
+            let after = session
+                .exec_raw("INSERT INTO `changed_records` VALUES (3, 3)")
+                .await;
+            assert!(matches!(after, Err(Error::Transaction { .. })), "{after:?}");
+            Ok(())
+        })
+        .await;
+    assert!(outcome.is_err());
+    session.close().await.expect("close the session");
+    let rows = db
+        .query_raw_json("SELECT `id`, `n` FROM `changed_records`")
+        .await
+        .expect("read the rows");
+    assert_eq!(rows, [serde_json::json!({ "id": 1, "n": 9 })]);
+}

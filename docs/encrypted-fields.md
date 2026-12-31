@@ -6,7 +6,7 @@ An encrypted field is stored encrypted in its column and holds plaintext in your
 
 ```toml
 [dependencies]
-tideorm = { version = "0.20.0", features = ["postgres", "encrypted-fields"] }
+tideorm = { version = "0.21.0", features = ["postgres", "encrypted-fields"] }
 ```
 
 List the fields in the model's `encrypted` option, by field name or column name:
@@ -84,12 +84,12 @@ The `Debug` TideORM generates prints `<redacted>` for an encrypted field, so `{:
 An encrypted field can be of any type that implements `Serialize` and `Deserialize`: `String`, numbers, `Option`s, your own structs. The column stores the encrypted JSON of the value as text, so declare it `TEXT` whatever the field's type; schema sync and schema export already do.
 
 - `None`, and any value whose JSON is `null`, is stored as `NULL`. An `Option<serde_json::Value>` holding the JSON `null` reads back as `None`.
-- In a batch update, `set()` and `coalesce()` take any filter value, such as `serde_json::to_value(&card)?` for a struct field or `None` for an `Option` field, and refuse one the field's type cannot read ("cannot hold a JSON string") before anything is written.
+- In a batch update, `set()` and `coalesce()` take any filter value, such as `serde_json::to_value(&card)?` for a struct field, and refuse one the field's type cannot read ("cannot hold a JSON string") before anything is written. `set_null()` clears an `Option` field.
 - The other batch setters (`increment`, `multiply`, the array and JSON setters, `set_trusted_raw`) are refused on an encrypted field, since the database cannot compute on ciphertext.
 
 ```rust,ignore
 Customer::update_all()
-    .set(Customer::BACKUP_PHONE, None::<String>)
+    .set_null(Customer::BACKUP_PHONE)
     .where_eq(Customer::ID, id)
     .execute()
     .await?;
@@ -129,10 +129,18 @@ An upsert whose conflict columns include an encrypted field fails when it runs; 
 
 An encrypted column must hold TideORM's encrypted payloads or `NULL`. Loading a row whose column holds plaintext fails with "Encrypted field '..' loaded plaintext data"; a payload written under another key or for another column fails to decrypt. Before listing an existing column in `encrypted`, migrate its data: read the rows with a model that does not encrypt the column, then write each value back through a model that does.
 
+## Renaming a Column or a Table
+
+The key is derived from the table name and the column name, so renaming either one in the database (`rename_column`, `rename_table`) makes every existing encrypted value in it unreadable: the rows fail to load.
+
+- Renaming only the Rust field or struct is safe when the database keeps the old name: pin it with `#[tideorm(column = "old_name")]` on the field, or `table = "old_name"` on the model.
+- To rename in the database, rewrite the values instead. For a column, add the new column as a second encrypted field of the same model, copy each row's value from the old field to the new one, save, then drop the old column. For a table, create the new table and copy the rows by loading them through a model of the old table and inserting them through a model of the new one.
+- A column or table already renamed reads again once it has its old name back.
+
 ## How It Works
 
 - Values are sealed with XChaCha20-Poly1305 and stored as `enc::` followed by base64url text.
-- Each column gets its own key, derived with Argon2id from the configured key, the table name and the column name, and cached after first use. A payload copied into another column or table does not decrypt there.
+- Each column gets its own key, derived with Argon2id from the configured key, the table name and the column name, and cached after first use. A payload copied into another column or table does not decrypt there. The schema and the row are not part of the key: a payload moved between rows of a column, or between same-named tables of two schemas, does decrypt.
 - Tampering with a stored payload makes its row fail to load.
 
 `ModelMeta::encrypted_fields()` lists a model's encrypted fields as `(field, column)` pairs, and `has_encrypted_fields()` tells whether it has any.

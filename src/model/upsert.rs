@@ -1,7 +1,13 @@
-//! The statement behind `insert_or_update()` and `on_conflict(..).insert()`.
+//! The statement behind `insert_or_update()`, `on_conflict(..).insert()` and
+//! `on_conflict(..).insert_if_absent()`.
+
+#[cfg(feature = "mysql")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(feature = "mysql")]
 use crate::config::DatabaseType;
+#[cfg(feature = "mysql")]
+use crate::error::DbFailureKind;
 use crate::error::{Error, Result};
 #[cfg(feature = "mysql")]
 use crate::internal::ConnectionTrait;
@@ -25,15 +31,50 @@ pub async fn __upsert<M>(
 where
     M: Model,
 {
+    write::<M>(model, builder, managed_created_at, false)
+        .await?
+        .ok_or_else(|| Error::query("an upsert returned no row"))
+}
+
+/// Insert `model` unless a row holds `builder`'s conflict columns, which is
+/// left as it is: the inserted row, or `None`. No callback runs.
+#[doc(hidden)]
+pub async fn __insert_if_absent<M>(model: M, builder: OnConflictBuilder<M>) -> Result<Option<M>>
+where
+    M: Model,
+{
+    write::<M>(model, builder, &[], true).await
+}
+
+/// The shared body; `None` only with `if_absent`, whose update list is empty.
+async fn write<M>(
+    model: M,
+    builder: OnConflictBuilder<M>,
+    managed_created_at: &[&str],
+    if_absent: bool,
+) -> Result<Option<M>>
+where
+    M: Model,
+{
+    super::__ensure_writable::<M>(if if_absent {
+        "insert_if_absent"
+    } else {
+        "an upsert"
+    })?;
     crate::validation::Validate::validate(&model).map_err(Error::from)?;
     let table = M::table_name();
+    let operation = if if_absent {
+        "insert_if_absent"
+    } else {
+        "insert_or_update"
+    };
 
     for column in &builder.conflict_columns {
         // Compared as the column it names, as the conflict target is.
         if super::__encrypted_column::<M>(column).is_some() {
             return Err(Error::query(format!(
-                "encrypted field '{}' cannot be used as an insert_or_update conflict column for {}; encrypted fields use randomized ciphertext, so use a plaintext unique key instead",
-                column, table
+                "encrypted field '{}' cannot be used as an {} conflict column for {}; encrypted fields use randomized ciphertext, so use a plaintext unique key instead",
+                column, operation, table
             )));
         }
     }
@@ -96,7 +137,7 @@ where
 
     // Validate the column lists even when a generated key makes this an insert.
     if key_is_new && conflict_cols.iter().all(|column| is_key_column(column)) {
-        return super::__insert_row::<M>(active).await;
+        return super::__insert_row::<M>(active).await.map(Some);
     }
     if !update_columns.is_empty() {
         super::crud::ensure_not_append_only::<M>("an upsert that updates the existing row")?;
@@ -104,7 +145,8 @@ where
 
     let error_context = move || {
         crate::internal::model_error_context::<M>(format!(
-            "insert_or_update into {} on conflict ({})",
+            "{} into {} on conflict ({})",
+            operation,
             table,
             conflict_cols.join(", ")
         ))
@@ -131,6 +173,7 @@ where
             active,
             conflict_columns,
             update_columns,
+            if_absent,
             error_context,
         )
         .await;
@@ -144,10 +187,11 @@ where
     // to overwrite, the conflict columns are set to themselves: the stored
     // row is kept, and still returned.
     let mut on_conflict = OnConflict::columns(conflict_columns.iter().copied());
-    if update_columns.is_empty() && M::append_only() {
+    if update_columns.is_empty() && (if_absent || M::append_only()) {
         // An append-only table may refuse every UPDATE (a trigger, a revoked
         // privilege), which the self-assignment below is: the conflict does
-        // nothing instead, and the kept row is read back.
+        // nothing instead, and the kept row is read back unless only an
+        // insert is wanted.
         on_conflict.do_nothing();
         let explicit_key = crate::internal::holds_auto_increment_key::<M>(&active);
         let mut inserted = connection
@@ -160,7 +204,11 @@ where
             .await?;
         if let Some(row) = inserted.pop() {
             return super::crud::stored_row::<M>(&connection, &executor, Ok(row), explicit_key)
-                .await;
+                .await
+                .map(Some);
+        }
+        if if_absent {
+            return Ok(None);
         }
         let finder = conflict_columns
             .iter()
@@ -173,7 +221,7 @@ where
                 }
             });
         return match crate::internal::run_statement(finder.one(&executor), &error_context).await? {
-            Some(row) => Ok(row.finish_load(&connection)),
+            Some(row) => Ok(Some(row.finish_load(&connection))),
             None => Err(Error::query(format!(
                 "the row of {table} an upsert kept on its conflict is not visible to this \
                  transaction's snapshot; retry the transaction"
@@ -196,7 +244,9 @@ where
             error_context,
         ))
         .await;
-    super::crud::stored_row::<M>(&connection, &executor, row, explicit_key).await
+    super::crud::stored_row::<M>(&connection, &executor, row, explicit_key)
+        .await
+        .map(Some)
 }
 
 /// The columns an upsert overwrites on a conflict, as column names: those
@@ -244,72 +294,175 @@ fn update_column_names<M: Model>(
         .collect())
 }
 
-/// The MySQL-family upsert. `ON DUPLICATE KEY UPDATE` fires on a conflict
+/// How often an upsert that began its own transaction runs it when it
+/// deadlocks with another.
+#[cfg(feature = "mysql")]
+const UPSERT_ATTEMPTS: u32 = 5;
+
+/// The MySQL-family upsert, `None` when `if_absent` found the row. `ON DUPLICATE KEY UPDATE` fires on a conflict
 /// with any unique key, not only the conflict columns, so it can update a row
 /// they do not name. Instead, one transaction locks the row the conflict
 /// columns name and updates it, or inserts the model when there is none, where
 /// a conflict on another unique key fails as the duplicate it is and writes
 /// nothing. A NULL conflict value matches no row: MySQL's unique keys never
 /// treat NULLs as equal.
+///
+/// The row is looked for without a lock first: locking a key no row has locks
+/// the gap around it, which two upserts can both hold, and then neither can
+/// insert into it. An insert another upsert beat is refused in its savepoint,
+/// and the row that won is updated instead. Two so refused both hold a shared
+/// lock on that row, so one of them can still deadlock; it runs again, locking
+/// first.
+///
+/// That look runs before the transaction, whose snapshot it would take: MariaDB
+/// 11.6+ refuses to lock a row changed since the snapshot (error 1020). Inside
+/// a caller's transaction there is no before, so MariaDB locks first there.
 #[cfg(feature = "mysql")]
 async fn upsert_mysql<M>(
     lookup: M,
     active: M::ActiveModel,
     conflict_columns: Vec<<M::Entity as EntityTrait>::Column>,
     update_columns: Vec<<M::Entity as EntityTrait>::Column>,
-    error_context: impl Fn() -> crate::error::ErrorContext + Send + Sync + 'static,
-) -> Result<M>
+    if_absent: bool,
+    error_context: impl Fn() -> crate::error::ErrorContext + Clone + Send + Sync + 'static,
+) -> Result<Option<M>>
 where
     M: Model,
 {
+    let deadlocked = |error: &Error| {
+        matches!(
+            error.failure_kind(),
+            DbFailureKind::Deadlock | DbFailureKind::SerializationFailure
+        )
+    };
+    let connection = crate::database::__current_connection()?;
+    validate_mysql_conflict_target::<M>(&connection, &conflict_columns).await?;
+    let conflicts = !conflict_columns
+        .iter()
+        .any(|column| crate::query::is_sql_null(&lookup.get(*column)));
+    let locks_first = conflicts
+        && (connection.record().is_some()
+            && connection.executor().get_database_backend() == DatabaseType::MariaDB
+            || conflicting_row(
+                &connection,
+                &lookup,
+                &conflict_columns,
+                false,
+                &error_context,
+            )
+            .await?
+            .is_some());
+    drop(connection);
+    let locks_first = std::sync::Arc::new(AtomicBool::new(locks_first));
     crate::database::__current_db()?
-        .transaction(async move |_| {
-            let connection = crate::database::__current_connection()?;
-            validate_mysql_conflict_target::<M>(&connection, &conflict_columns).await?;
-            let conflicts_on_null = conflict_columns.iter().any(|column| {
-                crate::query::is_sql_null(&lookup.get(*column))
-            });
-            let existing = if conflicts_on_null {
-                None
-            } else {
-                let finder = conflict_columns
-                    .iter()
-                    .fold(M::Entity::find(), |finder, column| {
-                        finder.filter(column.eq(lookup.get(*column)))
-                    })
-                    .lock_exclusive();
-                let mut rows =
-                    crate::internal::run_statement(finder.all(&connection.executor()), &error_context)
-                        .await?;
-                // The target was checked unique, but a key dropped since lets
-                // several rows match; updating one of them would be a guess.
-                if rows.len() > 1 {
-                    return Err(Error::query(format!(
-                        "upsert conflict columns match {} rows of {}; they no longer form a unique key",
-                        rows.len(),
-                        M::table_name()
-                    )));
+        .retry_transaction(
+            Default::default(),
+            UPSERT_ATTEMPTS,
+            deadlocked,
+            async move |_| {
+                if !conflicts {
+                    return super::__insert_row::<M>(active).await.map(Some);
                 }
-                rows.pop()
-            };
+                let connection = crate::database::__current_connection()?;
+                let find = || {
+                    conflicting_row(
+                        &connection,
+                        &lookup,
+                        &conflict_columns,
+                        true,
+                        &error_context,
+                    )
+                };
+                // An attempt that failed met another upsert's row.
+                let existing = if locks_first.swap(true, Ordering::Relaxed) {
+                    find().await?
+                } else {
+                    None
+                };
+                let row = match existing {
+                    Some(row) => row,
+                    None => {
+                        let insert = active.clone();
+                        let inserted = crate::database::__current_db()?
+                            .transaction(async move |_| super::__insert_row::<M>(insert).await)
+                            .await;
+                        match inserted {
+                            // No row then: another unique key refused the insert.
+                            Err(error) if error.is_unique_violation() => {
+                                find().await?.ok_or(error)?
+                            }
+                            outcome => return outcome.map(Some),
+                        }
+                    }
+                };
 
-            let Some(row) = existing else {
-                return super::__insert_row::<M>(active).await;
-            };
-            let stored = row.clone().finish_load(&connection);
-            if update_columns.is_empty() {
-                return Ok(stored);
-            }
-            let primary_key = stored.primary_key();
-            let mut update = row.into_active_model();
-            for column in update_columns {
-                if let Some(value) = active.get(column).into_value() {
-                    update.set(column, value);
+                if update_columns.is_empty() {
+                    return Ok((!if_absent).then(|| row.finish_load(&connection)));
                 }
-            }
-            super::__update_row::<M>(update, &primary_key).await
-        })
+                let primary_key = row.primary_key();
+                let mut update = row.into_active_model();
+                for column in update_columns {
+                    if let Some(value) = active.get(column).into_value() {
+                        update.set(column, value);
+                    }
+                }
+                let executor = connection.executor();
+                connection
+                    .invalidating(crate::internal::run_statement(
+                        M::Entity::update(update).exec_without_returning(&executor),
+                        &error_context,
+                    ))
+                    .await?;
+                // A locking read sees the latest row. A plain one reads this
+                // transaction's snapshot, which can predate the row, unless the
+                // update changed something in it.
+                let written = crate::internal::run_statement(
+                    M::Entity::find()
+                        .filter(M::primary_key_condition(&primary_key))
+                        .lock_exclusive()
+                        .one(&executor),
+                    &error_context,
+                )
+                .await?;
+                match written {
+                    Some(row) => Ok(Some(row.finish_load(&connection))),
+                    None => {
+                        Err(Error::query("the updated row is gone").with_context(error_context()))
+                    }
+                }
+            },
+        )
         .await
+}
+
+/// The row whose `columns` hold `lookup`'s values, locked for an update with
+/// `lock`.
+#[cfg(feature = "mysql")]
+async fn conflicting_row<M: Model>(
+    connection: &crate::database::ConnectionRef,
+    lookup: &M,
+    columns: &[<M::Entity as EntityTrait>::Column],
+    lock: bool,
+    error_context: &(impl Fn() -> crate::error::ErrorContext + Sync),
+) -> Result<Option<M>> {
+    let mut finder = columns.iter().fold(M::Entity::find(), |finder, column| {
+        finder.filter(column.eq(lookup.get(*column)))
+    });
+    if lock {
+        finder = finder.lock_exclusive();
+    }
+    let mut rows =
+        crate::internal::run_statement(finder.all(&connection.executor()), error_context).await?;
+    // The target was checked unique, but a key dropped since lets several rows
+    // match; updating one of them would be a guess.
+    if rows.len() > 1 {
+        return Err(Error::query(format!(
+            "upsert conflict columns match {} rows of {}; they no longer form a unique key",
+            rows.len(),
+            M::table_name()
+        )));
+    }
+    Ok(rows.pop())
 }
 
 /// MySQL's emulation must have the same full unique-key target as ON
@@ -324,6 +477,7 @@ async fn validate_mysql_conflict_target<M: Model>(
     use crate::orm::sql_builder::Iden;
     use std::collections::{BTreeSet, HashSet};
     type Target = (u64, Option<&'static str>, &'static str, BTreeSet<String>);
+    const MAX_VALID_TARGETS: usize = 1024;
     static VALID: std::sync::LazyLock<parking_lot::Mutex<HashSet<Target>>> =
         std::sync::LazyLock::new(Default::default);
 
@@ -360,6 +514,11 @@ async fn validate_mysql_conflict_target<M: Model>(
             M::table_name()
         )));
     }
-    VALID.lock().insert(key);
+    let mut valid = VALID.lock();
+    // Pools come and go, and a target checked again costs one catalog read.
+    if valid.len() >= MAX_VALID_TARGETS {
+        valid.clear();
+    }
+    valid.insert(key);
     Ok(())
 }

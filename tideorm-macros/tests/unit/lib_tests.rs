@@ -491,6 +491,30 @@ fn append_only_cannot_be_soft_deleted() {
 }
 
 #[test]
+fn read_only_refuses_the_narrower_write_options() {
+    let inputs: [DeriveInput; 2] = [
+        parse_quote! {
+            #[tideorm(read_only, append_only)]
+            struct Entry {
+                #[tideorm(primary_key)]
+                id: i64,
+            }
+        },
+        parse_quote! {
+            #[tideorm(read_only, transaction_only)]
+            struct Entry {
+                #[tideorm(primary_key)]
+                id: i64,
+            }
+        },
+    ];
+    for input in &inputs {
+        let error = build_error_for(input);
+        assert!(error.contains("already refuses every write"), "{error}");
+    }
+}
+
+#[test]
 fn model_attribute_accepts_inline_table_options() {
     let input: DeriveInput = parse_quote! {
         pub struct User {
@@ -727,6 +751,50 @@ fn encrypted_columns_only_cross_the_boundary_through_the_cipher_hooks() {
     });
     assert!(!plain.contains("__decrypt_model_field"));
     assert!(!plain.contains("__encrypt_model_field"));
+}
+
+/// `..Default::default()` holds what the column's plain `DEFAULT` would store;
+/// one only the database can evaluate leaves the type's own default.
+#[test]
+fn default_impl_uses_the_plain_column_defaults() {
+    let ctx = build_context_for(&parse_quote! {
+        struct Offer {
+            #[tideorm(primary_key, default = "7")]
+            id: i64,
+            #[tideorm(default = "TRUE")]
+            active: bool,
+            #[tideorm(default = "-3")]
+            places: i32,
+            #[tideorm(default = "1.5")]
+            rate: Option<f64>,
+            #[tideorm(default = "'it''s new'")]
+            status: String,
+            #[tideorm(default = "'a' || 'b'")]
+            joined: String,
+            #[tideorm(default = "300")]
+            small: u8,
+            #[tideorm(default = "CURRENT_TIMESTAMP")]
+            placed_at: chrono::NaiveDateTime,
+            #[tideorm(default = "'open'")]
+            stage: Stage,
+        }
+    })
+    .expect("build context should be constructed");
+    let generated = normalize_tokens(&generate_trait_impls(&ctx).to_string());
+
+    for field in [
+        "id:Default::default()",
+        "active:true",
+        "places:-3i32",
+        "rate:::std::option::Option::Some(1.5f64)",
+        "status:::std::string::String::from(\"it'snew\")",
+        "joined:Default::default()",
+        "small:Default::default()",
+        "placed_at:Default::default()",
+        "stage:Default::default()",
+    ] {
+        assert!(generated.contains(field), "{field} in {generated}");
+    }
 }
 
 #[test]

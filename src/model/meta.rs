@@ -366,6 +366,13 @@ pub trait ModelMeta: Sized + Send + Sync + Clone + 'static {
         false
     }
 
+    /// Whether the model is `read_only`: a view, or a table something else
+    /// writes. Every write through TideORM is refused, and schema sync leaves
+    /// its table alone.
+    fn read_only() -> bool {
+        false
+    }
+
     /// Whether the model is `append_only`: its rows are only inserted, and
     /// every update or delete through TideORM is refused.
     fn append_only() -> bool {

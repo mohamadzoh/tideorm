@@ -59,14 +59,29 @@ impl<'a> QueryView<'a> {
             ConditionSpec::CompareColumns { operator, other } => {
                 operator.apply(column_expr(), self.column_expr(db_type, other))
             }
+            ConditionSpec::CompareExpressions {
+                operator,
+                comparison,
+            } => match self.comparison_bound(db_type, comparison, operator) {
+                Ok(bound) => bound.into(),
+                Err(error) => Expr::Invalid(RenderError::Unsupported(error.to_string())),
+            },
             ConditionSpec::Pattern { negated, value } => {
                 self.build_pattern_expression(db_type, column, negated, value)
             }
             ConditionSpec::Literal {
                 leading,
                 trailing,
+                ignore_case,
                 value,
-            } => self.build_literal_expression(db_type, column, leading, trailing, value),
+            } => self.build_literal_expression(
+                db_type,
+                column,
+                leading,
+                trailing,
+                ignore_case,
+                value,
+            ),
             ConditionSpec::List { operator, values } => {
                 self.build_list_expression(db_type, column, column_expr(), operator, values)
             }

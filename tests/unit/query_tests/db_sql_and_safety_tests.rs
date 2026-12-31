@@ -629,8 +629,8 @@ fn test_subquery_validation_tells_a_function_from_a_statement() {
 }
 
 /// A template's `?` is a placeholder only outside quoted text and comments: a
-/// string literal, a quoted identifier, a dollar-quoted string, a comment, or
-/// the brackets the engine reads as quoted and never binds a `?` inside.
+/// string literal, a quoted identifier, a dollar-quoted string or a comment.
+/// Square brackets quote nothing, as in PostgreSQL's arrays.
 #[test]
 fn test_template_placeholders_skip_quoted_text() {
     const NESTED_TEMPLATE: &str = "? /* ? /* ? */ ? */ + '?' + $$?$$ + \"?\" -- ?\n + ?";
@@ -638,14 +638,18 @@ fn test_template_placeholders_skip_quoted_text() {
     for (template, count) in [
         ("MAX(note) LIKE '%?%'", 0),
         ("SUM(\"a?\") > ? AND b = '?'", 1),
-        ("tags && ARRAY[?] AND id = ?", 1),
+        ("tags && ARRAY[?] AND id = ?", 2),
+        ("x = ANY(ARRAY[?::text])", 1),
+        ("m = ARRAY[ARRAY[?, ?], ARRAY[?, '?']]", 3),
+        ("a = ARRAY['?]', \"?]\", E'\\'?'] AND b = `?]`", 0),
         ("name = $$?$$ AND id = ?", 1),
         ("name = $tag$ it's ? $tag$ AND id = ?", 1),
         // A tag closes only on the same tag.
         ("a = $x$ ? $y$ ? $x$", 0),
-        // No closing tag, a positional parameter, and a `$` inside a name are
-        // no dollar quotes.
-        ("a = $$ ? AND b = ?", 2),
+        // One left open runs to the end, as PostgreSQL reads it; validation
+        // refuses such a fragment.
+        ("a = $$ ? AND b = ?", 0),
+        // A positional parameter and a `$` inside a name are no dollar quotes.
         ("a = $1 AND b = ?", 1),
         ("price$$ = ? AND b$$ = ?", 2),
         // Nested comments, quoted identifiers and line comments hide a `?` too.
@@ -664,6 +668,10 @@ fn test_template_placeholders_skip_quoted_text() {
             "x = $1 AND y LIKE 'it''s ?' AND z = $2",
         ),
         ("name = $$?$$ AND id = ?", "name = $$?$$ AND id = $1"),
+        (
+            "x = ANY(ARRAY[?::text, '?', ?]) AND id = ?",
+            "x = ANY(ARRAY[$1::text, '?', $2]) AND id = $3",
+        ),
         (
             NESTED_TEMPLATE,
             "$1 /* ? /* ? */ ? */ + '?' + $$?$$ + \"?\" -- ?\n + $2",

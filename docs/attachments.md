@@ -6,7 +6,7 @@ File attachments keep references to files, such as a product's thumbnail or its 
 
 ```toml
 [dependencies]
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
 ```
 
 ## Model Setup
@@ -221,7 +221,7 @@ if !FileAttachment::is_safe_key(&upload_key) {
 user.attach("avatar", &upload_key)?;
 ```
 
-`is_safe_key` rejects a key that is empty or whitespace, contains a NUL byte, is absolute (`/x` or `\x`), contains `//` (URLs with a scheme or protocol-relative ones), contains `:` (Windows drive prefixes, alternate data streams, URL schemes) or has a `..` segment. Both `/` and `\` count as separators. A key that passes is only shaped like a safe key: your storage backend still confines it to its prefix and authorizes the access. `attach()` does not call it for you, because existing applications store keys it rejects.
+`is_safe_key` rejects a key that is empty or whitespace, contains a control character (NUL, tab, newline), is absolute (`/x` or `\x`), contains `//` (URLs with a scheme or protocol-relative ones), contains `:` (Windows drive prefixes, alternate data streams, URL schemes) or has a `..` segment, percent-encoded (`%2e%2e`) included. Both `/` and `\` count as separators. A key that passes is only shaped like a safe key: your storage backend still confines it to its prefix and authorizes the access. `attach()` does not call it for you, because existing applications store keys it rejects.
 
 ## File URLs
 

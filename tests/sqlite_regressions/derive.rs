@@ -154,3 +154,87 @@ mod redacted_debug {
         );
     }
 }
+
+/// Field types written from where the model stands: paths through `super`,
+/// alone and inside other types, and `Self`. The generated entity is one
+/// module below the model, where both name something else.
+mod paths_from_the_model {
+    use crate::fixtures::memory_database;
+    use tideorm::prelude::Model;
+
+    #[derive(
+        Clone,
+        Debug,
+        Default,
+        PartialEq,
+        tideorm::orm::DeriveValueType,
+        serde::Serialize,
+        serde::Deserialize,
+    )]
+    pub struct Score(i64);
+
+    mod post {
+        use tideorm::prelude::*;
+
+        #[tideorm::model(table = "path_posts")]
+        pub struct Post {
+            #[tideorm(primary_key)]
+            pub id: i64,
+            pub author_id: i64,
+            pub reply_to: Option<i64>,
+            pub score: super::Score,
+            pub best_score: Option<super::super::paths_from_the_model::Score>,
+            #[tideorm(belongs_to = "Author", foreign_key = "author_id")]
+            pub author: BelongsTo<super::author::Author>,
+            #[tideorm(belongs_to = "Post", foreign_key = "reply_to")]
+            pub parent: BelongsTo<Self>,
+            #[tideorm(has_many = "Post", foreign_key = "reply_to")]
+            pub replies: HasMany<Self>,
+        }
+    }
+
+    mod author {
+        use tideorm::prelude::*;
+
+        #[tideorm::model(table = "path_authors")]
+        pub struct Author {
+            #[tideorm(primary_key)]
+            pub id: i64,
+            #[tideorm(has_many = "Post", foreign_key = "author_id")]
+            pub posts: HasMany<super::post::Post>,
+        }
+    }
+
+    #[tokio::test]
+    async fn models_load_through_them() {
+        let db = memory_database(
+            "CREATE TABLE path_authors(id INTEGER PRIMARY KEY); \
+             CREATE TABLE path_posts(id INTEGER PRIMARY KEY, author_id INTEGER NOT NULL, \
+             reply_to INTEGER, score INTEGER NOT NULL, best_score INTEGER); \
+             INSERT INTO path_authors VALUES(1); \
+             INSERT INTO path_posts VALUES(1,1,NULL,5,7),(2,1,1,6,NULL)",
+        )
+        .await;
+
+        let author = author::Author::query_with(&db)
+            .with("posts.replies")
+            .with("posts.parent")
+            .find_or_fail(1)
+            .await
+            .unwrap();
+        let posts = author.posts.get_cached().unwrap();
+        assert_eq!(
+            (&posts[0].score, &posts[0].best_score),
+            (&Score(5), &Some(Score(7)))
+        );
+        assert_eq!(posts[0].replies.get_cached().unwrap()[0].id, 2);
+        assert_eq!(posts[1].parent.get_cached().unwrap().id, 1);
+
+        let post = post::Post::query_with(&db)
+            .with("author")
+            .find_or_fail(2)
+            .await
+            .unwrap();
+        assert_eq!(post.author.get_cached().unwrap().id, 1);
+    }
+}

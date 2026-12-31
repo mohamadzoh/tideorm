@@ -15,20 +15,25 @@ impl<M: Model> QueryBuilder<M> {
     /// `order_by("name desc", Order::Asc)` names two, and fails the query. Take
     /// a request's sort string with [`sort()`](Self::sort) instead.
     ///
-    /// Use [`QueryBuilder::order_by_raw`] when you need a real SQL expression.
+    /// An [`Expression`] orders by the value the
+    /// database computes for each row. It must read a column, and a
+    /// `distinct()` query or a `union()` refuses it. For SQL no expression
+    /// covers, use [`QueryBuilder::order_by_raw`].
     ///
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
     /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
     /// User::query().order_by(User::ID, Order::Asc).validate().unwrap();
+    ///
+    /// let active_first = Expression::when(|user| user.where_eq(User::ACTIVE, true), 0).otherwise(1);
+    /// User::query().order_by(active_first, Order::Asc).validate().unwrap();
     /// ```
-    pub fn order_by(
-        mut self,
-        column: impl crate::columns::IntoColumnName,
-        direction: Order,
-    ) -> Self {
-        let column = self.view().own_column(&column);
+    pub fn order_by(mut self, column: impl IntoExpression, direction: Order) -> Self {
+        let Some(column) = column.__column(Some(crate::columns::model_table::<M>())) else {
+            let value = OrderTerm::Expression(column.into_expression());
+            return self.push_order_term(value, direction);
+        };
 
         if contains_raw_order_by_marker(&column) {
             self.invalidate_query(format!(
@@ -102,11 +107,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
     /// User::query().reorder(User::NAME, Order::Asc).validate().unwrap();
     /// ```
-    pub fn reorder(
-        mut self,
-        column: impl crate::columns::IntoColumnName,
-        direction: Order,
-    ) -> Self {
+    pub fn reorder(mut self, column: impl IntoExpression, direction: Order) -> Self {
         self.clauses.order_by.clear();
         self.clauses.order_terms.clear();
         self.order_by(column, direction)
@@ -143,6 +144,46 @@ impl<M: Model> QueryBuilder<M> {
         self
     }
 
+    /// [`order_by_raw()`](Self::order_by_raw) with values: each `?` in
+    /// `expression` binds the next of `params`.
+    ///
+    /// The expression is **trusted SQL**, checked as for `order_by_raw()`; the
+    /// values are bound, never written into it, so they may come from a
+    /// request. Write `?` on every backend. A count of placeholders other than
+    /// the number of values fails the query, and a `distinct()` query or a
+    /// `union()` refuses the term.
+    ///
+    /// ```rust,ignore
+    /// // PostgreSQL's pg_trgm: the names most like `term` first
+    /// Person::query()
+    ///     .where_raw_with("name % ?", vec![term.into()])
+    ///     .order_by_raw_with("similarity(name, ?)", [term.into()], Order::Desc)
+    ///     .get()
+    ///     .await?;
+    /// ```
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String }
+    /// User::query().order_by_raw_with("ABS(id - ?)", [5_i64.into()], Order::Asc).validate().unwrap();
+    /// ```
+    pub fn order_by_raw_with(
+        self,
+        expression: &str,
+        params: impl IntoIterator<Item = crate::internal::DbValue>,
+        direction: Order,
+    ) -> Self {
+        let term = OrderTerm::Raw {
+            sql: expression.trim().to_string(),
+            values: params
+                .into_iter()
+                .map(crate::internal::bindable_value)
+                .collect(),
+        };
+        self.push_order_term(term, direction)
+    }
+
     /// Order by ascending
     ///
     /// ```
@@ -151,7 +192,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
     /// User::query().order_asc(User::ID).validate().unwrap();
     /// ```
-    pub fn order_asc(self, column: impl crate::columns::IntoColumnName) -> Self {
+    pub fn order_asc(self, column: impl IntoExpression) -> Self {
         self.order_by(column, Order::Asc)
     }
 
@@ -163,7 +204,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
     /// User::query().order_desc(User::ID).validate().unwrap();
     /// ```
-    pub fn order_desc(self, column: impl crate::columns::IntoColumnName) -> Self {
+    pub fn order_desc(self, column: impl IntoExpression) -> Self {
         self.order_by(column, Order::Desc)
     }
 

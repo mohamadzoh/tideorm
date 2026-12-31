@@ -410,12 +410,13 @@ async fn only_trashed_is_refused_for_a_force_delete_without_soft_delete() {
 
 #[test]
 fn a_distinct_aggregate_runs_over_the_distinct_rows() {
-    let (sql, _) = CacheKeyTestUser::query()
-        .distinct()
-        .select(vec!["name"])
-        .build_aggregate_sql_with_params_for_db(DatabaseType::Postgres, "name", "names", |column| {
-            format!("COUNT({column})")
-        })
+    let mut query = CacheKeyTestUser::query().distinct().select(vec!["name"]);
+    query.clauses.outputs = vec![(
+        "names".to_string(),
+        crate::query::advanced::GroupValue::Aggregate(crate::Aggregate::count_distinct("name")),
+    )];
+    let (sql, _) = query
+        .build_aggregate_sql_with_params_for_db(DatabaseType::Postgres)
         .expect("aggregate sql");
     assert!(sql.contains("FROM (SELECT DISTINCT"), "{sql}");
 }

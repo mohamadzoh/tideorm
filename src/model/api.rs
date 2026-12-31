@@ -273,6 +273,7 @@ pub trait Model:
     /// and a soft-delete model is marked rather than removed. Returns `Ok(0)`
     /// when no such row exists, or when it is already trashed.
     async fn destroy(id: Self::PrimaryKey) -> Result<u64> {
+        crud::__ensure_writable::<Self>("delete")?;
         // Load the row first so `destroy(id)` runs the same delete, and the
         // same callbacks, as `delete(self)`; a trashed row is not found.
         match Self::find(id).await? {
@@ -289,31 +290,7 @@ pub trait Model:
     /// included, is inserted; a single auto-increment key no row holds is
     /// `Error::NotFound` (reset it to `0` to insert a copy).
     async fn save(self) -> Result<Self> {
-        if self.is_new() {
-            return Self::create(self).await;
-        }
-        let single_counter_key =
-            Self::primary_key_auto_increment() && Self::primary_key_names().len() == 1;
-        if single_counter_key {
-            return self.update().await;
-        }
-        // The hooks run by what the write is, and an append-only model refuses
-        // the probing `UPDATE`, so either asks for the row first. The probe
-        // counts trashed rows: saving over one must update it, not insert into
-        // a conflict with it.
-        if self.__has_callbacks() || Self::append_only() {
-            return if super::exists_including_trashed::<Self>(&self.primary_key()).await? {
-                self.update().await
-            } else {
-                Self::create(self).await
-            };
-        }
-        // Otherwise the `UPDATE` by the key is the probe, one round trip: it
-        // reaches a trashed row too, and one that matched no row is `NotFound`.
-        match self.clone().update().await {
-            Err(Error::NotFound { .. }) => Self::create(self).await,
-            saved => saved,
-        }
+        crud::save(self).await
     }
 
     /// Update an existing record, found by the model's current primary key.
@@ -338,6 +315,9 @@ pub trait Model:
 
     #[doc(hidden)]
     async fn __insert_with_conflict(model: Self, builder: OnConflictBuilder<Self>) -> Result<Self>;
+
+    #[doc(hidden)]
+    async fn __insert_if_absent(row: Self, on: OnConflictBuilder<Self>) -> Result<Option<Self>>;
 
     /// Whether the model implements [`Callbacks`](crate::callbacks::Callbacks),
     /// which only a call site naming the model can tell.

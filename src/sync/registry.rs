@@ -23,9 +23,16 @@ pub struct CompiledModelRegistration {
     /// The model's type for one of its columns, which binds a filter value on
     /// that column when another model's query joins the table.
     pub column_type: ColumnTypeOf,
+    /// `std::any::type_name` of the model, which code knowing it only as
+    /// `Serialize` finds it by.
+    pub type_name: fn() -> &'static str,
+    /// The model's `ModelMeta::__strip_hidden_payload`.
+    pub strip_hidden: fn(&mut serde_json::Value, &[String]),
     /// Whether the project's rules forbid raw SQL, whatever the model's
     /// exceptions: what a raw statement naming no model is held to.
     pub forbids_raw_sql: bool,
+    /// Whether the model is `read_only`, whose table sync leaves alone.
+    pub read_only: bool,
 }
 
 /// A model's column-type lookup, as its registration carries it.
@@ -89,6 +96,23 @@ pub(crate) fn registered_encrypted_column(
     registered(schema, table).find_map(|model| (model.encrypted_column)(column))
 }
 
+/// Leave out of `value`, serialized from the type named `type_name`, what
+/// `to_json` hides; a type that is no model hides only the global attributes.
+#[cfg(feature = "translations")]
+pub(crate) fn strip_hidden_of(type_name: &str, value: &mut serde_json::Value) {
+    let global_hidden = crate::config::Config::get_hidden_attributes();
+    let model = inventory::iter::<CompiledModelRegistration>
+        .into_iter()
+        .find(|model| (model.type_name)() == type_name);
+    if let Some(model) = model {
+        (model.strip_hidden)(value, &global_hidden);
+    } else if let serde_json::Value::Object(members) = value {
+        for attribute in &global_hidden {
+            members.remove(attribute);
+        }
+    }
+}
+
 pub(super) fn register_compiled_models_matching(pattern: &str) -> usize {
     let Some(compiled_pattern) = compile_glob_pattern(pattern) else {
         return 0;
@@ -98,7 +122,9 @@ pub(super) fn register_compiled_models_matching(pattern: &str) -> usize {
 
     for model in inventory::iter::<CompiledModelRegistration> {
         if glob_path_matches(&compiled_pattern, model.source_path) {
-            SyncRegistry::register_schema((model.sync_schema)());
+            if !model.read_only {
+                SyncRegistry::register_schema((model.sync_schema)());
+            }
             registered += 1;
         }
     }
@@ -162,9 +188,18 @@ pub trait SyncModel {
     /// Get the schema for this model
     fn sync_schema() -> ModelSchema;
 
-    /// Register this model for synchronization
+    /// Register this model for synchronization; a `read_only` model, whose
+    /// table sync never touches, is left out.
     fn register_for_sync() {
-        SyncRegistry::register_schema(Self::sync_schema());
+        if !Self::__read_only() {
+            SyncRegistry::register_schema(Self::sync_schema());
+        }
+    }
+
+    /// Whether the model is `read_only`.
+    #[doc(hidden)]
+    fn __read_only() -> bool {
+        false
     }
 }
 
@@ -175,16 +210,32 @@ pub trait SyncModel {
 pub trait RegisterModels {
     /// Register the model, or every model in the tuple
     fn register_all();
+
+    /// Each named model's type name and schema, which
+    /// `Database::check_schema_for` compares with the database. `None` for an
+    /// implementation of one's own, whose models TideORM cannot name.
+    #[doc(hidden)]
+    fn __schemas() -> Option<Vec<(&'static str, ModelSchema)>> {
+        None
+    }
 }
 
 impl<M: SyncModel> RegisterModels for M {
     fn register_all() {
         M::register_for_sync();
     }
+
+    fn __schemas() -> Option<Vec<(&'static str, ModelSchema)>> {
+        Some(vec![(std::any::type_name::<M>(), M::sync_schema())])
+    }
 }
 
 impl RegisterModels for () {
     fn register_all() {}
+
+    fn __schemas() -> Option<Vec<(&'static str, ModelSchema)>> {
+        Some(Vec::new())
+    }
 }
 
 macro_rules! impl_register_models_tuples {
@@ -192,6 +243,10 @@ macro_rules! impl_register_models_tuples {
         impl<$first: SyncModel> RegisterModels for ($first,) {
             fn register_all() {
                 $first::register_for_sync();
+            }
+
+            fn __schemas() -> Option<Vec<(&'static str, ModelSchema)>> {
+                <$first as RegisterModels>::__schemas()
             }
         }
     };
@@ -202,6 +257,12 @@ macro_rules! impl_register_models_tuples {
             fn register_all() {
                 $first::register_for_sync();
                 $($rest::register_for_sync();)+
+            }
+
+            fn __schemas() -> Option<Vec<(&'static str, ModelSchema)>> {
+                let mut schemas = <$first as RegisterModels>::__schemas()?;
+                $(schemas.extend(<$rest as RegisterModels>::__schemas()?);)+
+                Some(schemas)
             }
         }
     };

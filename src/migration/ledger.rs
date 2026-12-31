@@ -54,9 +54,8 @@ impl<'a> Ledger<'a> {
     /// is transactional: SQLite's pool may hold nothing but the transaction's
     /// connection, and waiting for a second one would never end. MySQL and
     /// MariaDB commit an open transaction before any DDL, so there a missing
-    /// table is created on a pooled connection instead, after the ambient
-    /// connection found it missing: a transaction holding the pool's only
-    /// connection then waits for another only the first time.
+    /// table is created on a connection of its own instead, which a transaction
+    /// holding the pool's only one, or a session, cannot keep waiting.
     pub(crate) async fn ensure(&self, db: &Database) -> Result<()> {
         let db_type = db.execution_backend();
         let sql = self.create_table_sql(db_type);
@@ -65,12 +64,15 @@ impl<'a> Ledger<'a> {
             let executor = connection.executor();
             let backend = executor.get_database_backend();
             if !crate::schema::catalog::table_exists(&executor, backend, None, self.table).await? {
-                connection
+                let own = connection
                     .pool()
                     .connection()
-                    .execute_unprepared(&sql)
+                    .pin_session()
                     .await
                     .map_err(translate_error)?;
+                let created = own.execute_unprepared(&sql).await.map_err(translate_error);
+                let closed = own.close().await.map_err(translate_error);
+                created.and(closed)?;
             }
         } else {
             db.__get_connection()?

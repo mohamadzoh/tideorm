@@ -162,12 +162,12 @@ impl FileAttachment {
     ///
     /// A key is rejected when it
     /// - is empty or only whitespace,
-    /// - contains a NUL byte,
+    /// - contains a control character (NUL, tab, newline, ..),
     /// - is absolute (`/x` or `\x`),
     /// - contains `//`, which covers `scheme://host` and protocol-relative URLs,
     /// - contains `:`, which covers Windows drive prefixes such as `C:\x` and
     ///   `C:x`, alternate data streams, and remaining URL schemes,
-    /// - or carries a `..` path segment.
+    /// - or carries a `..` path segment, percent-encoded (`%2e%2e`) included.
     ///
     /// Both `/` and `\` count as separators, because a backend resolving the key
     /// on Windows treats them alike.
@@ -176,7 +176,11 @@ impl FileAttachment {
     /// remains responsible for confining them to the intended prefix and for
     /// authorizing the access.
     pub fn is_safe_key(key: &str) -> bool {
-        if key.trim().is_empty() || key.contains('\0') || key.contains(':') || key.contains("//") {
+        if key.trim().is_empty()
+            || key.chars().any(char::is_control)
+            || key.contains(':')
+            || key.contains("//")
+        {
             return false;
         }
 
@@ -184,7 +188,12 @@ impl FileAttachment {
             return false;
         }
 
-        !key.split(['/', '\\']).any(|segment| segment == "..")
+        // What a browser or server decodes back into a dot segment.
+        let decoded = key
+            .to_ascii_lowercase()
+            .replace("%2e", ".")
+            .replace("%2f", "/");
+        !decoded.split(['/', '\\']).any(|segment| segment == "..")
     }
 
     /// Create with additional metadata

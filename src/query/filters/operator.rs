@@ -20,6 +20,8 @@ pub enum Operator {
     Like,
     /// The text holds the value literally (`contains`).
     Contains,
+    /// `contains` with the case of letters ignored (`icontains`).
+    IContains,
     /// The text starts with the value literally (`starts_with`).
     StartsWith,
     /// The text ends with the value literally (`ends_with`).

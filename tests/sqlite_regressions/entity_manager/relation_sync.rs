@@ -164,6 +164,73 @@ async fn a_stale_copy_detaches_only_the_labels_it_removed() {
     assert_eq!(attached().await, [1, 3]);
 }
 
+/// A child or a link removed from an aggregate goes with its save even when the
+/// identity map no longer holds the row: after `clear()`, or when another
+/// manager saves the aggregate. A child gone already is no error.
+#[tokio::test]
+async fn a_removed_row_the_identity_map_lacks_is_still_removed() {
+    let db = sync_database("(1, 1, 'p1'), (2, 1, 'p2'), (3, 1, 'p3')").await;
+    let manager = EntityManager::new(Arc::new(db.clone()));
+    let mut user = manager.find::<SyncUser>(1).await.unwrap().unwrap();
+    manager.load(&mut user.posts).await.unwrap();
+    manager.clear();
+    let posts = user.posts.as_mut().unwrap();
+    posts.retain(|post| post.title != "p1");
+    let mut user = manager.save(&user).await.unwrap();
+    assert_eq!(titles(&db).await, ["p2", "p3"]);
+
+    let other = EntityManager::new(Arc::new(db.clone()));
+    db.exec_raw("DELETE FROM sync_posts WHERE title = 'p2'")
+        .await
+        .unwrap();
+    user.posts.as_mut().unwrap().clear();
+    other.save(&user).await.unwrap();
+    assert_eq!(titles(&db).await, Vec::<String>::new());
+
+    db.exec_raw(
+        "CREATE TABLE sync_articles(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT); \
+         CREATE TABLE sync_labels(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT); \
+         CREATE TABLE sync_article_labels(id INTEGER PRIMARY KEY AUTOINCREMENT, \
+             article_id INTEGER, label_id INTEGER); \
+         INSERT INTO sync_articles VALUES (1, 'a'); \
+         INSERT INTO sync_labels VALUES (1, 'l1'), (2, 'l2'); \
+         INSERT INTO sync_article_labels VALUES (1, 1, 1), (2, 1, 2)",
+    )
+    .await
+    .unwrap();
+    let mut article = manager.find::<SyncArticle>(1).await.unwrap().unwrap();
+    manager.load(&mut article.labels).await.unwrap();
+    manager.clear();
+    article.labels.as_mut().unwrap().remove(0);
+    manager.save(&article).await.unwrap();
+    let attached = SyncArticleLabel::query_with(&db).get().await.unwrap();
+    assert_eq!(attached.len(), 1);
+    assert_eq!(attached[0].label_id, 2);
+    assert_eq!(SyncLabel::query_with(&db).count().await.unwrap(), 2);
+}
+
+/// A flush in a nested transaction beside another flush, both inside one
+/// transaction, take turns. Each used to take what the other then waited for:
+/// one the enclosing transaction's savepoint slot, the other the manager.
+#[tokio::test]
+async fn flushes_beside_a_nested_transaction_take_turns() {
+    let db = sync_database("(1, 1, 'p1')").await;
+    let manager = EntityManager::new(Arc::new(db.clone()));
+    let user = manager.find_managed::<SyncUser>(1).await.unwrap().unwrap();
+    user.edit(|user| user.name = "renamed".into());
+    let flushes = db.transaction(async |_| {
+        let nested = db.transaction(async |_| manager.flush().await);
+        let (nested, beside) = tokio::join!(nested, manager.flush());
+        nested.and(beside)
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), flushes)
+        .await
+        .expect("the flushes wait for each other")
+        .unwrap();
+    let stored = SyncUser::query_with(&db).first().await.unwrap().unwrap();
+    assert_eq!(stored.name, "renamed");
+}
+
 /// The aggregate a save returns carries the relation as saved, so removing a
 /// child it added then deletes that child.
 #[tokio::test]

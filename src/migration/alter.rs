@@ -3,7 +3,7 @@ use crate::model::IndexDefinition;
 use super::ddl::{self, ColumnDefinition};
 use super::foreign_key::{ForeignKey, ForeignKeyBuilder};
 use super::table::typed_column_methods;
-use super::{ColumnBuilder, ColumnType, DatabaseType, DefaultValue, StringLen};
+use super::{ColumnBuilder, ColumnType, DatabaseType, DefaultValue, StringLen, column_type_sql};
 
 mod build;
 mod mysql_columns;
@@ -22,7 +22,7 @@ pub struct AlterTableBuilder {
     database_type: DatabaseType,
     operations: Vec<AlterOperation>,
     /// What MySQL's `MODIFY COLUMN` would drop from a column it restates, by
-    /// column.
+    /// the lowercased name the table stores it under.
     kept_attributes: std::collections::HashMap<String, KeptAttributes>,
     /// Explicit single-column indexes over dropped columns, as (column, index).
     sqlite_column_indexes: Vec<(String, String)>,
@@ -256,52 +256,72 @@ impl AlterTableBuilder {
 
     /// Whether a MySQL `MODIFY COLUMN` needs the table's current definition.
     pub(crate) fn restates_mysql_columns(&self) -> bool {
-        matches!(
-            self.database_type,
-            DatabaseType::MySQL | DatabaseType::MariaDB
-        ) && self.operations.iter().any(|operation| {
-            matches!(operation, AlterOperation::ChangeColumn(_, change) if change.restates())
+        self.is_mysql()
+            && self.operations.iter().any(|operation| {
+                matches!(operation, AlterOperation::ChangeColumn(_, change) if change.restates())
+            })
+    }
+
+    /// Whether a MySQL default set alone is written by the column's type,
+    /// which the table's definition gives.
+    pub(crate) fn sets_mysql_defaults(&self) -> bool {
+        self.is_mysql() && self.operations.iter().any(|operation| {
+            matches!(
+                operation,
+                AlterOperation::ChangeColumn(_, change) if matches!(change.default, Some(Some(_)))
+            )
         })
     }
 
+    fn is_mysql(&self) -> bool {
+        matches!(
+            self.database_type,
+            DatabaseType::MySQL | DatabaseType::MariaDB
+        )
+    }
+
     /// Keep what `create_table`, the table's `SHOW CREATE TABLE`, declares
-    /// for each column the alteration restates. A column renamed earlier in
-    /// the same alteration is looked up by the name the table still gives
-    /// it; one added or dropped earlier has no stored definition.
+    /// for each column the alteration changes or renames.
     pub(crate) fn keep_column_attributes(&mut self, create_table: &str) {
-        // By the name a column has at this point of the alteration, the name
-        // the table stores it under, or `None` for one it does not store.
-        let mut stored_names: std::collections::HashMap<&str, Option<&str>> =
-            std::collections::HashMap::new();
         for operation in &self.operations {
-            match operation {
-                AlterOperation::RenameColumn(from, to) => {
-                    let stored = stored_names.remove(from.as_str()).unwrap_or(Some(from));
-                    stored_names.insert(to, stored);
-                }
-                AlterOperation::AddColumn(column, _) => {
-                    stored_names.insert(&column.name, None);
-                }
-                AlterOperation::DropColumn(name) => {
-                    stored_names.insert(name, None);
-                }
-                AlterOperation::ChangeColumn(name, change) if change.restates() => {
-                    if let Some(stored) = stored_names
-                        .get(name.as_str())
-                        .copied()
-                        .unwrap_or(Some(name))
-                        && let Some(attributes) = mysql_column_attributes(create_table, stored)
-                    {
-                        self.kept_attributes.insert(name.clone(), attributes);
-                    }
-                }
-                AlterOperation::ChangeColumn(..)
-                | AlterOperation::AddIndex(..)
-                | AlterOperation::DropIndex(_)
-                | AlterOperation::AddForeignKey(_)
-                | AlterOperation::DropForeignKey(_) => {}
+            let (AlterOperation::ChangeColumn(name, _) | AlterOperation::RenameColumn(name, _)) =
+                operation
+            else {
+                continue;
+            };
+            if let Some(attributes) = mysql_column_attributes(create_table, name) {
+                self.kept_attributes
+                    .insert(name.to_ascii_lowercase(), attributes);
             }
         }
+    }
+
+    /// The Postgres columns the alteration makes `BIGINT`, by the name each
+    /// has once it has run.
+    pub(crate) fn widened_columns(&self) -> Vec<String> {
+        if self.database_type != DatabaseType::Postgres {
+            return Vec::new();
+        }
+        let mut columns: Vec<String> = Vec::new();
+        for operation in &self.operations {
+            match operation {
+                AlterOperation::ChangeColumn(name, change)
+                    if change.column_type.as_ref().is_some_and(|column_type| {
+                        column_type_sql(column_type, self.database_type) == "BIGINT"
+                    }) =>
+                {
+                    columns.push(name.clone());
+                }
+                AlterOperation::RenameColumn(from, to) => {
+                    for column in columns.iter_mut().filter(|column| *column == from) {
+                        column.clone_from(to);
+                    }
+                }
+                AlterOperation::DropColumn(name) => columns.retain(|column| column != name),
+                _ => {}
+            }
+        }
+        columns
     }
 
     /// Columns whose single-column indexes must be inspected before dropping.

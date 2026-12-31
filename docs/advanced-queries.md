@@ -1,6 +1,6 @@
 # Joins, Aggregates and Advanced SQL
 
-This page covers the parts of the [query builder](queries.md) that go past filtering a single table: choosing columns, joins, aggregates and grouping, filtering by related rows, subqueries, unions, window functions, CTEs, row locks, and updating or deleting many rows at once.
+This page covers the parts of the [query builder](queries.md) that go past filtering a single table: choosing columns, joins, computed values, aggregates and grouping, filtering by related rows, subqueries, unions, window functions, CTEs, row locks, and updating or deleting many rows at once.
 
 ```rust
 use tideorm::prelude::*;
@@ -35,6 +35,19 @@ A query reads the model's own columns unless you choose others:
 | `distinct()` | `SELECT DISTINCT` |
 
 The three kinds accumulate: typed columns come first, then raw expressions, then subqueries, and only a query that selected nothing reads the model's columns. Another model's typed column is written with its table, for a joined query.
+
+`alias` names a typed column's result, so a joined table's `name` does not collide with the model's own, and a struct's field can hold it:
+
+```rust,ignore
+#[derive(serde::Deserialize)]
+struct BookRow { title: String, author_name: String }
+
+let books: Vec<BookRow> = Book::query()
+    .join::<Author>(JoinType::Inner, Book::AUTHOR_ID, Author::ID)
+    .select((Book::TITLE, Author::NAME.alias("author_name")))
+    .get_as()
+    .await?;
+```
 
 `get()` builds complete models, so it refuses a `select()` that leaves model columns out. Read a partial projection with `get_json()`, `get_as::<T>()`, `pluck()` or `value()` (see [Running a Query](queries.md#running-a-query)):
 
@@ -104,6 +117,50 @@ let rows = Employee::query()
 
 Grouping joined rows into parents with their children (`JoinResultConsolidator`) is covered on [Relations](relations.md).
 
+## Computed Values
+
+An `Expression` is a value the database computes from each row's columns. It filters through `where_col`, orders through `order_by`, goes into an [aggregate](#aggregates) or a [`group_by`](#grouping-and-having), and a [batch update](crud.md#batch-updates) writes one with `set_from`:
+
+```rust,ignore
+// Orders with something left to pay, the largest first.
+let owed = Purchase::PRICE * Purchase::QUANTITY - Purchase::PAID;
+let purchases = Purchase::query()
+    .where_col(owed.clone().gt(0))
+    .order_by(owed, Order::Desc)
+    .get()
+    .await?;
+```
+
+| Written | Computes |
+|---|---|
+| `Purchase::PRICE`, `Expression::column("price")` | the column's value; the second form starts an expression from a column named by a string |
+| `a + b`, `a - b`, `a * b` | arithmetic on typed columns, numbers and other expressions. The left side must be a typed column or an expression: `Expression::value(100) - Purchase::PAID` |
+| `a.coalesce(b)` | `a`, or `b` where `a` is NULL |
+| `Expression::when(condition, a).when(condition, b).otherwise(c)` | a `CASE`: the value of the first arm whose condition holds, tried in order. Without `otherwise` it is NULL where none does |
+| `Expression::value(v)` | the value itself, bound as a parameter. Numbers and booleans need no wrapping; text, dates and anything else do |
+| `a.bucket(DateUnit::Month)`, `a.bucket_in(DateUnit::Day, "+03:00")` | the first day of the day, month or year a date or timestamp falls in. See [Date Buckets](#date-buckets) |
+
+A string names a column wherever an expression is expected, so a text value is always `Expression::value("open")`. The condition of a `when` takes the filters `where_all` takes, which must all hold:
+
+```rust,ignore
+// Urgent tickets first, then the open ones, then the rest.
+let rank = Expression::when(|t| t.where_eq(Ticket::PRIORITY, "urgent"), 0)
+    .when(|t| t.where_eq(Ticket::STATUS, "open"), 1)
+    .otherwise(2);
+let tickets = Ticket::query().order_asc(rank).order_asc(Ticket::ID).get().await?;
+```
+
+`eq`, `ne`, `gt`, `gte`, `lt` and `lte` compare an expression with a column, a number or another expression, and give a condition for `where_col`, `or_where_col` and `and_where_col`. To compare two columns as they are, use `where_column_gt` and its siblings, or start from `Expression::column(..)`.
+
+An expression means the same on every backend, or it is refused before it runs:
+
+- Arithmetic takes numbers only, and the parts of an expression must be of one kind: numbers of any type together, but not a number with a date or a date with a timestamp. A value is read as the type of the column beside it, as a filter's is, so text can name a UUID or a timestamp.
+- A JSON, array or encrypted column cannot be compared or ordered by.
+- An expression that reads no column cannot filter or order. `distinct()` and `union()` refuse an ordering by an expression, and `chunk()`, `stream()` and `cursor_paginate()` any order but the primary key's.
+- NULL in arithmetic gives NULL, and a comparison with NULL keeps no row; `coalesce` replaces it.
+
+There is no division, since integers divide to an integer on some databases and to a fraction on others, and there are no functions such as `LOWER` or `ABS`. Write those with `where_raw_with` and `order_by_raw_with`. Past the range of the column's type, arithmetic is an error on PostgreSQL, MySQL and MariaDB (below zero too, for MySQL's unsigned columns). SQLite, which has no decimal type, computes decimals as floats.
+
 ## Aggregates
 
 `sum`, `avg`, `min`, `max` and `count_distinct` each run one statement and read the result as the type you ask for. `sum` returns that type, zero over no rows; `avg`, `min` and `max` return an `Option`, `None` over no rows; `count_distinct` returns a `u64`. A sum is never read through a float, so an integer total past 2^53 or a `Decimal` total stays exact (except on SQLite, which has no decimal arithmetic and adds a decimal column as floats), and `min`/`max` work on any column type: a number, text, a date. A model's enum column reads as its variants.
@@ -125,13 +182,26 @@ let (orders, revenue, largest): (u64, Decimal, Option<Decimal>) = Order::query()
     .await?;
 ```
 
-`Aggregate` offers `count()`, `count_distinct(col)`, `sum(col)`, `avg(col)`, `min(col)` and `max(col)`.
+`Aggregate` offers `count()`, `count_distinct(input)`, `sum(input)`, `avg(input)`, `min(input)` and `max(input)`. The input is a column or an [`Expression`](#computed-values), and `filter` keeps some of the rows only, so one statement can count or add up several parts of them:
+
+```rust,ignore
+let (revenue, refunds, refunded): (Decimal, u64, Decimal) = Order::query()
+    .aggregates(&[
+        Aggregate::sum(Order::PRICE * Order::QUANTITY),
+        Aggregate::count().filter(|o| o.where_eq(Order::STATUS, "refunded")),
+        Aggregate::sum(Order::PRICE * Order::QUANTITY)
+            .filter(|o| o.where_eq(Order::STATUS, "refunded").where_gt(Order::PRICE, 0)),
+    ])
+    .await?;
+```
+
+The filters of one closure must all hold, and a second `filter` narrows the first. A count or a sum over no kept row is 0, and an average, a minimum or a maximum is NULL. A sum and an average take numbers only. A product is computed in the type of its columns, so on PostgreSQL, MySQL and MariaDB one past that type is an error even when the sum's type would hold it. Over a `distinct()` or `union()` query, whose rows are what it selects, an aggregate reads a selected column by name and can neither compute nor `filter`.
 
 The aggregates honour joins, CTEs, unions and `limit()`/`offset()`, and refuse `group_by()`, `having()` and window functions, since a grouped aggregate has no single answer: `aggregates_per_group()` reads one row per group (see [Grouping and Having](#grouping-and-having)). `count()` is different: it ignores `limit()` and `offset()`, so a paged query counts its total across every page, while `Aggregate::count()` counts only the rows the limit and offset leave. `count_distinct` refuses an encrypted column.
 
 ## Grouping and Having
 
-`group_by(column)` groups the rows, and `having(condition)` keeps the groups whose aggregate passes a comparison, with the value bound. Build a condition from an `Aggregate` with `gt`, `gte`, `lt`, `lte`, `eq` or `ne`; several `having` calls must all hold. `aggregates_per_group(&[..])` reads one row per group: the `group_by()` columns in the order they were added, then the aggregates in the order given, into a tuple, a struct (filled by position) or a `serde_json::Value`:
+`group_by(column)` groups the rows, and `having(condition)` keeps the groups whose aggregate passes a comparison. Build a condition from an `Aggregate` with `gt`, `gte`, `lt`, `lte`, `eq` or `ne`; several `having` calls must all hold. `aggregates_per_group(&[..])` reads one row per group: the `group_by()` columns in the order they were added, then the aggregates in the order given, into a tuple, a struct (filled by position) or a `serde_json::Value`:
 
 ```rust,ignore
 let busy_regions: Vec<(String, Decimal, u64)> = Order::query()
@@ -153,9 +223,23 @@ let totals: Vec<RegionTotal> = Order::query()
     .await?;
 ```
 
-Each value reads as `aggregates()` reads it: a sum stays exact (as far as the backend computes it so), an `avg`, `min` or `max` over only NULL values is `None`, and a group column, a `min` and a `max` read as their column does, a date as a date, a joined model's column (`"users.name"`) included. An enum column of the model's own read into its enum type reads as its variant, even one stored as its `string_value`; read into a `String` or a `serde_json::Value`, or from a joined model, it is the value stored. The rows whose group column is NULL form one group, whose column reads as `None`. Filters, joins, the soft-delete scope, CTEs and the ordering apply, and `limit()` and `offset()` count groups, not the rows in them. Order by group columns: the outputs carry generated names. The group columns and aggregates replace any `select()` or `distinct()`. A query without `group_by()` fails, as does one with a union, a window function or a row lock, and an encrypted column is refused as a group column and as any aggregate's input but `Aggregate::count()`'s.
+Each value reads as `aggregates()` reads it: a sum stays exact (as far as the backend computes it so), an `avg`, `min` or `max` over only NULL values is `None`, and a group column, a `min` and a `max` read as their column does, a date as a date, a joined model's column (`"users.name"`) included. An enum column of the model's own read into its enum type reads as its variant, even one stored as its `string_value`; read into a `String` or a `serde_json::Value`, or from a joined model, it is the value stored. The rows whose group column is NULL form one group, whose column reads as `None`. Filters, joins, the soft-delete scope, CTEs and the ordering apply, and `limit()` and `offset()` count groups, not the rows in them. Order by group columns or by an aggregate: the outputs carry generated names. The group columns and aggregates replace any `select()` or `distinct()`. A query without `group_by()` fails, as does one with a union, a window function or a row lock, and an encrypted column is refused as a group column and as any aggregate's input but `Aggregate::count()`'s.
 
-An output that is not a column or a single aggregate, such as `SUM(total) - SUM(refunded)`, is still written with `select_raw()` and read with `get_as()` or `get_json()`:
+An aggregate is compared with a value, which is bound, with another aggregate, or with a `group_by()` column or an expression of those. Text is a value here, so name a column by its typed column or with `Expression::column("target")`. `order_by_aggregate` orders the groups by an aggregate, whether or not it is one of those read:
+
+```rust,ignore
+// The ten shops that earned the most, of those that covered their costs.
+let shops: Vec<(i64, Decimal)> = Order::query()
+    .group_by(Order::SHOP_ID)
+    .having(Aggregate::sum(Order::TOTAL).gt(Aggregate::sum(Order::COST)))
+    .order_by_aggregate(Aggregate::sum(Order::TOTAL), tideorm::Order::Desc)
+    .order_asc(Order::SHOP_ID)
+    .limit(10)
+    .aggregates_per_group(&[Aggregate::sum(Order::TOTAL)])
+    .await?;
+```
+
+An output that is arithmetic on aggregates, such as `SUM(total) - SUM(refunded)`, is still written with `select_raw()` and read with `get_as()` or `get_json()`:
 
 ```rust,ignore
 #[derive(serde::Deserialize)]
@@ -168,12 +252,39 @@ let net: Vec<RegionNet> = Order::query()
     .await?;
 ```
 
-`having_raw(sql)` takes a raw condition as trusted SQL, checked for statement separators and comments, never escaped. `having_raw_with(sql, values)` binds a value for each `?`, on every backend, so the values may come from a request:
+`having_raw(sql)` takes a raw condition as trusted SQL, checked for statement separators and comments, never escaped. `having_raw_with(sql, values)` binds a value for each `?`, on every backend, so the values may come from a request. Conditions join with `AND`, and a raw one keeps its own `OR` to itself:
 
 ```rust,ignore
 Order::query().group_by("rep").having_raw("COUNT(DISTINCT region) > 1");
 Order::query().group_by("rep").having_raw_with("SUM(total) > ?", [params.min_revenue.into()]);
 ```
+
+### Date Buckets
+
+`group_by` also takes an expression, most often a date bucket: the first day of the day, month or year a column falls in, read as a `NaiveDate` on every backend.
+
+```rust,ignore
+// Orders per day, by the calendar of a place three hours ahead of UTC.
+let day = Order::CREATED_AT.bucket_in(DateUnit::Day, "+03:00");
+let days: Vec<(NaiveDate, u64)> = Order::query()
+    .group_by(day.clone())
+    .order_asc(day)
+    .aggregates_per_group(&[Aggregate::count()])
+    .await?;
+```
+
+`bucket(unit)` cuts by UTC and `bucket_in(unit, zone)` by the calendar of `zone`, which is one of:
+
+| Zone | Works on |
+|---|---|
+| `UTC`, or an offset from `-14:00` to `+14:00` such as `+03:00` or `-05:30` | every backend |
+| an `Area/Location` name such as `America/New_York`, which follows daylight saving time | PostgreSQL, MySQL, MariaDB. SQLite has no zone names and refuses one |
+
+Anything else is refused, abbreviations such as `EST` included. A timestamp without a zone counts as UTC. A date column has no time to shift, so its bucket is the same in every zone. A NULL has the bucket NULL, so read the column as an `Option` if it can hold one. A day no row falls in has no group.
+
+MySQL and MariaDB know zone names only once the server's time zone tables are loaded (`mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root mysql`), and would otherwise put every row under NULL. TideORM asks the server the first time a pool uses a name, and fails the query when it is unknown. These servers convert no moment past the range of their `TIMESTAMP` type, which ends in 2038 on older versions, to a named zone: it keeps its UTC day. An offset has neither limit.
+
+A query grouped by an expression runs with `aggregates_per_group()` alone. `get_json()`, `count()` and the others refuse it, since the value must be selected under a name for `GROUP BY` to use. To order by it, pass the same expression to `order_asc` or `order_desc`; any other expression there may read `group_by()` columns only. A bucket is an `Expression`, so it also filters with `where_col` and goes into `Aggregate::min` or a `CASE`.
 
 ## Filtering by Related Rows
 
@@ -195,6 +306,19 @@ User::query().where_doesnt_have::<Post>(Post::columns.user_id, User::columns.id,
 ```
 
 A related query that joins, pages or unions fails the query, since a correlated `EXISTS` cannot keep those. A model related to itself works the same way: `Category::query().where_has::<Category>("parent_id", "id", |children| children.where_eq("active", true))` keeps the categories with an active child. The related rows are read under an alias of their own, so a nested `where_has`, a typed column or a qualified `"categories.active"` inside the closure names the child, not the outer row.
+
+A condition inside the closure may also compare with, or filter on, the outer row. Name it with a typed column or `table.column`:
+
+```rust,ignore
+// Chats with an unread message
+Chat::query().where_has::<Message>(Message::columns.chat_id, Chat::columns.id, |messages| {
+    messages.where_column_gt(Message::columns.created_at, Chat::columns.last_read_at)
+});
+```
+
+The same works in `where_doesnt_have`, `with_count` and `order_by_related_count`. The names in reach are the outer query's table, the tables it joined before the call, and, in a nested `where_has`, those of every level above; a name used at two levels means the nearest. A value compared with an outer column is bound as that column's type, and an encrypted column is refused. Only WHERE conditions reach outward, not `order_by`, `group_by` or `select`. When the model is related to itself, its table's name means the related row, and there is no name for the outer row of that table.
+
+`or_where_has` and `or_where_doesnt_have` put the same tests in an OR group (see [OR Conditions](queries.md#or-conditions)).
 
 The `has_*` helpers do the same over a table named as text rather than a model. Every identifier must be a plain table or column name, and since the table is not modeled, its soft-deleted rows count:
 
@@ -388,9 +512,13 @@ let shipped = Database::current()?.atomically(async {
 
 Outside a transaction the lock ends with the statement. `count()`, `exists()` and the aggregates lock the rows they read too, and a locked query never reads from the query cache. PostgreSQL refuses the lock on a query with `DISTINCT`, `GROUP BY` or a union. SQLite has no row locks and writes nothing: the first write of a transaction locks the whole database, so the second of two competing read-check-write transactions fails with a retryable `LockNotAvailable` error instead of racing.
 
-`lock_for_share()` takes a shared lock instead (`FOR SHARE`; MariaDB's `LOCK IN SHARE MODE`): other transactions can still read and share-lock the rows, but not change them. A query with both locks takes `lock_for_update()`'s.
+`lock_for_share()` takes a shared lock instead (`FOR SHARE`; MariaDB's `LOCK IN SHARE MODE`): other transactions can still read and share-lock the rows, but not change them.
 
-Two options change what a lock does when another transaction holds the row; each needs one of the two locks, and a query with only the option fails:
+`lock_for_no_key_update()` is a lighter `lock_for_update()` for PostgreSQL (`FOR NO KEY UPDATE`): no other transaction can change the rows, but it can still insert rows whose foreign key names them, which `lock_for_update()` makes wait. Use it for a parent row you change without deleting it or changing its key. CockroachDB accepts it but locks as `lock_for_update()` does. MySQL and MariaDB have no such lock, so the query fails there; SQLite writes nothing.
+
+A query given several locks takes the strongest: `lock_for_update()`, then `lock_for_no_key_update()`, then `lock_for_share()`.
+
+Two options change what a lock does when another transaction holds the row; each needs one of these locks, and a query with only the option fails:
 
 - `skip_locked()` leaves locked rows out (`SKIP LOCKED`), so workers sharing a job table each take different rows instead of queueing behind one another. TiDB ignores `SKIP LOCKED`, so there it fails the query (see [Compatible Servers](compatible-servers.md#tidb)).
 - `nowait()` fails at once with a `LockNotAvailable` error (`NOWAIT`) instead of waiting. CockroachDB takes no shared lock under `SERIALIZABLE`, so with `lock_for_share()` it waits as a plain read does (see [Compatible Servers](compatible-servers.md#cockroachdb)).
@@ -447,5 +575,6 @@ Each returns the number of rows affected. `query().update_all()` keeps the query
 An unfiltered bulk write is refused rather than run:
 
 - `delete()`, `update_all()`, `soft_delete()` and `force_delete()` need at least one explicit filter that can exclude a row. `restore()` and `force_delete()` also accept `only_trashed()` alone, so they can restore or empty the whole trash; an `update_all()` of the trash still needs a filter of its own. `delete_all()` is the explicit way to clear a table, and it refuses filters (use `delete()` for those).
-- A filter that renders as matching every row is refused too, whatever it looks like: an empty `where_not_in`, a raw `1 = 1`, or an OR group with such a branch. The default live-rows scope of a soft-delete model never counts as a filter.
+- A filter that renders as a constant TRUE is refused too: an empty `where_not_in`, a raw `1 = 1`, or an OR group with such a branch. One that reads a column is not judged, so `where_column_eq("id", "id")` runs and matches every row, except that an [expression](#computed-values) compared with itself is refused. The default live-rows scope of a soft-delete model never counts as a filter.
+- MySQL refuses an `UPDATE` or `DELETE` whose filter reads the table it writes (error 1093), as `where_has` over the model's own table and `where_in_subquery` over it do: read the keys first and filter with `where_in`.
 - An `UPDATE` cannot keep a join, a union, a CTE, `group_by()`, `having()`, a window function, `limit()` or `offset()`, so a query holding one fails instead of updating more rows than it shows. A `DELETE` and the trash writes also refuse a `select()`, `distinct()` and an ordering.

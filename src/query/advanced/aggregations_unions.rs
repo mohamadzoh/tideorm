@@ -3,11 +3,18 @@ use super::*;
 use crate::config::DatabaseType;
 use crate::error::Error;
 use crate::internal::Value;
+use crate::query::expression::{Expression, ExpressionNode, IntoExpression};
 
+mod aggregate;
 mod cells;
 mod grouped;
 mod terminals;
 mod unions;
+
+pub use aggregate::{
+    Aggregate, AggregateCondition, AggregateOperand, ComputedAggregate, HavingCondition,
+};
+pub(crate) use aggregate::{AggregateInput, Comparand, GroupValue};
 
 /// Alias of the column a SUM or AVG terminal selects.
 const AGGREGATE_RESULT_ALIAS: &str = "agg_result";
@@ -81,190 +88,33 @@ fn number_from_text(value: &serde_json::Value) -> Option<serde_json::Value> {
         })
 }
 
-/// One aggregate that [`QueryBuilder::aggregates`] computes over all the
-/// rows, or [`QueryBuilder::aggregates_per_group`] for each group.
-///
-/// The constructors take a column name or a typed column, as the
-/// single-aggregate terminals do.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-#[must_use = "an aggregate computes nothing until `aggregates()`, `aggregates_per_group()` or `having()` takes it"]
-pub enum Aggregate {
-    /// `COUNT(*)`: the number of rows.
-    Count,
-    /// `COUNT(DISTINCT column)`.
-    CountDistinct(String),
-    /// `SUM(column)`.
-    Sum(String),
-    /// `AVG(column)`.
-    Avg(String),
-    /// `MIN(column)`.
-    Min(String),
-    /// `MAX(column)`.
-    Max(String),
-}
-
-impl Aggregate {
-    /// `COUNT(*)`: the number of rows.
-    pub fn count() -> Self {
-        Self::Count
-    }
-
-    /// `COUNT(DISTINCT column)`.
-    pub fn count_distinct(column: impl crate::columns::IntoColumnName) -> Self {
-        Self::CountDistinct(crate::columns::column_reference(&column, None))
-    }
-
-    /// `SUM(column)`.
-    pub fn sum(column: impl crate::columns::IntoColumnName) -> Self {
-        Self::Sum(crate::columns::column_reference(&column, None))
-    }
-
-    /// `AVG(column)`.
-    pub fn avg(column: impl crate::columns::IntoColumnName) -> Self {
-        Self::Avg(crate::columns::column_reference(&column, None))
-    }
-
-    /// `MIN(column)`.
-    pub fn min(column: impl crate::columns::IntoColumnName) -> Self {
-        Self::Min(crate::columns::column_reference(&column, None))
-    }
-
-    /// `MAX(column)`.
-    pub fn max(column: impl crate::columns::IntoColumnName) -> Self {
-        Self::Max(crate::columns::column_reference(&column, None))
-    }
-
-    /// Keep the groups where this aggregate is greater than `value`, in
-    /// [`QueryBuilder::having`]: `.having(Aggregate::sum("revenue").gt(5_000))`.
-    pub fn gt(self, value: impl Into<crate::DbValue>) -> AggregateCondition {
-        self.compare(">", value)
-    }
-
-    /// Keep the groups where this aggregate is at least `value`.
-    pub fn gte(self, value: impl Into<crate::DbValue>) -> AggregateCondition {
-        self.compare(">=", value)
-    }
-
-    /// Keep the groups where this aggregate is less than `value`.
-    pub fn lt(self, value: impl Into<crate::DbValue>) -> AggregateCondition {
-        self.compare("<", value)
-    }
-
-    /// Keep the groups where this aggregate is at most `value`.
-    pub fn lte(self, value: impl Into<crate::DbValue>) -> AggregateCondition {
-        self.compare("<=", value)
-    }
-
-    /// Keep the groups where this aggregate equals `value`.
-    pub fn eq(self, value: impl Into<crate::DbValue>) -> AggregateCondition {
-        self.compare("=", value)
-    }
-
-    /// Keep the groups where this aggregate differs from `value`.
-    pub fn ne(self, value: impl Into<crate::DbValue>) -> AggregateCondition {
-        self.compare("<>", value)
-    }
-
-    fn compare(
-        self,
-        operator: &'static str,
-        value: impl Into<crate::DbValue>,
-    ) -> AggregateCondition {
-        AggregateCondition {
-            aggregate: self,
-            operator,
-            value: comparable_value(value),
-        }
-    }
-
-    /// The select-list expression, with columns rendered by `format_column`.
-    pub(super) fn render(&self, format_column: &dyn Fn(&str) -> String) -> String {
-        match self {
-            Self::Count => "COUNT(*)".to_string(),
-            Self::CountDistinct(column) => format!("COUNT(DISTINCT {})", format_column(column)),
-            Self::Sum(column) => sum_expression(&format_column(column)),
-            Self::Avg(column) => format!("AVG({})", format_column(column)),
-            Self::Min(column) => format!("MIN({})", format_column(column)),
-            Self::Max(column) => format!("MAX({})", format_column(column)),
-        }
-    }
-
-    /// The column a `MIN` or `MAX` reads, whose type its result shares.
-    pub(super) fn extreme_column(&self) -> Option<&str> {
-        match self {
-            Self::Min(column) | Self::Max(column) => Some(column),
-            _ => None,
-        }
-    }
-
-    /// The column this aggregate compares values of, with the operation an
-    /// error names: randomized ciphertext cannot be ordered, summed or
-    /// deduplicated, so none of these may read an encrypted column.
-    pub(super) fn compared_column(&self) -> Option<(&str, &'static str)> {
-        match self {
-            Self::Min(column) | Self::Max(column) => Some((column, "MIN/MAX")),
-            Self::CountDistinct(column) => Some((column, "DISTINCT")),
-            Self::Sum(column) | Self::Avg(column) => Some((column, "SUM/AVG")),
-            Self::Count => None,
-        }
-    }
-}
-
-/// An aggregate compared with a value, which [`QueryBuilder::having`] keeps
-/// the groups by; built with [`Aggregate::gt`] and its siblings. The value is
-/// bound, so it may come from a request.
-#[derive(Debug, Clone, PartialEq)]
-#[must_use = "a HAVING condition filters nothing until `having()` takes it"]
-pub struct AggregateCondition {
-    pub(super) aggregate: Aggregate,
-    pub(super) operator: &'static str,
-    /// The value compared with, or why it cannot be compared.
-    pub(super) value: std::result::Result<Value, String>,
-}
-
-/// What [`QueryBuilder::having`] keeps a group by: a comparison of an
-/// aggregate, or a raw SQL condition, which
-/// [`having_raw`](QueryBuilder::having_raw) adds by name.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum HavingCondition {
-    /// An aggregate compared with a bound value.
-    Aggregate(AggregateCondition),
-    /// A raw SQL condition. **Trusted SQL only**: it is checked for statement
-    /// separators and comments, never escaped.
-    Raw(String),
-}
-
-impl From<AggregateCondition> for HavingCondition {
-    fn from(condition: AggregateCondition) -> Self {
-        Self::Aggregate(condition)
-    }
-}
-
-/// `SUM` of an already rendered column; the sum of no rows is 0, not NULL.
-fn sum_expression(column_sql: &str) -> String {
-    format!("COALESCE(SUM({}), 0)", column_sql)
-}
-
 impl<M: Model> QueryBuilder<M> {
-    /// Add a GROUP BY clause
+    /// Add a GROUP BY clause: a column, or an
+    /// [`Expression`] such as a
+    /// [date bucket](crate::query::Expression::bucket_in).
+    ///
+    /// Rows are read per group with
+    /// [`aggregates_per_group()`](Self::aggregates_per_group). A query grouped
+    /// by an expression runs with nothing else, since the value has to be
+    /// selected for GROUP BY to name it. Ordering by the same expression again
+    /// orders the groups by it.
     ///
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
     /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
     /// User::query().group_by(User::ACTIVE).validate().unwrap();
+    ///
+    /// let day = User::CREATED_AT.bucket_in(DateUnit::Day, "+03:00");
+    /// User::query().group_by(day.clone()).order_desc(day).validate().unwrap();
     /// ```
-    pub fn group_by(mut self, column: impl crate::columns::IntoColumnName) -> Self {
-        self.clauses.group_by.push(self.view().own_column(&column));
+    pub fn group_by(mut self, value: impl IntoExpression) -> Self {
+        let group = match value.__column(Some(crate::columns::model_table::<M>())) {
+            Some(column) => Expression(ExpressionNode::Column(column)),
+            None => value.into_expression(),
+        };
+        self.clauses.group_by.push(group);
         self
-    }
-
-    /// Render the column an aggregate takes, qualified on a query with joins.
-    fn format_aggregate_column(&self, db_type: DatabaseType, column: &str) -> String {
-        self.view()
-            .strict_column_sql(db_type, column, !self.clauses.joins.is_empty())
     }
 
     /// Reject builder state that a single-scalar aggregate cannot represent.
@@ -341,126 +191,102 @@ impl<M: Model> QueryBuilder<M> {
             || self.view().is_distinct()
     }
 
-    /// Render a scalar aggregate through the same pipeline `count()` uses, so
-    /// joins, CTEs, unions, ordering, and limit/offset are all honoured.
-    pub(crate) fn build_aggregate_sql_with_params_for_db(
-        &self,
-        db_type: DatabaseType,
-        column: &str,
-        alias: &str,
-        render_expression: impl Fn(&str) -> String,
-    ) -> Result<(String, Vec<Value>)> {
-        let quoted_alias = db_sql::quote_ident(db_type, alias);
-        self.build_projected_aggregate_sql(db_type, |format_column| {
-            vec![format!(
-                "{} AS {}",
-                render_expression(&format_column(column)),
-                quoted_alias
-            )]
-        })
-    }
-
-    /// `SELECT <projections>` over the query's rows, read from a derived table
-    /// when its modifiers shape those rows. `projections` is handed the column
-    /// formatter for whichever of the two forms is rendered.
+    /// Render the aggregates this query's outputs hold through the same
+    /// pipeline `count()` uses, so joins, CTEs, unions, ordering and
+    /// limit/offset are all honoured: over the query's rows, or read from a
+    /// derived table when its modifiers shape those rows.
     ///
     /// In a derived table bounded by a limit, an offset, a lock or a CTE, the
-    /// inner query projects exactly the columns the aggregates read, under
+    /// inner query projects exactly the values the aggregates read, under
     /// aliases of their own, so a joined table's column is read from that
     /// table. The rows of a `distinct()` or `union()` query are defined by
     /// what it selects, so an aggregate there reads a selected column by name,
-    /// and a joined column the query does not select is refused rather than
-    /// read from the model's column of the same name.
-    fn build_projected_aggregate_sql(
+    /// and a joined column the query does not select, or a computed value, is
+    /// refused rather than read from the model's column of the same name.
+    pub(crate) fn build_aggregate_sql_with_params_for_db(
         &self,
         db_type: DatabaseType,
-        projections: impl Fn(&dyn Fn(&str) -> String) -> Vec<String>,
     ) -> Result<(String, Vec<Value>)> {
-        let rows_fixed_by_projection = self.view().rows_fixed_by_projection();
-        let invalid = std::cell::RefCell::new(None);
-        projections(&|column| {
-            if let Some(reason) = self.aggregate_column_refusal(column) {
-                invalid.borrow_mut().get_or_insert(reason);
+        let view = self.view();
+        for aggregate in view.held_aggregates() {
+            if let Some((column, _)) = aggregate.compared_column()
+                && let Some(reason) = self.aggregate_column_refusal(column)
+            {
+                return Err(Error::query(reason));
             }
-            String::new()
-        });
-        if let Some(reason) = invalid.into_inner() {
-            return Err(Error::query(reason));
         }
         if !self.aggregate_needs_derived_table() {
-            let select_list = projections(&|column| self.format_aggregate_column(db_type, column));
-            return db_sql::built(
-                db_type,
-                &self.view().plain_select(db_type, select_list.join(", "))?,
-            );
+            let projection = view.terminal_outputs(db_type)?;
+            return db_sql::built(db_type, &view.plain_select(db_type, projection)?);
         }
 
-        let (select_list, inner) = if rows_fixed_by_projection {
-            let unselected = std::cell::RefCell::new(None::<String>);
-            let select_list = projections(&|column| {
-                let column = column.trim();
-                let Some(name) = self.view().derived_output_name(column) else {
-                    unselected
-                        .borrow_mut()
-                        .get_or_insert_with(|| column.to_string());
-                    return String::new();
-                };
-                db_sql::quote_ident(db_type, &name)
-            });
-            if let Some(column) = unselected.into_inner() {
-                return Err(Error::query(format!(
-                    "an aggregate over a distinct() or union() query reads the columns the query selects, and '{}' is not one of them; select() it, or aggregate before distinct()/union()",
-                    column
-                )));
+        let rows_fixed_by_projection = view.rows_fixed_by_projection();
+        let occupied = view.projection_outputs();
+        // Keep the original projection: ORDER BY may resolve its aliases,
+        // even when an alias has the same name as another model column.
+        let mut inner = self.clone();
+        inner.clauses.outputs.clear();
+        let mut project = |input: Expression| {
+            let input = GroupValue::Expression(input);
+            let inputs = &mut inner.clauses.outputs;
+            if let Some((alias, _)) = inputs.iter().find(|(_, projected)| *projected == input) {
+                return alias.clone();
             }
-            (select_list, self.view().select_statement(db_type)?)
-        } else {
-            let occupied = self.view().projection_outputs();
-            let input_alias = |index: usize| {
-                db_sql::unused_name(&format!("tideorm_aggregate_input_{index}"), |name| {
-                    occupied.iter().any(|(output, _)| output == name)
-                        || M::column_names().contains(&name)
-                })
-            };
-            let inputs = std::cell::RefCell::new(Vec::<String>::new());
-            let select_list = projections(&|column| {
-                let column = column.trim();
-                let mut inputs = inputs.borrow_mut();
-                let index = inputs
-                    .iter()
-                    .position(|input| input == column)
-                    .unwrap_or_else(|| {
-                        inputs.push(column.to_string());
-                        inputs.len() - 1
-                    });
-                db_sql::quote_ident(db_type, &input_alias(index))
+            let base = format!("tideorm_aggregate_input_{}", inputs.len());
+            let alias = db_sql::unused_name(&base, |name| {
+                occupied.iter().any(|(output, _)| output == name)
+                    || M::column_names().contains(&name)
             });
-
-            // Keep the original projection: ORDER BY may resolve its aliases,
-            // even when an alias has the same name as another model column.
-            let mut inner = self.clone();
-            inner.clauses.raw_select_expressions.extend(
-                inputs
-                    .into_inner()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, column)| {
-                        format!(
-                            "{} AS {}",
-                            self.format_aggregate_column(db_type, column),
-                            db_sql::quote_ident(db_type, &input_alias(index))
-                        )
-                    }),
-            );
-            (select_list, inner.view().select_statement(db_type)?)
+            inputs.push((alias.clone(), input));
+            alias
         };
-        let select =
-            db_sql::select_from_derived(select_list.join(", "), inner, AGGREGATE_SUBQUERY_ALIAS);
+        let mut select_list = Vec::with_capacity(self.clauses.outputs.len());
+        for (alias, output) in &self.clauses.outputs {
+            let Some((function, input)) = output.aggregate().map(Aggregate::parts) else {
+                continue;
+            };
+            let input = match input {
+                AggregateInput::Rows => None,
+                AggregateInput::Column(column) if rows_fixed_by_projection => {
+                    let column = column.trim();
+                    Some(view.derived_output_name(column).ok_or_else(|| {
+                        Error::query(format!(
+                            "an aggregate over a distinct() or union() query reads the columns the query selects, and '{}' is not one of them; select() it, or aggregate before distinct()/union()",
+                            column
+                        ))
+                    })?)
+                }
+                AggregateInput::Computed(_) if rows_fixed_by_projection => {
+                    return Err(Error::query(
+                        "an aggregate over a distinct() or union() query reads the columns the query selects, so it can neither compute a value nor filter() the rows; filter the query itself, or aggregate before distinct()/union()",
+                    ));
+                }
+                AggregateInput::Column(column) => Some(project(Expression(
+                    ExpressionNode::Column(column.trim().to_string()),
+                ))),
+                AggregateInput::Computed(input) => Some(project(input.clone())),
+            };
+            let input = input.map_or_else(
+                || "*".to_string(),
+                |input| db_sql::quote_ident(db_type, &input),
+            );
+            let (open, close) = function.around();
+            select_list.push(format!(
+                "{open}{input}{close} AS {}",
+                db_sql::quote_ident(db_type, alias)
+            ));
+        }
+
+        let select = db_sql::select_from_derived(
+            select_list.join(", "),
+            inner.view().select_statement(db_type)?,
+            AGGREGATE_SUBQUERY_ALIAS,
+        );
         db_sql::built(db_type, &select)
     }
 
-    /// Read the outputs `aliases` name, in that order, off one row of
-    /// aggregate results, as `T`.
+    /// Read this query's outputs, in their order, off one row of aggregate
+    /// results, as `T`.
     ///
     /// Each cell is read as its part of `T` asks: numeric text as the number
     /// it spells only where a number is asked for, and never for a text
@@ -472,13 +298,12 @@ impl<M: Model> QueryBuilder<M> {
     fn decode_aggregate_row<T: serde::de::DeserializeOwned>(
         &self,
         row: Option<&serde_json::Value>,
-        aliases: &[String],
         output_types: &[(String, crate::orm::ColumnType)],
         sources: &[(String, String)],
         terminal: &str,
     ) -> Result<T> {
-        let values = aliases
-            .iter()
+        let aliases = || self.clauses.outputs.iter().map(|(alias, _)| alias);
+        let values = aliases()
             .map(|alias| {
                 row.and_then(|row| row.get(alias.as_str()))
                     .cloned()
@@ -490,14 +315,12 @@ impl<M: Model> QueryBuilder<M> {
                     })
             })
             .collect::<Result<Vec<_>>>()?;
-        let documents: Vec<_> = aliases
-            .iter()
+        let documents: Vec<_> = aliases()
             .map(|alias| {
                 move |value: &serde_json::Value| self.model_column_document(alias, value, sources)
             })
             .collect();
-        let numbers: Vec<bool> = aliases
-            .iter()
+        let numbers: Vec<bool> = aliases()
             .map(|alias| {
                 !matches!(
                     output_types

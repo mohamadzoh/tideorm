@@ -2,7 +2,7 @@
 
 Use `use tideorm::prelude::*;`. The generated model implements `Model` and exposes
 `User::query()`. [Full API documentation](https://docs.rs/tideorm) and
-[standalone examples](examples/README.md) cover the complete surface.
+[standalone examples](https://github.com/mohamadzoh/tideorm/blob/master/examples/README.md) cover the complete surface.
 
 ## Models and startup
 
@@ -39,7 +39,10 @@ TideConfig::init()
 
 `auto_models()` discovers inventory metadata; no file glob is needed. It includes
 models from linked dependencies. Use `.models::<User>()` or `.models::<(User, Post)>()`
-to sync a subset.
+to sync a subset. A `#[tideorm::model(table = "order_totals", read_only)]` maps a view:
+sync leaves it alone and every write is refused. `db.check_schema().await?` (or
+`check_schema_for::<(User, Post)>()`) lists the tables and columns the models read and
+the database lacks.
 Registration is process-wide and idempotent per schema/table. Registration alone
 does not run SQL. For deployed schemas, use migrations instead of sync.
 
@@ -63,7 +66,11 @@ where_not_between: same arguments
 where_null / where_not_null(column: impl IntoColumnName) -> Self
 where_like / where_not_like(column: impl IntoColumnName, pattern: &str) -> Self
 where_contains / where_starts_with / where_ends_with(column: impl IntoColumnName, value: &str) -> Self
+where_icontains(column: impl IntoColumnName, value: &str) -> Self   // where_contains, ignoring case
 where_col(condition: ColumnCondition) -> Self
+where_has::<R>(foreign_key, local_key, constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>) -> Self
+                                                // constrain may name this query's columns; also where_doesnt_have
+                                                // and the or_where_ forms of both
 where_date(column: impl IntoColumnName, date: NaiveDate) / where_year(column, year: i32) -> Self
 where_today / where_past / where_future(column: impl IntoColumnName) -> Self
 where_raw(sql: &str) -> Self
@@ -72,10 +79,16 @@ when(condition: bool, f: impl FnOnce(Self) -> Self) -> Self
 when_some<T>(option: Option<T>, f: impl FnOnce(Self, T) -> Self) -> Self
 select(columns: impl IntoColumnNames) -> Self   // names, typed columns, or a tuple of typed columns
 select_raw(sql: &str) -> Self
-order_by(column: impl IntoColumnName, order: Order) -> Self
-order_asc / order_desc(column: impl IntoColumnName) -> Self
+order_by(column: impl IntoExpression, order: Order) -> Self   // a column or a computed value
+order_asc / order_desc(column: impl IntoExpression) -> Self
 sort(spec: &str) -> Self                        // "-created_at,name"
+order_nulls_last(column: impl IntoExpression, order: Order) -> Self   // on every backend
+in_random_order() -> Self
+order_by_raw_with(sql: &str, params: impl IntoIterator<Item=DbValue>, order: Order) -> Self   // trusted SQL, `?` binds
+lock_for_update() / lock_for_no_key_update() / lock_for_share() -> Self   // the second on PostgreSQL only
 in_order_of<C: ColumnValue<V>, V>(column: C, values: impl IntoIterator<Item=V>) -> Self
+group_by(value: impl IntoExpression) -> Self   // a column, or a computed value with aggregates_per_group()
+order_by_aggregate(aggregate: Aggregate, order: Order) -> Self   // needs group_by()
 order_by_related_count::<R>(foreign_key, local_key, order: Order, constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>) -> Self
 with_count::<R>(name: &str, foreign_key, local_key, constrain) -> CountingQuery<M>   // .get() -> Vec<(M, RelatedCounts)>
 limit(n: u64) / offset(n: u64) -> Self
@@ -103,6 +116,30 @@ let users = User::query()
     .where_contains(User::NAME, "Ada")         // literal text, escapes % and _
     .order_asc(User::ID)
     .get().await?;
+```
+
+An `Expression` is a value the database computes: `+ - *` on typed columns, numbers and other
+expressions, `.coalesce(..)`, and a `CASE`. A string names a column; write text with
+`Expression::value("..")`.
+
+```rust,ignore
+Order::query()
+    .where_col((Order::PRICE * Order::QUANTITY - Order::PAID).gt(0))
+    .order_by(Expression::when(|o| o.where_eq(Order::STATUS, "open"), 0).otherwise(1), Order::Asc)
+    .get().await?;
+Counter::update_all()
+    .set_from(Counter::TOTAL, Counter::TOTAL + Counter::TODAY)   // reads the row as it was
+    .set(Counter::TODAY, 0)
+    .where_eq(Counter::ID, 1).execute().await?;
+
+// One row per day, a day starting at midnight in the zone; bucket(unit) is UTC.
+let days: Vec<(chrono::NaiveDate, i64, i64)> = Order::query()
+    .group_by(Order::CREATED_AT.bucket_in(DateUnit::Day, "+03:00"))
+    .having(Aggregate::sum(Order::PAID).gt(0))
+    .aggregates_per_group(&[
+        Aggregate::sum(Order::PRICE * Order::QUANTITY),
+        Aggregate::count().filter(|o| o.where_eq(Order::STATUS, "refunded")),
+    ]).await?;
 ```
 
 `or_where_*` calls share one OR group ANDed with the other filters. For an OR of
@@ -136,6 +173,7 @@ min / max<T: DeserializeOwned>(self, column: impl IntoColumnName) -> Result<Opti
 delete(self) / delete_all(self) / soft_delete(self) / restore(self) / force_delete(self) -> Result<u64>
 
 M::find_many(ids: Vec<M::PrimaryKey>) -> Result<Vec<M>>          // in the order of ids
+M::on_conflict(columns).insert_if_absent(model) -> Result<Option<M>>   // None: a row was already there
 model.replicate() -> M                                          // key reset to 0, relations unloaded
 model.increment / decrement(column, by: impl Into<DbValue>) -> Result<M>   // column = column + by
 load_relations / load_missing(models: &mut [M], relations) -> Result<()>   // eager loads onto models in hand
@@ -162,12 +200,15 @@ user.delete().await?;
 
 User::query().where_eq(User::ACTIVE, false)
     .update_all().set(User::ACTIVE, true).execute().await?; // set() is typed as filters are
+// set_null(User::NICKNAME) writes NULL into an `Option` field's column
 
 require_db()?.transaction(async |_tx| {
     // Model operations use this transaction's scoped connection.
     User { id: 0, name: "Grace".into(), active: true }.save().await?;
     Ok(()) // Err rolls back
 }).await?;
+// An error type of your own that implements From<tideorm::Error>:
+// db.try_transaction::<BuyError, _, _>(async |_tx| ..), db.try_atomically(async { .. })
 ```
 
 ## Cargo features and toolchain
@@ -176,7 +217,7 @@ Default features: `postgres`, `runtime-tokio`. To use only SQLite:
 
 ```toml
 [dependencies]
-tideorm = { version = "0.20.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -187,7 +228,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 | Tokio driver runtime | `runtime-tokio` |
 | `EntityManager`, managed instances and `flush()` | `entity-manager` |
 | `HasAttachments`, attachment helpers | `attachments` |
-| `HasTranslations`, translation helpers | `translations` |
+| `Translated` fields, `HasTranslations`, translation helpers | `translations` |
 | `FullTextSearch`, highlighting helpers | `fulltext` |
 | `#[tideorm(encrypted = "...")]` automatic field encryption | `encrypted-fields` |
 

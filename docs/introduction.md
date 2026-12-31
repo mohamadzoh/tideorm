@@ -54,8 +54,13 @@ Optional modules (file attachments, translations, full-text search, the entity m
 | Build queries | [Query Builder](queries.md) and the pages under it |
 | Load related rows | [Relations](relations.md) |
 | Group writes, change the schema, fill tables | [Transactions](transactions.md), [Migrations](migrations.md), [Seeding](seeding.md) |
+| Know which mistakes the compiler catches, and test for the rest | [When Mistakes Are Caught](when-mistakes-are-caught.md) |
 | Handle failures and see what runs | [Errors](errors.md), [Logging and Profiling](profiling.md) |
 | Test your application | [Testing](testing.md) |
 | Fix something that does not work | [Troubleshooting](troubleshooting.md) |
 
 The [API cheat sheet](https://github.com/mohamadzoh/tideorm/blob/master/API.md) lists signatures at a glance, and the [Rust API reference](https://docs.rs/tideorm) documents every public item, optional modules included. The [TideORM CLI](https://github.com/mohamadzoh/tideorm-cli) scaffolds projects and runs migrations and seeders, and [tideorm-examples](https://github.com/mohamadzoh/tideorm-examples) has a runnable example of each feature.
+
+## For AI Coding Tools
+
+[llms.txt](https://tideorm.com/llms.txt) indexes these pages for a coding assistant, and [llms-full.txt](https://tideorm.com/llms-full.txt) holds the API cheat sheet and the whole book as one Markdown file: give your assistant either address. Every page is also published as Markdown, under its own address with `.md` in place of `.html`.

@@ -4765,7 +4765,9 @@ async fn array_remove_compares_elements_as_json_values() {
 /// The JSON array filters compare elements as JSON values: `1` is not
 /// `true`, and a string holding `{"a":1}` is not that object. SQLite
 /// compared `json_each` values without their type, so `[1]` matched `[true]`
-/// and the string matched the object. PostgreSQL's arrays are native.
+/// and the string matched the object. An element is compared whole: MySQL and
+/// MariaDB took an object for one holding more members. PostgreSQL's arrays are
+/// native.
 #[tokio::test]
 async fn array_filters_compare_elements_with_their_json_type() {
     use serde_json::json;
@@ -4780,6 +4782,7 @@ async fn array_filters_compare_elements_with_their_json_type() {
         json!([true]),
         json!([{"a": 1}]),
         json!(["{\"a\":1}"]),
+        json!([{"a": 1, "b": 2}]),
     ] {
         TaggedRow { id: 0, tags }.save().await.expect("save failed");
     }
@@ -4798,6 +4801,15 @@ async fn array_filters_compare_elements_with_their_json_type() {
         tags_of(TaggedRow::query().where_array_contains("tags", vec![json!(1)])).await,
         [json!([1])]
     );
+    // After the test above: MariaDB's `JSON_CONTAINS` finds a scalar inside a
+    // nested array too.
+    TaggedRow {
+        id: 0,
+        tags: json!([[1, 2]]),
+    }
+    .save()
+    .await
+    .expect("save failed");
     assert_eq!(
         tags_of(TaggedRow::query().where_array_overlaps("tags", vec![json!(true)])).await,
         [json!([true])]
@@ -4814,6 +4826,26 @@ async fn array_filters_compare_elements_with_their_json_type() {
         tags_of(TaggedRow::query().where_array_contains("tags", vec![json!("{\"a\":1}")])).await,
         [json!(["{\"a\":1}"])]
     );
+    assert_eq!(
+        tags_of(TaggedRow::query().where_array_contains("tags", vec![json!([1, 2])])).await,
+        [json!([[1, 2]])]
+    );
+    let subset = vec![json!([1]), json!({"b": 2}), json!([2, 1])];
+    assert!(
+        tags_of(TaggedRow::query().where_array_overlaps("tags", subset))
+            .await
+            .is_empty()
+    );
+    if !skip_on(
+        &[DatabaseServer::TiDb],
+        "JSON_TABLE, which a contained-by list holding an object reads",
+    ) {
+        let list = vec![json!({"b": 2, "a": 1}), json!([1])];
+        assert_eq!(
+            tags_of(TaggedRow::query().where_array_contained_by("tags", list)).await,
+            [json!([{"a": 1, "b": 2}])]
+        );
+    }
 }
 
 #[tideorm::model(table = "scaled_amounts")]

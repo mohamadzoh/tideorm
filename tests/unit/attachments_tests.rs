@@ -49,6 +49,9 @@ fn test_is_safe_key_accepts_only_plain_relative_keys() {
         "https://evil.example/x.png",
         "//evil.example/x.png",
         "uploads/a\0b.jpg",
+        "\t/\t/evil.example",
+        "uploads/%2e%2E/secret",
+        "%2e%2e%2fsecret",
     ] {
         assert!(
             !FileAttachment::is_safe_key(key),

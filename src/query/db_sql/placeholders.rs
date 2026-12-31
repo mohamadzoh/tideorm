@@ -1,6 +1,7 @@
 use crate::config::DatabaseType;
 use crate::internal::Value;
-use crate::internal::sql_lexer::{Kind, Token, tokens};
+use crate::internal::sql_lexer::{Kind, Token};
+use crate::internal::sql_safety::fragment_tokens;
 use crate::orm::sql_builder::BoundSql;
 
 /// Render bound values for display, preserving the SQL when substitution is
@@ -14,7 +15,8 @@ pub(crate) fn inline_parameters(db_type: DatabaseType, sql: &str, params: &[Valu
 }
 
 /// Whether `token` is a template's `?` placeholder: quoted text, quoted
-/// identifiers and comments hide one.
+/// identifiers and comments hide one. Brackets do not, so
+/// `ARRAY[?]` takes a value.
 fn is_placeholder(token: &Token<'_>) -> bool {
     token.text == "?" && token.kind == Kind::Symbol
 }
@@ -29,7 +31,7 @@ pub(crate) fn template_bound(template: &str, values: Vec<Value>) -> BoundSql {
     }
     let mut values = values.into_iter();
     let mut bound = BoundSql::default();
-    for token in tokens(template) {
+    for token in fragment_tokens(template) {
         if is_placeholder(&token)
             && let Some(value) = values.next()
         {
@@ -43,5 +45,5 @@ pub(crate) fn template_bound(template: &str, values: Vec<Value>) -> BoundSql {
 
 /// How many parameters a template takes, without allocating rendered SQL.
 pub(crate) fn count_template_placeholders(template: &str) -> usize {
-    tokens(template).filter(is_placeholder).count()
+    fragment_tokens(template).filter(is_placeholder).count()
 }

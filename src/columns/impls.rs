@@ -97,6 +97,19 @@ macro_rules! impl_like {
                 self.cond(Operator::EndsWith, ConditionValue::text(suffix))
             }
         }
+
+        // Inherent, so a user's own `ColumnLike` impl keeps compiling.
+        impl Column<$column> {
+            /// `contains` with the case of letters ignored; `%` and `_` in
+            /// `substr` are literal. SQLite folds ASCII letters only; on a
+            /// server the column's collation decides beyond that.
+            #[doc = crate::query::condition_example!(
+                @example QueryBuilder, where_col, "User::NAME.icontains(\"ad\")"
+            )]
+            pub fn icontains(self, substr: &str) -> ColumnCondition {
+                self.cond(Operator::IContains, ConditionValue::text(substr))
+            }
+        }
     )+};
 }
 

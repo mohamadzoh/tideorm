@@ -1,11 +1,12 @@
 use proc_macro2::TokenStream as TokenStream2;
-use quote::{format_ident, quote, quote_spanned};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 
 use crate::context::BuildContext;
 use crate::meta_support::has_managed_timestamp_columns;
 use crate::orm::derives::{expand_column, expand_primary_key};
 use crate::parse::{ModelField, RelationKind, type_string};
+use crate::type_paths::one_module_down;
 
 mod columns;
 mod engine;
@@ -47,10 +48,10 @@ pub(crate) fn generate_entity_support(ctx: &BuildContext) -> syn::Result<TokenSt
 /// The hidden module holding the engine entity the typed CRUD paths run on.
 fn generate_entity_module(ctx: &BuildContext) -> syn::Result<TokenStream2> {
     let internal_entity_mod = &ctx.internal_entity_mod;
-    let pk_type = &ctx.pk_type;
+    let pk_type = one_module_down(ctx.pk_type.to_token_stream());
     let pk_auto_increment = ctx.pk_auto_increment;
     let column_variants = &ctx.column_variants;
-    let column_types = &ctx.column_types;
+    let column_types = ctx.column_types.iter().cloned().map(one_module_down);
     let column_impls = expand_column(
         &format_ident!("Column"),
         &ctx.column_variants,
@@ -116,10 +117,10 @@ fn generate_entity_module(ctx: &BuildContext) -> syn::Result<TokenStream2> {
                 }
             }
 
-            #(#relation_checks)*
-
             #active_model
         }
+
+        #(#relation_checks)*
 
         // The impls naming the model sit beside it: one declared in a
         // function body cannot be named from a module inside that body.
@@ -202,6 +203,13 @@ fn generate_model_meta_impl(ctx: &BuildContext) -> syn::Result<TokenStream2> {
             fn soft_delete_enabled() -> bool { true }
             fn deleted_at_column() -> &'static str { #deleted_at_column }
         }
+    });
+    let read_only_impl = ctx.read_only.then(|| {
+        quote!(
+            fn read_only() -> bool {
+                true
+            }
+        )
     });
     let append_only_impl = ctx.append_only.then(|| {
         quote!(
@@ -393,6 +401,7 @@ fn generate_model_meta_impl(ctx: &BuildContext) -> syn::Result<TokenStream2> {
             #fallback_language_impl
             #attached_files_impl
             #soft_delete_impl
+            #read_only_impl
             #append_only_impl
             #transaction_only_impl
             #has_timestamps_impl

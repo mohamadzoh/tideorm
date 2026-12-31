@@ -1,6 +1,7 @@
 use super::{AlterTableBuilder, DatabaseType, TableBuilder, ddl};
 use crate::error::{ErrorContext, Result};
 use crate::internal::ConnectionTrait;
+use crate::internal::sql_safety::quote_qualified;
 
 /// Schema manipulation context for migrations
 ///
@@ -77,6 +78,11 @@ impl Schema {
         build(&mut builder);
         // Before the table: MySQL's DDL would keep it after a refused index.
         let indexes = builder.build_indexes(if_not_exists)?;
+        if if_not_exists {
+            for (index, _) in &indexes {
+                self.warn_index_owner(name, index).await?;
+            }
+        }
         self.execute(&builder.build_create(if_not_exists)).await?;
 
         for (index, index_sql) in indexes {
@@ -92,6 +98,30 @@ impl Schema {
             self.execute(&index_sql).await?;
         }
 
+        Ok(())
+    }
+
+    /// Warn of an `IF NOT EXISTS` index whose name another table holds:
+    /// PostgreSQL and SQLite skip it, leaving `table` without it.
+    async fn warn_index_owner(&self, table: &str, index: &str) -> Result<()> {
+        // A pretended migration's earlier statements have not run, so the
+        // catalog cannot answer for it.
+        if self.pretended.is_some() {
+            return Ok(());
+        }
+        let connection = crate::database::__current_db()?.__get_connection()?;
+        let (schema, table) = ddl::table_parts(self.database_type, table);
+        let owner = crate::schema::catalog::check_index_owner(
+            &connection.executor(),
+            self.database_type,
+            schema,
+            table,
+            index,
+        )
+        .await;
+        if let Err(error) = owner {
+            crate::tide_warn!("IF NOT EXISTS skips an index: {error}");
+        }
         Ok(())
     }
 
@@ -140,9 +170,15 @@ impl Schema {
     {
         let mut builder = AlterTableBuilder::new(name, self.database_type);
         build(&mut builder);
-        if builder.restates_mysql_columns() {
-            let create_table = self.show_create_table(name).await?;
-            builder.keep_column_attributes(&create_table);
+        let restates = builder.restates_mysql_columns();
+        if restates || builder.sets_mysql_defaults() {
+            match self.show_create_table(name).await {
+                Ok(create_table) => builder.keep_column_attributes(&create_table),
+                Err(error) if restates => return Err(error),
+                // A default alone runs without it, as on a table a pretended
+                // migration has yet to create.
+                Err(_) => {}
+            }
         }
         let dropped = builder.sqlite_dropped_columns();
         if self.database_type == DatabaseType::SQLite {
@@ -153,6 +189,9 @@ impl Schema {
 
         for sql in builder.build()? {
             self.execute(&sql).await?;
+        }
+        for column in builder.widened_columns() {
+            self.widen_owned_sequence(name, &column).await?;
         }
 
         Ok(())
@@ -240,11 +279,13 @@ impl Schema {
         unique: bool,
         if_not_exists: bool,
     ) -> Result<()> {
-        if if_not_exists
-            && self.database_type == DatabaseType::MySQL
-            && self.mysql_index_exists(table, name).await?
-        {
-            return Ok(());
+        if if_not_exists {
+            if self.database_type == DatabaseType::MySQL
+                && self.mysql_index_exists(table, name).await?
+            {
+                return Ok(());
+            }
+            self.warn_index_owner(table, name).await?;
         }
         let sql = ddl::create_index(
             self.database_type,
@@ -363,6 +404,42 @@ impl Schema {
             }
         }
         Ok((schema, found))
+    }
+
+    /// Make the sequence a PostgreSQL `serial` column owns as wide as the
+    /// column now is: it stays 32-bit, and runs out, otherwise. An identity
+    /// column's follows its column, and CockroachDB's sequences are 64-bit.
+    async fn widen_owned_sequence(&mut self, table: &str, column: &str) -> Result<()> {
+        // `to_regclass` answers NULL, not an error, for a table a pretended
+        // migration has yet to create.
+        const SQL: &str = "SELECT n.nspname::text AS schema_name, s.relname::text AS name \
+            FROM pg_attribute a \
+            JOIN pg_depend d ON d.refobjid = a.attrelid AND d.refobjsubid = a.attnum \
+                AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass \
+                AND d.deptype = 'a' \
+            JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S' \
+            JOIN pg_namespace n ON n.oid = s.relnamespace \
+            JOIN pg_sequence q ON q.seqrelid = s.oid \
+            WHERE a.attrelid = to_regclass($1) AND a.attname = $2 \
+                AND q.seqtypid <> 'bigint'::regtype";
+        let db = crate::database::__current_db()?;
+        if db.server() == Some(crate::config::DatabaseServer::CockroachDb) {
+            return Ok(());
+        }
+        let quoted = ddl::quote_table(self.database_type, table);
+        let sequences = db
+            .__raw_json_with_params(SQL, vec![quoted.into(), column.into()])
+            .await
+            .map_err(|error| error.with_context(ErrorContext::new().query(SQL)))?;
+        for row in sequences {
+            if let (Some(schema), Some(name)) = (row["schema_name"].as_str(), row["name"].as_str())
+            {
+                let sequence = quote_qualified(self.database_type, Some(schema), name);
+                self.execute(&format!("ALTER SEQUENCE {sequence} AS bigint"))
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     /// The table's `SHOW CREATE TABLE`, on MySQL or MariaDB.

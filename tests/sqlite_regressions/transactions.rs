@@ -346,6 +346,49 @@ async fn batch_snapshots_are_undone_before_the_enclosing_transaction_commits() {
     );
 }
 
+/// An error of the caller's own type comes back as it is, whatever else went
+/// wrong with the transaction, and nothing of the transaction stays.
+#[tokio::test]
+async fn an_own_error_comes_back_even_when_the_handle_leaked() {
+    #[derive(Debug, PartialEq)]
+    enum Failure {
+        Refused,
+        Database(String),
+    }
+    impl From<Error> for Failure {
+        fn from(error: Error) -> Self {
+            Self::Database(error.to_string())
+        }
+    }
+
+    let db = memory_database("CREATE TABLE own_errors(id INTEGER PRIMARY KEY)").await;
+    let stray = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let run = |outcome: Result<(), Failure>| {
+        let keep = stray.clone();
+        db.try_transaction(async move |_| {
+            let current = tideorm::database::__current_db()?;
+            current
+                .exec_raw("INSERT INTO own_errors DEFAULT VALUES")
+                .await?;
+            *keep.lock().unwrap() = Some(current);
+            outcome
+        })
+    };
+    assert_eq!(run(Err(Failure::Refused)).await, Err(Failure::Refused));
+    // The leaked handle holds the pool's only connection.
+    stray.lock().unwrap().take();
+    match run(Ok(())).await {
+        Err(Failure::Database(error)) => assert!(error.contains("leaked"), "{error}"),
+        other => panic!("the leak was not reported: {other:?}"),
+    }
+    stray.lock().unwrap().take();
+    let rows = db
+        .query_raw_json("SELECT COUNT(*) AS n FROM own_errors")
+        .await
+        .unwrap();
+    assert_eq!(rows[0]["n"], 0);
+}
+
 /// A transaction handle that leaks out of a closure that fails is reported as
 /// the leak, not hidden behind the closure's own error.
 #[tokio::test]
@@ -366,6 +409,48 @@ async fn a_leaked_handle_is_reported_even_when_the_closure_fails() {
         "{error}"
     );
     drop(stray.lock().unwrap().take());
+}
+
+/// A transaction rolled back because its handle leaked undoes its baselines at
+/// once, not when the stray handle drops, so updating the same copy again
+/// writes its change.
+#[tokio::test]
+async fn a_leaked_transactions_update_is_written_again() {
+    #[tideorm::model(table = "leaked_updates")]
+    struct LeakedUpdate {
+        #[tideorm(primary_key)]
+        id: i64,
+        name: String,
+    }
+    // The stray handle keeps its connection, so the pool needs a second one.
+    let (db, _file) = file_database("leaked-update").await;
+    db.exec_raw("CREATE TABLE leaked_updates(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+        .await
+        .unwrap();
+    db.exec_raw("INSERT INTO leaked_updates VALUES (1, 'old')")
+        .await
+        .unwrap();
+    let mut stray = None;
+    let stored = db
+        .scope(async {
+            let mut row = LeakedUpdate::find(1).await?.unwrap();
+            row.name = "new".into();
+            let leaked = db
+                .transaction(async |_| {
+                    stray = Some(Database::current()?);
+                    row.clone().update().await
+                })
+                .await;
+            assert!(leaked.is_err());
+            row.update().await?;
+            LeakedUpdate::find(1).await
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.name, "new");
+    drop(stray);
+    crate::fixtures::close(&db).await;
 }
 
 /// A batch of rows that all take their defaults is one `INSERT .. DEFAULT

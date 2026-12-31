@@ -100,7 +100,10 @@
 
 use std::marker::PhantomData;
 
+mod alias;
 mod impls;
+
+pub use alias::AliasedColumn;
 
 /// Trait for types that can be used as column names in queries.
 ///
@@ -334,6 +337,21 @@ macro_rules! dynamic_column_read {
     ($($ty:ty),*) => {$(impl<T> ColumnRead<T> for $ty {})*};
 }
 dynamic_column_read!(&str, String, &String);
+
+/// A column a batch update's
+/// [`set_null()`](crate::model::BatchUpdateBuilder::set_null) can clear: an
+/// `Option` field's typed column, or a column named by a string.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` cannot be set to NULL",
+    label = "expected the column of an `Option` field",
+    note = "make the field an `Option`, or name the column by string when the column is nullable and the field is not"
+)]
+pub trait NullableColumn: IntoColumnName {}
+
+impl<T> NullableColumn for Column<Option<T>> {}
+impl NullableColumn for &str {}
+impl NullableColumn for String {}
+impl NullableColumn for &String {}
 
 /// How a query of the model whose table is `own_table` refers to `column`:
 /// by name, qualified with the column's own table when that is another

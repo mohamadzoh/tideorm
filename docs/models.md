@@ -125,6 +125,7 @@ Pluralization adds `es` after `s`, `x`, `z`, `ch` and `sh`, turns a final `y` af
 | `schema = "name"` | The schema the table lives in (a database, on MySQL and MariaDB). Every statement names the table as `schema.table`, and joins accept `"schema.table"` too. |
 | `soft_delete` | Deleting marks rows instead of removing them. See [Soft Deletes and Scopes](soft-deletes.md). |
 | `deleted_at_column = "name"` | The soft-delete field or column, when it is not `deleted_at`. Requires `soft_delete`. |
+| `read_only` | A view, or a table something else writes: every write through TideORM is refused and schema sync leaves it alone. See [Read-Only Models](#read-only-models). |
 | `append_only` | Rows are only inserted: `update()`, `delete()`, `increment()`/`decrement()`, a query's `delete()` and `update_all()`, and an upsert with columns to update return an error naming the table. An `update()` of a loaded model with nothing changed, and `on_conflict(..).do_nothing()` (an `ON CONFLICT DO NOTHING` that sends no `UPDATE`), still run (a model built by hand, or loaded in another task, writes every column and is refused). Raw SQL is not checked, so pair it with a database trigger or revoked `UPDATE`/`DELETE` privileges where the guarantee matters. Cannot be combined with `soft_delete`. |
 | `transaction_only` | Rows are written only inside a transaction: an insert, update or delete of them through TideORM that would run outside one returns an error naming the table. That covers `create()`, `save()`, `update()`, `delete()`, `insert_all()`, upserts, `first_or_create()`/`update_or_create()`, `increment()`/`decrement()`, a query's `delete()` and `update_all()`, and `attach()`, `attach_many()` and `sync()` writing it as a pivot. What counts is the connection the statement runs on, so a write from a task spawned inside `transaction(..)`, or through a handle on another database's pool, is refused as well; a pinned session is not a transaction. A transaction TideORM opens for its own work (`attach_many()`, `sync()`, `insert_all()`, `first_or_create()`, the MySQL upsert) does not count, but one an entity manager's `flush()`/`save()` or a nested save opens does. An `update()` with nothing changed still runs. Raw SQL is not checked. Can be combined with `append_only`. |
 | `timestamps` | Mark the model as timestamped. `created_at` and `updated_at` fields are managed either way; see [Callbacks and Timestamps](callbacks.md). |
@@ -138,6 +139,29 @@ Pluralization adds `es` after `s`, `x`, `z`, `ch` and `sh`, turns a final `y` af
 | `skip_debug`, `skip_clone`, `skip_default`, `skip_serialize`, `skip_deserialize` | Skip one of them. |
 
 List options are one comma-separated string. An empty name in the list (`"a,,b"`) is a compile error.
+
+### Read-Only Models
+
+`read_only` maps a database view, or a table that something else writes:
+
+```rust,ignore
+#[tideorm::model(table = "order_totals", read_only)]
+pub struct OrderTotal {
+    #[tideorm(primary_key)]
+    pub id: i64,
+    pub total: i64,
+}
+```
+
+Reads work as for any model: queries, `find()`, aggregates, relations, eager loading, soft-delete scope and the query cache.
+
+Every write through TideORM returns `Error::Query` (`order_totals is read_only: update is refused`), before a callback runs or a statement is sent. That covers `create()`, `save()`, `update()`, `delete()`, soft delete, restore and force delete, `insert_all()`, upserts, `first_or_create()`/`update_or_create()` (even when the row is there), `increment()`/`decrement()`, a query's `delete()` and `update_all()`, and attaching or detaching through a read-only pivot. A nested save that reaches one rolls back. Raw SQL is not checked.
+
+An entity manager saving an owner with a loaded relation of read-only rows writes nothing for the rows it left as they were; a new, edited or removed one is refused.
+
+Schema sync never creates, alters or drops the table or view, `force_sync` included, and `SchemaGenerator` renders nothing for it. Create a view in a [migration](migrations.md). On PostgreSQL, `force_sync` drops the views that read a table it recreates (see [Force Sync](schema.md#force-sync)). [`check_schema()`](schema.md#checking-the-schema-at-startup) checks a read-only model against its view.
+
+`read_only` already refuses every write, so combining it with `append_only` or `transaction_only` is a compile error.
 
 ### Hidden Attributes
 
@@ -184,7 +208,7 @@ A generated name longer than 63 bytes is shortened with a hash. Columns may be n
 | `auto_increment` | The database numbers this key. Only on a single-column integer primary key. |
 | `column = "name"` | The column name, when it is not the field name in snake case. Two fields cannot share a column; that is a compile error. |
 | `nullable` | The column accepts NULL. An `Option` field is nullable without it. |
-| `default = "value"` | The column's `DEFAULT` in tables that schema sync creates. Inserts send every field's value, so a model built with `..Default::default()` stores the field's Rust default, not this one. |
+| `default = "value"` | The column's `DEFAULT` in tables that schema sync creates. A model built with `..Default::default()` starts with it too when it is a plain value of the field's type: `true`, a number, or a quoted text for a `String` (`"'new'"`), also in an `Option`. Any other default, such as `CURRENT_TIMESTAMP` or one on an enum field, is left to the database, which uses it only for writes that name no value: `create()` sends every field, so set such a field yourself. |
 | `skip` | Not a column. It is never read or written, holds its `Default` on every model a query or write returns, and may be left out when deserializing. |
 
 Every other field is a column, and its Rust type decides the column type (see [Databases](databases.md) for the mappings). A field type TideORM cannot store fails to compile at that field. Relation fields (`HasOne<T>`, `HasMany<T>`, `BelongsTo<T>` and the rest) are not columns; their options are on the [Relations](relations.md) page.
@@ -247,6 +271,7 @@ Mistakes in a model's declaration are compile errors at the model, field or attr
 - an `Option` primary key, `auto_increment` on a non-integer, non-key or composite key, or `tokenize` without exactly one key;
 - `deleted_at_column` without `soft_delete`, or a soft-delete field whose type is not `Option<DateTime<Utc>>`;
 - `append_only` together with `soft_delete`;
+- `read_only` together with `append_only` or `transaction_only`;
 - a `hidden`, index or `searchable` name the model does not declare, or one that is ambiguous;
 - an encrypted primary key, or an index or `searchable` entry over an encrypted field;
 - a relation option on a field whose type is not the matching wrapper, a wrapper inside `Option`, `Box`, `Rc` or `Arc`, or a relation missing its `foreign_key`;

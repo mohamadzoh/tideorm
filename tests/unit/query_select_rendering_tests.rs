@@ -294,7 +294,27 @@ fn test_lock_options_render_in_each_dialect() {
             DatabaseType::MariaDB,
             " LIMIT 1 LOCK IN SHARE MODE NOWAIT",
         ),
-        // An exclusive lock wins, whichever is called first.
+        (
+            query().lock_for_no_key_update().skip_locked(),
+            DatabaseType::Postgres,
+            " LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED",
+        ),
+        (
+            query().lock_for_no_key_update(),
+            DatabaseType::SQLite,
+            " LIMIT 1",
+        ),
+        // The stronger lock wins, whichever is called first.
+        (
+            query().lock_for_no_key_update().lock_for_share(),
+            DatabaseType::Postgres,
+            " LIMIT 1 FOR NO KEY UPDATE",
+        ),
+        (
+            query().lock_for_no_key_update().lock_for_update(),
+            DatabaseType::Postgres,
+            " LIMIT 1 FOR UPDATE",
+        ),
         (
             query().lock_for_update().lock_for_share(),
             DatabaseType::Postgres,
@@ -313,6 +333,15 @@ fn test_lock_options_render_in_each_dialect() {
     ] {
         let sql = rendered(query, db_type);
         assert!(sql.ends_with(tail), "{db_type:?}: {sql}");
+    }
+
+    for db_type in [DatabaseType::MySQL, DatabaseType::MariaDB] {
+        let error = query()
+            .lock_for_no_key_update()
+            .view()
+            .build_select_sql_with_params_for_db(db_type)
+            .unwrap_err();
+        assert!(error.to_string().contains("FOR NO KEY UPDATE"), "{error}");
     }
 
     let error = query().skip_locked().validate().unwrap_err();
@@ -402,4 +431,29 @@ fn test_long_lists_bind_one_parameter_where_the_backend_can() {
         .unwrap();
     assert!(sql.contains(r#""name" IN ($1, $2, $3)"#), "{sql}");
     assert_eq!(params.len(), 3);
+}
+
+#[test]
+fn test_random_and_nulls_last_orders_render_per_backend() {
+    for (db_type, random) in [
+        (DatabaseType::Postgres, "ORDER BY RANDOM() ASC"),
+        (DatabaseType::SQLite, "ORDER BY RANDOM() ASC"),
+        (DatabaseType::MySQL, "ORDER BY RAND() ASC"),
+        (DatabaseType::MariaDB, "ORDER BY RAND() ASC"),
+    ] {
+        let sql = SelectRenderUser::query()
+            .in_random_order()
+            .view()
+            .build_select_sql_for_db(db_type);
+        assert!(sql.ends_with(random), "{sql}");
+
+        let sql = SelectRenderUser::query()
+            .order_nulls_last("name", crate::query::Order::Asc)
+            .view()
+            .build_select_sql_for_db(db_type);
+        let rank = sql.find("THEN 0 ELSE 1 END").expect("a NULL rank");
+        assert!(sql[..rank].contains("IS NULL"), "{sql}");
+        assert!(sql[rank..].contains("DESC"), "{sql}");
+        assert!(sql.ends_with("ASC"), "{sql}");
+    }
 }

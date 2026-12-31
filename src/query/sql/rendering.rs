@@ -1,4 +1,7 @@
+mod expression;
 mod select;
+
+pub(in crate::query) use expression::{is_document, wider};
 
 use super::*;
 use crate::orm::sql_builder::SelectStatement;
@@ -9,12 +12,26 @@ impl<'a> QueryView<'a> {
     pub(in crate::query) fn plain_select(
         &self,
         db_type: DatabaseType,
-        projection: impl Into<String>,
+        projection: Vec<Expr>,
     ) -> Result<SelectStatement> {
         let mut select = SelectStatement::new();
-        select.expr(Expr::cust(projection.into()));
+        select.exprs(projection);
         self.add_tables_and_filter(&mut select, db_type)?;
         Ok(select)
+    }
+
+    /// What the running aggregate terminal selects, each output under its
+    /// alias with its values bound in place.
+    pub(in crate::query) fn terminal_outputs(&self, db_type: DatabaseType) -> Result<Vec<Expr>> {
+        self.clauses
+            .outputs
+            .iter()
+            .map(|(alias, output)| {
+                let mut bound = self.group_value_bound(db_type, output)?;
+                bound.push(format!(" AS {}", db_sql::quote_ident(db_type, alias)));
+                Ok(Expr::from(bound))
+            })
+            .collect()
     }
 
     pub(crate) fn build_count_sql_with_params_for_db(
@@ -47,7 +64,7 @@ impl<'a> QueryView<'a> {
         {
             return db_sql::built(
                 db_type,
-                &count_query.plain_select(db_type, "COUNT(*) AS count")?,
+                &count_query.plain_select(db_type, vec![Expr::cust("COUNT(*) AS count")])?,
             );
         }
 

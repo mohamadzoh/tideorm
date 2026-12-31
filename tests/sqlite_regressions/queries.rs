@@ -9,6 +9,9 @@ mod builder_api;
 #[path = "queries/chunk.rs"]
 mod chunk;
 
+#[path = "queries/computed_aggregates.rs"]
+mod computed_aggregates;
+
 #[path = "queries/cursor_pages.rs"]
 mod cursor_pages;
 
@@ -20,6 +23,9 @@ mod decimals;
 
 #[path = "queries/enum_columns.rs"]
 mod enum_columns;
+
+#[path = "queries/expressions.rs"]
+mod expressions;
 
 #[path = "queries/filters.rs"]
 mod filters;
@@ -39,8 +45,14 @@ mod projections;
 #[path = "queries/quoted_names.rs"]
 mod quoted_names;
 
+#[path = "queries/refusals.rs"]
+mod refusals;
+
 #[path = "queries/schema_columns.rs"]
 mod schema_columns;
 
 #[path = "queries/terminals.rs"]
 mod terminals;
+
+#[path = "queries/text_search.rs"]
+mod text_search;

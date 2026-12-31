@@ -1,3 +1,4 @@
+use super::aggregations_unions::Comparand;
 use super::*;
 
 use std::hash::{Hash, Hasher};
@@ -16,6 +17,12 @@ pub(crate) enum HavingClause {
         aggregate: Aggregate,
         operator: &'static str,
         value: Option<Value>,
+    },
+    /// An aggregate compared with another, or with a value of the group.
+    Compared {
+        aggregate: Aggregate,
+        operator: &'static str,
+        other: GroupValue,
     },
 }
 
@@ -42,6 +49,11 @@ impl HavingClause {
                     value.hash_binding(hasher);
                 }
             }
+            Self::Compared {
+                aggregate,
+                operator,
+                other,
+            } => (aggregate, operator, other).hash(hasher),
         }
     }
 }
@@ -67,25 +79,11 @@ fn numeric_operand(value: &Value) -> Option<Value> {
     Some(Value::Decimal(Some(decimal)))
 }
 
-/// A numeric operand as `db_type` compares it: SQLite has no decimal type,
-/// so a decimal is the integer or float it spells there.
-fn backend_number(value: &Value, db_type: DatabaseType) -> Value {
-    use rust_decimal::prelude::ToPrimitive;
-    match (db_type, value) {
-        (DatabaseType::SQLite, Value::Decimal(Some(decimal))) => decimal
-            .to_i64()
-            .filter(|_| decimal.fract().is_zero())
-            .map(Value::from)
-            .or_else(|| decimal.to_f64().map(Value::from))
-            .unwrap_or_else(|| value.clone()),
-        _ => value.clone(),
-    }
-}
-
 impl<M: Model> QueryBuilder<M> {
     /// Keep the groups that meet `condition`, an aggregate compared with a
-    /// bound value. Several `having` calls must all hold; a raw SQL condition
-    /// goes through [`having_raw`](Self::having_raw).
+    /// bound value, another aggregate or a value of the group (see
+    /// [`AggregateOperand`]). Several `having` calls must all hold; a raw SQL
+    /// condition goes through [`having_raw`](Self::having_raw).
     ///
     /// ```ignore
     /// Sale::query()
@@ -102,6 +100,9 @@ impl<M: Model> QueryBuilder<M> {
     /// # #[tideorm::model(table = "users", soft_delete)]
     /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
     /// User::query().having(Aggregate::count().gt(1)).validate().unwrap();
+    ///
+    /// let repeated = Aggregate::count().gt(Aggregate::count_distinct(User::NAME));
+    /// User::query().group_by(User::ACTIVE).having(repeated).validate().unwrap();
     /// ```
     pub fn having(mut self, condition: impl Into<HavingCondition>) -> Self {
         let condition = match condition.into() {
@@ -114,20 +115,42 @@ impl<M: Model> QueryBuilder<M> {
                 return self;
             }
         };
+        let AggregateCondition {
+            aggregate,
+            operator,
+            other,
+        } = condition;
         // Checked against encrypted columns when the query is validated, once
         // every join this HAVING may read is known.
-        if let Some((column, operation)) = condition.aggregate.compared_column() {
-            self.clauses
-                .having_comparisons
-                .push((column.to_string(), operation));
-        }
-        let value = match &condition.value {
+        let other_aggregate = match &other.0 {
+            Comparand::Group(other) => other.aggregate(),
+            Comparand::Value(_) => None,
+        };
+        self.clauses.having_comparisons.extend(
+            [Some(&aggregate), other_aggregate]
+                .into_iter()
+                .flatten()
+                .filter_map(Aggregate::compared_column)
+                .map(|(column, operation)| (column.to_string(), operation)),
+        );
+        let value = match other.0 {
+            Comparand::Value(value) => value,
+            Comparand::Group(other) => {
+                self.clauses.having_conditions.push(HavingClause::Compared {
+                    aggregate,
+                    operator,
+                    other,
+                });
+                return self;
+            }
+        };
+        let value = match &value {
             Err(reason) => {
                 self.invalidate_query(format!("having(): {}", reason));
                 return self;
             }
             Ok(value) if is_sql_null(value) || is_json_null(value) => {
-                if !matches!(condition.operator, "=" | "<>") {
+                if !matches!(operator, "=" | "<>") {
                     self.invalidate_query(
                         "HAVING ordering comparisons cannot use NULL".to_string(),
                     );
@@ -138,7 +161,7 @@ impl<M: Model> QueryBuilder<M> {
             // A count, a sum or an average is a number; a minimum or a
             // maximum compares as the column it reads, bound once the query's
             // joins are known.
-            Ok(value) if condition.aggregate.extreme_column().is_some() => Some(value.clone()),
+            Ok(value) if aggregate.extreme_input().is_some() => Some(value.clone()),
             Ok(value) => match numeric_operand(value) {
                 Some(value) => Some(value),
                 None => {
@@ -152,8 +175,8 @@ impl<M: Model> QueryBuilder<M> {
         self.clauses
             .having_conditions
             .push(HavingClause::Aggregate {
-                aggregate: condition.aggregate,
-                operator: condition.operator,
+                aggregate,
+                operator,
                 value,
             });
         self
@@ -213,10 +236,24 @@ impl<'a> QueryView<'a> {
         &self,
         db_type: DatabaseType,
         clause: &HavingClause,
-    ) -> BoundSql {
+    ) -> Result<BoundSql> {
+        let qualified = QueryView {
+            qualify_own: true,
+            ..*self
+        };
         let (aggregate, operator, value) = match clause {
             HavingClause::Raw { sql, values } => {
-                return db_sql::template_bound(sql, values.clone());
+                return Ok(db_sql::template_bound(sql, values.clone()));
+            }
+            HavingClause::Compared {
+                aggregate,
+                operator,
+                other,
+            } => {
+                let mut sql = qualified.aggregate_bound(db_type, aggregate)?;
+                sql.push(format!(" {operator} "))
+                    .push(qualified.group_value_bound(db_type, other)?);
+                return Ok(sql);
             }
             HavingClause::Aggregate {
                 aggregate,
@@ -224,27 +261,44 @@ impl<'a> QueryView<'a> {
                 value,
             } => (aggregate, *operator, value),
         };
-        // The model's own columns are written with its table, as every
-        // HAVING aggregate always has been.
-        let mut sql = BoundSql::sql(
-            aggregate.render(&|column| self.strict_column_sql(db_type, column, true)),
-        );
-        match (value, aggregate.extreme_column()) {
-            (None, _) if operator == "=" => sql.push(" IS NULL"),
-            (None, _) => sql.push(" IS NOT NULL"),
+        let mut sql = qualified.aggregate_bound(db_type, aggregate)?;
+        match value {
+            None if operator == "=" => sql.push(" IS NULL"),
+            None => sql.push(" IS NOT NULL"),
             // `MIN`/`MAX` have no column affinity on SQLite, so a decimal
             // bound as text there would compare as text with the number.
-            (Some(value), column) => {
-                let value = match column {
-                    Some(column) => {
-                        crate::internal::column_value(value, self.column_type(column).as_ref())
+            Some(value) => {
+                let value = match aggregate.extreme_input() {
+                    Some(input) => {
+                        crate::internal::column_value(value, self.input_type(input).as_ref())
                     }
                     None => value.clone(),
                 };
                 sql.push(format!(" {operator} "))
-                    .push(backend_number(&value, db_type))
+                    .push(crate::internal::backend_number(&value, db_type))
             }
         };
-        sql
+        Ok(sql)
+    }
+
+    /// The type of what an aggregate reads for each row.
+    fn input_type(&self, input: AggregateInput<'_>) -> Option<crate::orm::ColumnType> {
+        match input {
+            AggregateInput::Rows => None,
+            AggregateInput::Column(column) => self.column_type(column),
+            AggregateInput::Computed(input) => self.expression_type(input),
+        }
+    }
+
+    /// The type a row per group holds `aggregate` in, a decimal standing for
+    /// any count, sum or average.
+    pub(in crate::query) fn aggregate_type(
+        &self,
+        aggregate: &Aggregate,
+    ) -> Option<crate::orm::ColumnType> {
+        match aggregate.extreme_input() {
+            Some(input) => self.input_type(input),
+            None => Some(crate::orm::ColumnType::Decimal(None)),
+        }
     }
 }

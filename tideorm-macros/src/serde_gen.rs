@@ -1,9 +1,10 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
+use syn::Type;
 
 use crate::context::BuildContext;
 use crate::meta_support::auto_timestamp_value;
-use crate::parse::{ModelField, RelationKind, is_optional_type};
+use crate::parse::{ModelField, RelationKind, is_optional_type, option_inner_type, terminal_ident};
 
 pub(crate) fn generate_trait_impls(ctx: &BuildContext) -> TokenStream2 {
     let default_impl = generate_default_impl(ctx);
@@ -25,13 +26,78 @@ fn generate_default_impl(ctx: &BuildContext) -> TokenStream2 {
         return quote! {};
     }
     let struct_name = &ctx.struct_name;
-    let field_idents = ctx.fields.iter().map(ModelField::ident);
+    let fields = ctx.fields.iter().map(|field| {
+        let ident = field.ident();
+        // A key at its type's default is an unsaved one, and an encrypted
+        // column's default is not the field's text.
+        let value = field
+            .default
+            .as_deref()
+            .filter(|_| !field.primary_key && !field.skip && !ctx.is_encrypted(field))
+            .and_then(|sql| column_default_value(sql, &field.ty))
+            .unwrap_or_else(|| quote!(Default::default()));
+        quote!(#ident: #value)
+    });
+    // The lint takes a column default such as `3.14` for a mistyped constant.
     quote! {
+        #[allow(clippy::approx_constant)]
         impl ::std::default::Default for #struct_name {
             fn default() -> Self {
-                Self { #(#field_idents: Default::default()),* }.with_relations()
+                Self { #(#fields),* }.with_relations()
             }
         }
+    }
+}
+
+/// The Rust value of `sql`, a column's `DEFAULT`, for a field of type `ty`:
+/// a plain `true`, number or `'text'` for a field that holds one. `None` for
+/// anything else, such as `CURRENT_TIMESTAMP` or an enum's text, which only
+/// the database can evaluate.
+fn column_default_value(sql: &str, ty: &Type) -> Option<TokenStream2> {
+    if let Some(inner) = option_inner_type(ty) {
+        let value = column_default_value(sql, inner)?;
+        return Some(quote!(::std::option::Option::Some(#value)));
+    }
+    let sql = sql.trim();
+    macro_rules! number {
+        ($number:ty) => {
+            sql.parse::<$number>().ok().map(|value| quote!(#value))
+        };
+    }
+    match terminal_ident(ty)?.as_str() {
+        "bool" => match sql.to_ascii_lowercase().as_str() {
+            "true" | "1" => Some(quote!(true)),
+            "false" | "0" => Some(quote!(false)),
+            _ => None,
+        },
+        "i8" => number!(i8),
+        "i16" => number!(i16),
+        "i32" => number!(i32),
+        "i64" => number!(i64),
+        "u8" => number!(u8),
+        "u16" => number!(u16),
+        "u32" => number!(u32),
+        "u64" => number!(u64),
+        "f32" => sql
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(|value| quote!(#value)),
+        "f64" => sql
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(|value| quote!(#value)),
+        "String" => {
+            let text = sql.strip_prefix('\'')?.strip_suffix('\'')?;
+            // MySQL and MariaDB read a backslash as an escape.
+            if text.contains('\\') || text.replace("''", "").contains('\'') {
+                return None;
+            }
+            let text = text.replace("''", "'");
+            Some(quote!(::std::string::String::from(#text)))
+        }
+        _ => None,
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::columns::IntoColumnName;
 
 /// Fluent builder for an OR of AND-ed branches, started by
 /// [`QueryBuilder::begin_or`] and closed by [`end_or`](Self::end_or).
@@ -49,6 +50,114 @@ impl<M: Model> OrBranchBuilder<M> {
     fn extend_branch(mut self, condition: WhereCondition) -> Self {
         self.current_branch.conditions.push(condition);
         self
+    }
+
+    /// Starts a new branch with [`QueryBuilder::where_has`].
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64 }
+    /// User::query().begin_or().or_where_has(User::ID, User::ID, |q: QueryBuilder<User>| q).end_or().validate().unwrap();
+    /// ```
+    pub fn or_where_has<R: Model>(
+        mut self,
+        foreign_key: impl IntoColumnName,
+        local_key: impl IntoColumnName,
+        constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>,
+    ) -> Self {
+        let related = constrain(self.query.related_query::<R>());
+        match self.query.has_condition(
+            "or_where_has",
+            false,
+            foreign_key.column_name(),
+            local_key.column_name(),
+            related,
+        ) {
+            Some(condition) => self.start_branch(condition),
+            None => self,
+        }
+    }
+
+    /// ANDs into the current branch [`QueryBuilder::where_has`].
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64 }
+    /// User::query().begin_or().and_where_has(User::ID, User::ID, |q: QueryBuilder<User>| q).end_or().validate().unwrap();
+    /// ```
+    pub fn and_where_has<R: Model>(
+        mut self,
+        foreign_key: impl IntoColumnName,
+        local_key: impl IntoColumnName,
+        constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>,
+    ) -> Self {
+        let related = constrain(self.query.related_query::<R>());
+        match self.query.has_condition(
+            "and_where_has",
+            false,
+            foreign_key.column_name(),
+            local_key.column_name(),
+            related,
+        ) {
+            Some(condition) => self.extend_branch(condition),
+            None => self,
+        }
+    }
+
+    /// Starts a new branch with [`QueryBuilder::where_doesnt_have`].
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64 }
+    /// User::query().begin_or().or_where_doesnt_have(User::ID, User::ID, |q: QueryBuilder<User>| q).end_or().validate().unwrap();
+    /// ```
+    pub fn or_where_doesnt_have<R: Model>(
+        mut self,
+        foreign_key: impl IntoColumnName,
+        local_key: impl IntoColumnName,
+        constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>,
+    ) -> Self {
+        let related = constrain(self.query.related_query::<R>());
+        match self.query.has_condition(
+            "or_where_doesnt_have",
+            true,
+            foreign_key.column_name(),
+            local_key.column_name(),
+            related,
+        ) {
+            Some(condition) => self.start_branch(condition),
+            None => self,
+        }
+    }
+
+    /// ANDs into the current branch [`QueryBuilder::where_doesnt_have`].
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64 }
+    /// User::query().begin_or().and_where_doesnt_have(User::ID, User::ID, |q: QueryBuilder<User>| q).end_or().validate().unwrap();
+    /// ```
+    pub fn and_where_doesnt_have<R: Model>(
+        mut self,
+        foreign_key: impl IntoColumnName,
+        local_key: impl IntoColumnName,
+        constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>,
+    ) -> Self {
+        let related = constrain(self.query.related_query::<R>());
+        match self.query.has_condition(
+            "and_where_doesnt_have",
+            true,
+            foreign_key.column_name(),
+            local_key.column_name(),
+            related,
+        ) {
+            Some(condition) => self.extend_branch(condition),
+            None => self,
+        }
     }
 
     /// Close the OR expression and return the query it was started on.

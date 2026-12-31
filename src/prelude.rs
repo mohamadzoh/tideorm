@@ -28,8 +28,9 @@ pub use crate::model::{
     OnConflictBuilder, UpdateValue,
 };
 pub use crate::query::{
-    Aggregate, AggregateCondition, CTE, Chunks, CountingQuery, CursorPage, FoundOrCreated,
-    FrameBound, FrameType, HavingCondition, JoinResultConsolidator, JoinType, LogicalOp,
+    Aggregate, AggregateCondition, AggregateOperand, CTE, CaseExpression, Chunks,
+    ComputedAggregate, CountingQuery, CursorPage, DateUnit, Expression, FoundOrCreated, FrameBound,
+    FrameType, HavingCondition, IntoExpression, JoinResultConsolidator, JoinType, LogicalOp,
     OrBranchBuilder, OrGroup, Order, Paginated, QueryBuilder, QueryFragment, RelatedCounts,
     RowStream, SimplePage, SortOrder, WindowFunction, WindowFunctionType,
 };
@@ -65,8 +66,8 @@ pub use crate::attachments::{AttachmentError, FileAttachment, FilesData, HasAtta
 // Translations
 #[cfg(feature = "translations")]
 pub use crate::translations::{
-    ApplyTranslations, FieldTranslations, HasTranslations, TranslationError, TranslationInput,
-    TranslationsData,
+    ApplyTranslations, FieldTranslations, HasTranslations, Translated, TranslationError,
+    TranslationInput, TranslationsData,
 };
 
 // Query logging and debugging
@@ -107,8 +108,8 @@ pub use crate::fulltext::{
 
 // Strongly-typed columns
 pub use crate::columns::{
-    Column, ColumnCondition, ColumnEq, ColumnIn, ColumnLike, ColumnNullable, ColumnOrd, ColumnRead,
-    ColumnValue, IntoColumnName, IntoColumnNames,
+    AliasedColumn, Column, ColumnCondition, ColumnEq, ColumnIn, ColumnLike, ColumnNullable,
+    ColumnOrd, ColumnRead, ColumnValue, IntoColumnName, IntoColumnNames, NullableColumn,
 };
 
 // JPA-like entity manager / persistence context

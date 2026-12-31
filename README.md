@@ -44,7 +44,7 @@ The [Quick Start](#quick-start) is a complete program; [Features](#features) lis
 
 ```toml
 [dependencies]
-tideorm = { version = "0.20.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -211,7 +211,7 @@ Use model-level encrypted fields when you want selected persisted columns, such 
 
 ```toml
 [dependencies]
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
 ```
 
 ```rust,ignore
@@ -244,7 +244,8 @@ Encrypted field notes:
 - TideORM encrypts these fields before `create()`, `save()`, `update()`, `insert_all()`, nested saves, and batch `update_all().set(...)` writes.
 - TideORM decrypts these fields automatically when loading models through normal queries, eager loads, and raw model hydration.
 - Encrypted columns must contain TideORM encrypted payloads or `NULL`. Plaintext legacy rows and older global-scope payloads are rejected on load; migrate that data explicitly before enabling the feature.
-- Query predicates are not rewritten yet. Filters such as `where_eq("customer_phone_number", "...")` still compare against the stored database value, so plaintext lookups on encrypted columns are not currently transparent.
+- The database cannot compare encrypted values, so a filter such as `where_eq("customer_phone_number", "...")` on an encrypted column fails with an error; only `where_null` and `where_not_null` work.
+- The key is derived from the table and column names, so renaming either in the database makes existing values unreadable; see [Encrypted Fields](docs/encrypted-fields.md#renaming-a-column-or-a-table).
 - An encrypted field can have any type that implements `Serialize` and `Deserialize`; its column stores the encrypted JSON of the value as text (`TEXT`, whatever the field's type), and `None` as `NULL`.
 
 ## Installation
@@ -257,28 +258,28 @@ driver stack.
 ```toml
 [dependencies]
 # PostgreSQL
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 
 # MySQL / MariaDB
-tideorm = { version = "0.20.0", default-features = false, features = ["mysql", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["mysql", "runtime-tokio"] }
 
 # SQLite
-tideorm = { version = "0.20.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 
 # Enable attachments support explicitly
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
 
 # Enable translations support explicitly
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
 
 # Enable full-text search support explicitly
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext"] }
 
 # Enable the entity manager explicitly
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
 
 # Enable model encrypted fields explicitly
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
 ```
 
 ### What else your crate needs
@@ -319,8 +320,8 @@ Schema sync can also register compiled models by source path with glob-style pat
 
 ## Stability
 
-- **Nothing breaks within a minor version.** Patch releases (0.20.x) only fix bugs. Code that compiles against 0.20.0 compiles against every later 0.20 release.
-- **Breaking changes wait for the next minor version (0.21),** with an upgrade note for every change.
+- **Nothing breaks within a minor version.** Patch releases (0.21.x) only fix bugs. Code that compiles against 0.21.0 compiles against every later 0.21 release.
+- **Breaking changes wait for the next minor version (0.22),** with an upgrade note for every change.
 - **Fixes are batched into patch releases,** not published one at a time.
 - **The minimum supported Rust version is 1.94.**
 
@@ -329,6 +330,8 @@ Schema sync can also register compiled models by source path with glob-style pat
 - [API cheat sheet](API.md) — signatures, typed constants, common patterns and feature requirements.
 - [Runnable examples](examples/README.md) — CRUD, relations, transactions, migrations, scopes and PostgreSQL.
 - [Rust API reference](https://docs.rs/tideorm) — includes all optional module APIs.
+- For AI coding tools: [llms.txt](https://tideorm.com/llms.txt), an index of the docs, and
+  [llms-full.txt](https://tideorm.com/llms-full.txt), the cheat sheet and the whole book in one file.
 
 `#[tideorm::model]` generates typed constants such as `User::ACTIVE` and relation
 names such as `User::POSTS`. `where_eq(User::ACTIVE, true)` checks the value's
@@ -363,6 +366,7 @@ Core chapters:
 - [Transactions](docs/transactions.md) - Transactions, savepoints, and how model calls join them
 - [Migrations](docs/migrations.md) - Schema builder column types and migration authoring, with seeding and schema sync on their own pages
 - [Errors](docs/errors.md) - Error variants, database failure kinds, retries, and answering a request
+- [When Mistakes Are Caught](docs/when-mistakes-are-caught.md) - What fails to compile, what is refused at run time, and checking a query without a database
 - [Logging and Profiling](docs/profiling.md) - Query debugging, query logging, global timing, manual reports, and query analysis
 - [Project Rules](docs/project-rules.md) - Opt-in limits on models and queries, written in `tideorm.toml`, with per-model exceptions
 - [Testing](docs/testing.md) - Testing an application built on TideORM, and TideORM's own suites

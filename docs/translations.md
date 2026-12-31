@@ -2,14 +2,60 @@
 
 Requires the `translations` feature.
 
-Translations keep per-language values of a model's fields in a JSON column. The struct's own field holds the default value, and the translations override it per language.
+Translations keep per-language values of a model's fields in JSON columns. There are two forms: a `Translated` field, and `HasTranslations` over one payload column.
 
 ```toml
 [dependencies]
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
 ```
 
-## Model Setup
+## Translated Fields
+
+For new models, type the field `Translated`. It holds one value per language in its own JSON column, `{"en": "Shoes", "ar": "أحذية"}`, with no trait to write and no second column:
+
+```rust,ignore
+use tideorm::prelude::*;
+use tideorm::translations::Translated;
+
+#[tideorm::model(table = "posts")]
+pub struct Post {
+    #[tideorm(primary_key, auto_increment)]
+    pub id: i64,
+    pub title: Translated<String>,
+    pub summary: Option<Translated<String>>,
+}
+
+let post = Post::create(Post {
+    id: 0,
+    title: Translated::from([("en", "Shoes"), ("ar", "أحذية")]),
+    summary: None,
+})
+.await?;
+
+let mut post = Post::find(post.id).await?.unwrap();
+post.title.set("fr", "Chaussures");
+post.update().await?;
+
+// The requested language, else TideConfig::fallback_language
+let title = post.title.get_or_fallback("de");
+
+let shoes = Post::query()
+    .where_json_contains(Post::columns.title, serde_json::json!({"en": "Shoes"}))
+    .get()
+    .await?;
+```
+
+`get`, `set`, `remove`, `languages`, `iter`, `len` and `is_empty` work on the value in memory. The column is the one a `serde_json::Value` field gets, in schema sync and migrations (`t.jsonb("title")`). A stored document that is not an object of the field's values is an error naming the column.
+
+The type accepts any language code. To restrict them, check the codes a request sends against your configured languages (`TideConfig::languages`) before setting them.
+
+`Translated<T>` also holds other values: `T` needs `Into<serde_json::Value>` to be written, so that a write cannot fail, and `serde::Deserialize` to be read, and the two must agree on the JSON shape. Build one with `collect()` or `set`; `from([..])` is for text.
+
+## One Payload Column
+
+`HasTranslations` fits when many fields should share one payload column beside plain default columns. The struct's own field holds the default value, and the translations override it per language.
+
+### Model Setup
 
 List the translatable fields on the model, and implement `HasTranslations` to say which column holds the translations:
 
@@ -179,6 +225,8 @@ let json = product.to_json_in("ar");
 // The whole model, raw translations included (for admin interfaces)
 let json = product.to_json_with_all_translations();
 ```
+
+Each of these leaves out what `to_json` hides: the model's `hidden` fields and the global hidden attributes. A type that is not a TideORM model leaves out only the global ones.
 
 A field with no translation in the requested language takes the fallback language's, and then keeps the model's own value. A stored translation counts even when it is an empty string or `null`, so remove one rather than blanking it to fall back. Language codes match exactly: `en-US` and `en-us` are two languages, and only the spelling in the allowed list can be written. The plain forms log a failure and return `{}`; `try_to_translated_json`, `try_to_translated_json_in`, `try_to_json_with_all_translations` and `Model::try_to_json_in` return it instead.
 

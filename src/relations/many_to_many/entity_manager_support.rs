@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::entity_manager::{EntityManager, EntityManagerLoad};
+use crate::entity_manager::{EntityManager, EntityManagerLoad, LoadedKey};
 use crate::relations::helpers::{identity_keys, load_many_in_entity_manager};
 
 impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
@@ -16,11 +16,11 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
 
     /// The keys this copy held when it loaded through an entity manager, or
     /// when a save last synced it.
-    pub(crate) fn loaded_keys(&self) -> Option<&[String]> {
+    pub(crate) fn loaded_keys(&self) -> Option<&[LoadedKey]> {
         self.state.loaded_keys.as_deref()
     }
 
-    pub(crate) fn set_loaded_keys(&mut self, keys: Vec<String>) {
+    pub(crate) fn set_loaded_keys(&mut self, keys: Vec<LoadedKey>) {
         self.state.loaded_keys = Some(keys);
     }
 

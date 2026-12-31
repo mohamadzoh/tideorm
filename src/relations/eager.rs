@@ -19,8 +19,9 @@
 use async_trait::async_trait;
 
 use crate::error::{Error, Result};
-use crate::internal::InternalModel;
+use crate::internal::{DbValue, InternalModel};
 use crate::model::Model;
+use crate::orm::ModelTrait;
 use crate::query::QueryBuilder;
 
 mod in_hand;
@@ -32,16 +33,12 @@ pub use in_hand::{load_missing, load_relations};
 pub use paths::{RelationPath, RelationTree};
 pub use typed::{EagerRelation, Relation};
 
-/// `model`'s value of the field or column `name`: the generated accessor's,
-/// or for a hand-written model without one, the serialized model's.
-fn key_value<M: Model>(model: &M, name: &str) -> Result<serde_json::Value> {
-    if let Some(value) = model.field_json_value(name)? {
-        return Ok(value);
-    }
-    serde_json::to_value(model)
-        .map_err(|error| Error::query(format!("Failed to serialize model: {error}")))?
-        .get(name)
-        .cloned()
+/// The value `model`'s field or column `name` stores, which serde may write
+/// differently: an enum's variant name for its `string_value`.
+fn key_value<M: Model>(model: &M, name: &str) -> Result<DbValue> {
+    M::own_column_name(name)
+        .and_then(M::column_from_str)
+        .map(|column| ModelTrait::get(model, column))
         .ok_or_else(|| Error::query(format!("Field '{name}' not found on model")))
 }
 

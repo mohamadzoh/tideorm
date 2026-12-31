@@ -17,8 +17,9 @@ pub(crate) use crate::orm::sql_builder::is_plain_identifier as is_safe_identifie
 
 /// The tokens of a raw fragment, read under PostgreSQL's rules whatever the
 /// backend: `[` quotes nothing there, so a bracket's contents are checked as
-/// SQL, and a dollar quote is a token of its own, which can be refused.
-fn fragment_tokens(sql: &str) -> impl Iterator<Item = Token<'_>> {
+/// SQL, and a dollar quote is a token of its own, which can be refused. A
+/// template's `?` placeholders are read the same way.
+pub(crate) fn fragment_tokens(sql: &str) -> impl Iterator<Item = Token<'_>> {
     crate::orm::sql::tokens(sql, Dialect::Postgres)
 }
 

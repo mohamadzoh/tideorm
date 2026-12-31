@@ -91,6 +91,30 @@ impl<M: Model> BatchUpdateBuilder<M> {
         self.assign_checked("set", field, C::convert_value(value), UpdateValue::Value)
     }
 
+    /// Clear a column: write SQL NULL to it.
+    ///
+    /// `set(column, None::<T>)` without naming the type. A typed column must
+    /// be an `Option` field's, so clearing one that cannot be NULL does not
+    /// compile.
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, nickname: Option<String> }
+    /// let update = User::update_all().set_null(User::NICKNAME).where_eq(User::ID, 1);
+    /// ```
+    ///
+    /// ```compile_fail,E0277
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String }
+    /// let update = User::update_all().set_null(User::NAME).where_eq(User::ID, 1);
+    /// ```
+    #[must_use]
+    pub fn set_null(self, field: impl crate::columns::NullableColumn) -> Self {
+        self.assign(field, UpdateValue::Value(crate::DbValue::String(None)))
+    }
+
     /// Keep the first reason the update cannot run.
     fn invalidate(mut self, reason: String) -> Self {
         self.invalid_reason.get_or_insert(reason);
@@ -110,6 +134,39 @@ impl<M: Model> BatchUpdateBuilder<M> {
             Ok(value) => self.assign(field, update(value)),
             Err(reason) => self.invalidate(format!("{setter}(): {reason}")),
         }
+    }
+
+    /// Assign a value the database computes from the row: another column,
+    /// arithmetic, a `COALESCE` or a `CASE`, as an
+    /// [`Expression`](crate::query::Expression) writes them.
+    ///
+    /// Every expression reads the row as it was before the update, whatever
+    /// the other setters write, so one statement can move a value on and
+    /// replace it. MySQL and MariaDB assign one column at a time, so there two
+    /// assignments that each read the column the other changes are refused.
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "counters")]
+    /// # struct Counter { #[tideorm(primary_key)] id: i64, last_week: i64, this_week: i64, today: i64 }
+    /// let update = Counter::update_all()
+    ///     .set_from(Counter::LAST_WEEK, Counter::THIS_WEEK)
+    ///     .set_from(Counter::THIS_WEEK, Counter::THIS_WEEK + Counter::TODAY)
+    ///     .set(Counter::TODAY, 0)
+    ///     .where_eq(Counter::ID, 1);
+    /// ```
+    ///
+    /// The expression must be of the column's type: numbers go into any
+    /// numeric column, except that an integer column takes only what is
+    /// computed from integers. A value on its own is checked as
+    /// [`set`](Self::set) checks it, and a `CASE` without an `otherwise`
+    /// writes NULL where no arm holds. An encrypted column can be neither
+    /// written nor read. The expression reads the updated row only: to write
+    /// a value from another table, update row by row in a transaction, or use
+    /// raw SQL.
+    #[must_use]
+    pub fn set_from(self, field: impl IntoColumnName, value: impl IntoExpression) -> Self {
+        self.assign(field, UpdateValue::Expression(value.into_expression()))
     }
 
     /// Assign a raw SQL expression, spliced into the `SET` clause verbatim.

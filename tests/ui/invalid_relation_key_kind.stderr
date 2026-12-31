@@ -1,0 +1,23 @@
+error: a `BelongsTo<..>` relation has no `local_key`; use `owner_key`
+  --> tests/ui/invalid_relation_key_kind.rs:17:5
+   |
+17 |     pinned: BelongsTo<Post>,
+   |     ^^^^^^
+
+error: a `HasMany<..>` relation has no `owner_key`; use `local_key`
+  --> tests/ui/invalid_relation_key_kind.rs:20:5
+   |
+20 |     posts: HasMany<Post>,
+   |     ^^^^^
+
+error: `morph_name` is a polymorphic relation's: use a `MorphOne<..>` or `MorphMany<..>` field, since a `HasOne<..>` would read the rows of every type
+  --> tests/ui/invalid_relation_key_kind.rs:23:5
+   |
+23 |     first_post: HasOne<Post>,
+   |     ^^^^^^^^^^
+
+error: a `MorphMany<..>` relation has no `foreign_key`; use `morph_name`
+  --> tests/ui/invalid_relation_key_kind.rs:26:5
+   |
+26 |     images: MorphMany<Post>,
+   |     ^^^^^^

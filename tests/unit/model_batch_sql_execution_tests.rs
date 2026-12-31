@@ -23,6 +23,92 @@ struct BatchSqlInvoice {
     total: i64,
 }
 
+#[tideorm::model(table = "batch_sql_counters")]
+struct BatchSqlCounter {
+    #[tideorm(primary_key, auto_increment)]
+    id: i64,
+    current: i64,
+    incoming: i64,
+    previous: Option<i64>,
+}
+
+/// MySQL and MariaDB assign from left to right and read what was assigned
+/// before, so a column changes only after the last expression reading it.
+#[test]
+fn set_from_reads_a_column_before_its_assignment() {
+    let shifted = BatchUpdateBuilder::<BatchSqlCounter>::new()
+        .set_from(
+            BatchSqlCounter::CURRENT,
+            BatchSqlCounter::CURRENT + BatchSqlCounter::INCOMING,
+        )
+        .set("incoming", 0)
+        .set_from(BatchSqlCounter::PREVIOUS, BatchSqlCounter::CURRENT)
+        .where_eq("id", 1);
+    for db_type in [DatabaseType::MySQL, DatabaseType::MariaDB] {
+        let (sql, _) = shifted.build_update_statement(db_type).unwrap();
+        assert!(
+            sql.starts_with(
+                "UPDATE `batch_sql_counters` SET \
+                 `previous` = `batch_sql_counters`.`current`, \
+                 `current` = (`batch_sql_counters`.`current` + `batch_sql_counters`.`incoming`), \
+                 `incoming` = ? WHERE "
+            ),
+            "{sql}"
+        );
+    }
+
+    // A condition reads columns too.
+    let (sql, _) = BatchUpdateBuilder::<BatchSqlCounter>::new()
+        .set("current", 0)
+        .set_from(
+            "previous",
+            crate::query::Expression::when(|row| row.where_gt("current", 9), 1).otherwise(0),
+        )
+        .where_eq("id", 1)
+        .build_update_statement(DatabaseType::MySQL)
+        .unwrap();
+    assert!(
+        sql.starts_with("UPDATE `batch_sql_counters` SET `previous` = CASE WHEN "),
+        "{sql}"
+    );
+}
+
+#[test]
+fn set_from_refuses_a_swap_where_columns_are_assigned_in_turn() {
+    let swapped = BatchUpdateBuilder::<BatchSqlCounter>::new()
+        .set_from("current", "incoming")
+        .set_from("incoming", "current")
+        .where_eq("id", 1);
+    for db_type in [DatabaseType::MySQL, DatabaseType::MariaDB] {
+        let error = swapped.build_update_statement(db_type).unwrap_err();
+        assert!(error.to_string().contains("current, incoming"), "{error}");
+    }
+    for db_type in [DatabaseType::Postgres, DatabaseType::SQLite] {
+        let (sql, _) = swapped.build_update_statement(db_type).unwrap();
+        assert!(
+            sql.contains(r#"SET "current" = "incoming", "incoming" = "current" WHERE"#),
+            "{sql}"
+        );
+    }
+}
+
+/// The table a typed column is qualified with is the updated one's own name,
+/// which a declared schema does not change.
+#[test]
+fn set_from_reads_the_columns_of_a_table_in_a_schema() {
+    let (sql, _) = BatchUpdateBuilder::<BatchSqlInvoice>::new()
+        .set_from(BatchSqlInvoice::TOTAL, BatchSqlInvoice::TOTAL * 2)
+        .where_eq("id", 1)
+        .build_update_statement(DatabaseType::Postgres)
+        .unwrap();
+    assert!(
+        sql.starts_with(
+            r#"UPDATE "billing"."batch_sql_invoices" SET "total" = ("batch_sql_invoices"."total" * $1) WHERE "#
+        ),
+        "{sql}"
+    );
+}
+
 #[test]
 fn batch_updates_name_the_models_schema() {
     let (sql, _) = BatchUpdateBuilder::<BatchSqlInvoice>::new()

@@ -278,6 +278,18 @@ async fn main() -> tideorm::Result<()> {
         "forbid_raw_sql",
     );
     refused(
+        "where_raw() in a CASE of set_from()",
+        Post::update_all()
+            .set_from(
+                "title",
+                Expression::when(|post| post.where_raw("1 = 1"), "title"),
+            )
+            .where_eq(Post::ID, 1)
+            .execute()
+            .await,
+        "forbid_raw_sql",
+    );
+    refused(
         "Database::execute()",
         Database::execute("UPDATE posts SET title = title WHERE id = 0").await,
         "forbid_raw_sql",

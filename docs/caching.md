@@ -72,6 +72,7 @@ A query asking for the cache reads the database instead, and stores nothing, whe
 Every write TideORM makes drops the cached reads of the database it wrote to, not only of its table, since foreign-key actions and triggers can change any table there. That covers model writes, bulk updates and deletes, the entity manager's flushes and every [raw statement](raw-sql.md), reads included.
 
 - **Transactions.** A write inside a transaction drops the reads as it runs and again when the transaction commits, since other requests read, and may cache, the old rows until then. A commit that fails or is cancelled drops them again too, since it may have committed.
+- **Cancelled writes.** A write whose future is dropped, by a timeout or a client that went away, drops the reads at that moment, but the server may still finish it. A read that runs in between can cache the old rows until their TTL, so call `invalidate_model` a little later when that matters.
 - **Outside writes.** Writes TideORM does not make, from another process or another program, are seen only once the TTL runs out. To share invalidations between your own processes, see [Several Processes](#several-processes).
 
 Which pools count as one database:

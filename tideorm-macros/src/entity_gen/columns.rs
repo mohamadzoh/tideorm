@@ -35,6 +35,14 @@ pub(super) fn generate_sync_impl(ctx: &BuildContext) -> TokenStream2 {
     });
 
     let forbids_raw_sql = ctx.project_rules.forbids_raw_sql;
+    let read_only = ctx.read_only;
+    let read_only_sync = read_only.then(|| {
+        quote! {
+            fn __read_only() -> bool {
+                true
+            }
+        }
+    });
     // Read by the build, so editing the rules recompiles the model.
     let rules_file = ctx.project_rules.file.as_ref().map(|file| {
         quote!(
@@ -63,6 +71,7 @@ pub(super) fn generate_sync_impl(ctx: &BuildContext) -> TokenStream2 {
             fn sync_schema() -> ::tideorm::sync::ModelSchema {
                 Self::__get_sync_schema()
             }
+            #read_only_sync
         }
 
         ::tideorm::inventory::submit! {
@@ -74,7 +83,10 @@ pub(super) fn generate_sync_impl(ctx: &BuildContext) -> TokenStream2 {
                 schema_name: <#struct_name as ::tideorm::model::ModelMeta>::schema_name,
                 column_names: <#struct_name as ::tideorm::model::ModelMeta>::column_names,
                 encrypted_column: ::tideorm::model::__encrypted_column::<#struct_name>,
+                type_name: ::core::any::type_name::<#struct_name>,
+                strip_hidden: <#struct_name as ::tideorm::model::ModelMeta>::__strip_hidden_payload,
                 forbids_raw_sql: #forbids_raw_sql,
+                read_only: #read_only,
             }
         }
         #rules_file
@@ -109,12 +121,21 @@ pub(super) fn generate_columns_impl(ctx: &BuildContext) -> TokenStream2 {
         }
     });
 
+    let struct_doc = format!(
+        "The columns of `{}`, typed: one field per column, of its field's name.",
+        ctx.struct_name_str
+    );
+
     quote! {
+        #[doc = #struct_doc]
         // Its fields are the model's, which may be `camelCase`.
         #[allow(non_camel_case_types, non_snake_case)]
         #[derive(Clone)]
         pub struct #columns_struct_name {
-            #(pub #field_idents: ::tideorm::columns::Column<#field_types>),*
+            #(
+                #[doc = concat!("The `", #column_names, "` column.")]
+                pub #field_idents: ::tideorm::columns::Column<#field_types>
+            ),*
         }
 
         impl #struct_name {
@@ -125,6 +146,7 @@ pub(super) fn generate_columns_impl(ctx: &BuildContext) -> TokenStream2 {
             )*
             #(#relation_constants)*
 
+            /// The model's columns, typed, for filters checked as they compile.
             #[allow(non_upper_case_globals)]
             pub const columns: #columns_struct_name = #columns_struct_name {
                 #(#field_idents: Self::#constant_idents),*

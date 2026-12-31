@@ -87,7 +87,7 @@ async fn lifecycle(post: Post) -> tideorm::Result<()> {
 | Method | Does |
 |---|---|
 | `soft_delete()` | `delete()`, then returns the row as stored. The delete callbacks run, so a `before_delete` that refuses stops it |
-| `restore()` | clears `deleted_at` and calls `update()`, with its validation and callbacks |
+| `restore()` | clears `deleted_at` and calls `update()`, with its validation and callbacks. The cleared stamp is always written; another column only when this copy changed it, as [`update()`](crud.md#dirty-tracking) writes them |
 | `force_delete()` | removes the row, running the delete callbacks; returns the rows deleted |
 | `deleted_at()`, `set_deleted_at(..)`, `is_deleted()` | read or set the stamp in memory |
 

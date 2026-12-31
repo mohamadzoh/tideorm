@@ -2,4 +2,4 @@ error[E0080]: evaluation panicked: relation 'latest_post' orders by an unknown c
   --> tests/ui/invalid_relation_order_column.rs:17:5
    |
 17 |     latest_post: HasOne<Post>,
-   |     ^^^^^^^^^^^ evaluation of `__tideorm_internal_user::_` failed here
+   |     ^^^^^^^^^^^ evaluation of `_` failed here

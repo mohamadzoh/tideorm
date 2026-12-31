@@ -88,7 +88,15 @@ impl<M: Model> BatchUpdateBuilder<M> {
     /// renders its filter through their `mutation_where_bound` as well.
     pub(crate) fn ensure_explicit_filters(&self, operation: &str) -> Result<()> {
         self.ensure_base_is_updatable()?;
-        let query = self.build_where_query();
+        let mut query = self.build_where_query();
+        query.clauses.assigned = self
+            .updates
+            .values()
+            .filter_map(|value| match value {
+                UpdateValue::Expression(expression) => Some(expression.clone()),
+                _ => None,
+            })
+            .collect();
         query.view().ensure_query_is_executable()?;
         if self
             .updates
@@ -184,6 +192,7 @@ impl<M: Model> BatchUpdateBuilder<M> {
         let db_type = db.execution_backend();
 
         let (sql, params) = self.build_update_statement(db_type)?;
+        db.ensure_zones_known(&sql).await?;
 
         QueryBuilder::<M>::invalidating_model_state(
             &db,

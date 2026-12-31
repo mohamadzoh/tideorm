@@ -36,6 +36,7 @@ macro_rules! condition_example {
     (@args Like) => { "User::NAME, \"A%\"" };
     (@args NotLike) => { "User::NAME, \"A%\"" };
     (@args Contains) => { "User::NAME, \"A%\"" };
+    (@args IContains) => { "User::NAME, \"ad\"" };
     (@args StartsWith) => { "User::NAME, \"A%\"" };
     (@args EndsWith) => { "User::NAME, \"A%\"" };
     (@args In) => { "User::ID, [1, 2]" };
@@ -133,6 +134,10 @@ macro_rules! condition_methods {
                 "Match rows where `column` contains `value` literally; its `%` and `_` are escaped, so it is safe for user input."
                 (value: &str)
                 => Contains, $crate::query::ConditionValue::text(value);
+            [where_icontains, or_where_icontains, and_where_icontains]
+                "Match rows where `column` contains `value` literally, ignoring case; its `%` and `_` are escaped. SQLite folds ASCII letters only; on a server the column's collation decides beyond that."
+                (value: &str)
+                => IContains, $crate::query::ConditionValue::text(value);
             [where_starts_with, or_where_starts_with, and_where_starts_with]
                 "Match rows where `column` starts with `value` literally; its `%` and `_` are escaped."
                 (value: &str)
@@ -489,8 +494,10 @@ pub use or_group::OrGroup;
 impl OrGroup {
     /// Add every condition of the group, its nested groups' included, to
     /// `conditions`.
-    fn collect_conditions<'a>(&'a self, conditions: &mut Vec<&'a WhereCondition>) {
-        conditions.extend(&self.conditions);
+    pub(crate) fn collect_conditions<'a>(&'a self, conditions: &mut Vec<&'a WhereCondition>) {
+        for condition in &self.conditions {
+            condition.collect(conditions);
+        }
         for nested in &self.nested_groups {
             nested.collect_conditions(conditions);
         }
@@ -510,13 +517,31 @@ pub struct WhereCondition {
     pub value: ConditionValue,
 }
 
+impl WhereCondition {
+    /// Add this condition to `conditions`, then those of the `CASE`
+    /// expressions it compares.
+    fn collect<'a>(&'a self, conditions: &mut Vec<&'a WhereCondition>) {
+        conditions.push(self);
+        if let ConditionValue::Expression(comparison) = &self.value {
+            comparison.left.collect_conditions(conditions);
+            comparison.right.collect_conditions(conditions);
+        }
+    }
+}
+
 impl<'a> QueryView<'a> {
     /// Every condition of the query: its own, then each OR group's, nested
-    /// ones included.
+    /// ones included, and those of the expressions it holds.
     pub(crate) fn all_conditions(&self) -> Vec<&'a WhereCondition> {
-        let mut conditions: Vec<&WhereCondition> = self.clauses.conditions.iter().collect();
+        let mut conditions = Vec::new();
+        for condition in &self.clauses.conditions {
+            condition.collect(&mut conditions);
+        }
         for group in &self.clauses.or_groups {
             group.collect_conditions(&mut conditions);
+        }
+        for (expression, _) in self.held_expressions() {
+            expression.collect_conditions(&mut conditions);
         }
         conditions
     }

@@ -27,7 +27,7 @@ impl<'a> QueryView<'a> {
         db_type: DatabaseType,
         column: &str,
     ) -> String {
-        let qualify_own = !self.clauses.joins.is_empty() || db_type == DatabaseType::SQLite;
+        let qualify_own = self.qualifies_own() || db_type == DatabaseType::SQLite;
         self.column_sql_for_db(db_type, column, qualify_own)
     }
 
@@ -66,13 +66,18 @@ impl<'a> QueryView<'a> {
         column: &str,
         leading: bool,
         trailing: bool,
+        ignore_case: bool,
         value: &Value,
     ) -> SimpleExpr {
         let column_sql = self.format_column_for_db(db_type, column);
-        db_type
-            .dialect()
-            .literal_match(&column_sql, &pattern_text(value), leading, trailing)
-            .map_or_else(Expr::Invalid, Into::into)
+        let dialect = db_type.dialect();
+        let text = pattern_text(value);
+        let test = if ignore_case {
+            dialect.literal_match_ignoring_case(&column_sql, &text, leading, trailing)
+        } else {
+            dialect.literal_match(&column_sql, &text, leading, trailing)
+        };
+        test.map_or_else(Expr::Invalid, Into::into)
     }
 
     pub(in crate::query::sql) fn build_list_expression(

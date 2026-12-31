@@ -13,6 +13,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 
 use super::{Value, json_to_db_value};
+use crate::config::DatabaseType;
 use crate::model::Model;
 use crate::orm::sql_builder::ArrayType;
 use crate::orm::{ColumnTrait, ColumnType};
@@ -295,6 +296,24 @@ pub(crate) fn column_value(value: &Value, column_type: Option<&ColumnType>) -> V
     }
 }
 
+/// `json`, a key read back from text a client sent, as a value of
+/// `column_type`; `None` when it is not one.
+pub(crate) fn key_from_json(
+    json: &serde_json::Value,
+    column_type: Option<&ColumnType>,
+) -> Option<Value> {
+    let value = json_to_column_value(json, column_type);
+    let is_key = match column_type {
+        // A `u64` past `i64::MAX` binds as a decimal.
+        Some(column_type) => {
+            holds(column_type, &value)
+                || (is_integer(column_type) && matches!(value, Value::Decimal(_)))
+        }
+        None => json.is_number() || json.is_string(),
+    };
+    (is_key && !json.is_null()).then_some(value)
+}
+
 /// Bind `value` as an element of the array column `column` holds: a JSON
 /// document for an array of JSON, and otherwise a value of the element type.
 pub(crate) fn array_element(value: &Value, column: Option<&ColumnType>) -> Value {
@@ -383,6 +402,50 @@ pub(crate) fn integer_as(value: Value, field: &ArrayType) -> Value {
         _ => None,
     };
     converted.unwrap_or(value)
+}
+
+/// A number as `db_type` computes with it beside something other than a
+/// column: SQLite has no decimal type, so a decimal is the integer or float
+/// it spells there.
+pub(crate) fn backend_number(value: &Value, db_type: DatabaseType) -> Value {
+    use rust_decimal::prelude::ToPrimitive;
+    match (db_type, value) {
+        (DatabaseType::SQLite, Value::Decimal(Some(decimal))) => decimal
+            .to_i64()
+            .filter(|_| decimal.fract().is_zero())
+            .map(Value::from)
+            .or_else(|| decimal.to_f64().map(Value::from))
+            .unwrap_or_else(|| value.clone()),
+        _ => value.clone(),
+    }
+}
+
+/// Whether a column of `column_type` holds numbers.
+pub(crate) fn is_numeric(column_type: &ColumnType) -> bool {
+    is_integer(column_type)
+        || matches!(
+            column_type,
+            ColumnType::Float | ColumnType::Double | ColumnType::Decimal(_) | ColumnType::Money(_)
+        )
+}
+
+/// Whether `value` is a non-NULL number.
+pub(crate) fn is_number(value: &Value) -> bool {
+    is_integer_value(value)
+        || matches!(
+            value,
+            Value::Float(Some(_)) | Value::Double(Some(_)) | Value::Decimal(Some(_))
+        )
+}
+
+/// Whether [`column_value`] reads `value` as one a column of `column_type`
+/// compares with: any number beside a numeric column, otherwise a value of the
+/// column's type, or NULL.
+pub(crate) fn value_fits(value: &Value, column_type: &ColumnType) -> bool {
+    let value = column_value(value, Some(column_type));
+    crate::query::is_sql_null(&value)
+        || holds(column_type, &value)
+        || (is_numeric(column_type) && is_number(&value))
 }
 
 /// `value` as a JSON document: a JSON value as itself, SQL NULL as `null`,

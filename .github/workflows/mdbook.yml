@@ -50,6 +50,14 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Build with mdBook
         run: mdbook build
+      # Every page as plain Markdown beside its HTML (/queries.md), which
+      # docs/llms.txt links and the pages link to each other.
+      - name: Publish the Markdown pages
+        run: |
+          cp docs/*.md site/
+          rm site/SUMMARY.md
+      - name: Describe each page
+        run: python3 .github/scripts/page_descriptions.py docs site
       # The cheat sheet and every page, in the book's order, as one Markdown
       # file that tools can read in a single fetch (docs/llms.txt links it).
       - name: Write llms-full.txt

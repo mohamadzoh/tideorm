@@ -129,7 +129,7 @@ Each seed runs after the seeds it depends on. Among the seeds whose dependencies
 
 ## The Ledger
 
-Seeds that ran are recorded in the `_seeds` table, which TideORM creates when it first needs it and no migration owns. A rollback undoes the seed the ledger recorded last. When that seed is no longer registered (renamed or removed since it ran), the rollback fails rather than skip it, and the error says to register it again or delete its `_seeds` row.
+Seeds that ran are recorded in the `_seeds` table, which TideORM creates when it first needs it and no migration owns. A rollback undoes the seed the ledger recorded last. When a seed it would undo is no longer registered (renamed or removed since it ran), the rollback fails before it reverts anything rather than skip it, and the error says to register it again or delete its `_seeds` row. Seed names must be unique: `run`, `refresh` and `status` refuse a seeder holding two of one name.
 
 ## The Seed Lock
 

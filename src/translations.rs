@@ -1,6 +1,8 @@
 //! Translations System
 //!
 //! This module stores per-language field values in a JSON or JSONB column.
+//! For one column per field, type the field [`Translated`]; what follows is the
+//! one-payload-column form, [`HasTranslations`].
 //!
 //! The data shape is:
 //! `{field_name: {lang_code: value, ...}, ...}`
@@ -24,9 +26,11 @@ use std::collections::HashMap;
 
 mod errors;
 mod input;
+mod translated;
 
 pub use errors::TranslationError;
 pub use input::{ApplyTranslations, TranslationInput};
+pub use translated::Translated;
 
 /// Translation data container
 ///
@@ -433,10 +437,13 @@ pub trait HasTranslations {
 
         json.remove(Self::serialized_key("translations"));
 
-        Ok(serde_json::Value::Object(json))
+        let mut json = serde_json::Value::Object(json);
+        crate::sync::strip_hidden_of(std::any::type_name::<Self>(), &mut json);
+        Ok(json)
     }
 
-    /// Serialize the model without removing the raw translations payload.
+    /// Serialize the model without removing the raw translations payload;
+    /// what `to_json` hides stays hidden.
     fn to_json_with_all_translations(&self) -> serde_json::Value
     where
         Self: Serialize,
@@ -453,7 +460,9 @@ pub trait HasTranslations {
     where
         Self: Serialize,
     {
-        serde_json::to_value(self)
+        let mut json = serde_json::to_value(self)?;
+        crate::sync::strip_hidden_of(std::any::type_name::<Self>(), &mut json);
+        Ok(json)
     }
 
     /// Validate that a field is translatable

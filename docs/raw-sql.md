@@ -133,6 +133,47 @@ let rows = reporting.query_raw_json("SELECT * FROM daily_totals").await?;
 
 A transaction opened on the handle's own pool still wins: inside `Database::transaction`, `db.exec_raw(..)` joins that transaction rather than running beside it. A transaction on another database does not take it: the statement runs on the handle's own database.
 
+## PostgreSQL LISTEN and NOTIFY
+
+With the `postgres` feature, the driver's listener receives notifications. It is the driver's own type, `tideorm::orm::driver::postgres::PgListener`, so it returns the driver's errors and holds a connection of its own, outside TideORM's pool.
+
+```rust,ignore
+use tideorm::orm::driver::postgres::PgListener;
+
+async fn watch_orders(url: &str) -> tideorm::orm::driver::Result<()> {
+    let mut listener = PgListener::connect(url).await?;
+    listener.listen("orders").await?;
+    loop {
+        match listener.try_recv().await? {
+            Some(notification) => {
+                println!("{}: {}", notification.channel(), notification.payload());
+            }
+            // The connection was lost and has been made again: whatever was
+            // sent in between is gone, so read the table to catch up.
+            None => {}
+        }
+    }
+}
+```
+
+`listen` quotes the channel name, so it is case-sensitive (`listen_all` takes several). On a lost connection the listener reconnects and subscribes to its channels again. `try_recv` then returns `Ok(None)`; `recv` waits on for the next notification without saying that anything was missed. Notifications are not stored, so those sent while nothing was listening never arrive.
+
+Send with `pg_notify`, which takes the channel and the payload as parameters (`NOTIFY` itself takes no parameters). Inside a transaction, PostgreSQL delivers the notification when the transaction commits, and drops it on a rollback:
+
+```rust,ignore
+require_db()?
+    .transaction(async |_| {
+        let order = Order::create(order).await?;
+        Database::execute_with_params(
+            "SELECT pg_notify($1, $2)",
+            vec!["orders".into(), order.id.to_string().into()],
+        )
+        .await?;
+        Ok(order)
+    })
+    .await?;
+```
+
 ## Raw Fragments in a Query
 
 The query builder takes raw SQL for the parts it cannot express, and checks each fragment before the query runs:
@@ -144,6 +185,7 @@ The query builder takes raw SQL for the parts it cannot express, and checks each
 | `having_raw(sql)`, `having_raw_with(sql, params)` | a `HAVING` condition |
 | `select_raw(sql)` | a projection |
 | `order_by_raw(sql, Order::Asc)` | an ordering expression |
+| `order_by_raw_with(sql, params, Order::Asc)` | an ordering expression with bound values |
 | `union_raw(sql)`, `union_all_raw(sql)`, `union_raw_with(sql, params)`, `union_all_raw_with(sql, params)` | a union operand |
 | `CTE::new(name, sql)`, `with_recursive_cte(..)` | a CTE body |
 

@@ -305,6 +305,9 @@ impl Validator {
     ) -> Option<String> {
         // A text rule checks a text value and passes any other.
         let text_fails = |fails: &dyn Fn(&str) -> bool| value.as_str_value().is_some_and(fails);
+        // A numeric rule also fails text that is no number; `None` has no text.
+        let numeric_fails =
+            |outside: bool| outside || text_fails(&|s| !s.parse::<f64>().is_ok_and(f64::is_finite));
         let fails = match rule {
             ValidationRule::Required => value.is_empty_value(),
             ValidationRule::Email => text_fails(&|s| !Self::is_valid_email(s)),
@@ -312,16 +315,16 @@ impl Validator {
             ValidationRule::MinLength(min) => text_fails(&|s| s.chars().count() < *min),
             ValidationRule::MaxLength(max) => text_fails(&|s| s.chars().count() > *max),
             ValidationRule::Length(len) => text_fails(&|s| s.chars().count() != *len),
-            ValidationRule::MinExact(min) => outside_exact(value, min, true),
-            ValidationRule::MaxExact(max) => outside_exact(value, max, false),
+            ValidationRule::MinExact(min) => numeric_fails(outside_exact(value, min, true)),
+            ValidationRule::MaxExact(max) => numeric_fails(outside_exact(value, max, false)),
             ValidationRule::RangeExact(min, max) => {
-                outside_exact(value, min, true) || outside_exact(value, max, false)
+                numeric_fails(outside_exact(value, min, true) || outside_exact(value, max, false))
             }
-            ValidationRule::Min(min) => below_bound(value, *min) == Some(true),
-            ValidationRule::Max(max) => above_bound(value, *max) == Some(true),
-            ValidationRule::Range(min, max) => {
-                below_bound(value, *min) == Some(true) || above_bound(value, *max) == Some(true)
-            }
+            ValidationRule::Min(min) => numeric_fails(below_bound(value, *min) == Some(true)),
+            ValidationRule::Max(max) => numeric_fails(above_bound(value, *max) == Some(true)),
+            ValidationRule::Range(min, max) => numeric_fails(
+                below_bound(value, *min) == Some(true) || above_bound(value, *max) == Some(true),
+            ),
             ValidationRule::Regex(pattern) => {
                 // A pattern that does not compile fails for every value: letting
                 // it pass would accept everything the rule exists to reject.
@@ -352,7 +355,7 @@ impl Validator {
         static EMAIL_REGEX: OnceLock<regex::Regex> = OnceLock::new();
         EMAIL_REGEX
             .get_or_init(|| {
-                regex::Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+                regex::Regex::new(r"^[a-zA-Z0-9._%+'-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
                     .expect("the built-in email pattern is a valid regex")
             })
             .is_match(s)

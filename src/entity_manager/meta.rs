@@ -60,6 +60,26 @@ pub(crate) fn model_identity_key<M: Model>(model: &M) -> String {
     pk_to_entity_manager_key(&primary_key).unwrap_or_else(|_| M::primary_key_display(&primary_key))
 }
 
+/// The primary key of a row a relation held when it loaded or was last synced,
+/// which a save diffs what the relation holds against.
+#[derive(Debug, Clone)]
+pub(crate) struct LoadedKey {
+    /// As the identity map files the row.
+    pub(crate) identity: String,
+    /// A value per key column, to read the row by.
+    pub(crate) values: Vec<crate::internal::Value>,
+}
+
+impl LoadedKey {
+    /// `model`'s key; `None` for one not stored yet.
+    pub(crate) fn of<M: Model>(model: &M) -> Result<Option<Self>> {
+        Ok(model_entity_manager_key(model)?.map(|identity| Self {
+            identity,
+            values: M::primary_key_values(&model.primary_key()),
+        }))
+    }
+}
+
 #[doc(hidden)]
 pub fn model_entity_manager_key<T>(model: &T) -> Result<Option<String>>
 where

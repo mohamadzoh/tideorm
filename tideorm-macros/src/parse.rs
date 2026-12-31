@@ -94,6 +94,20 @@ impl RelationKind {
         }
     }
 
+    /// The keys the relation reads, its main one first. The derive refuses any
+    /// other that asks for a join the relation does not make.
+    pub(crate) fn keys(self) -> &'static [&'static str] {
+        match self {
+            Self::HasOne | Self::HasMany | Self::SelfRef | Self::SelfRefMany => {
+                &["foreign_key", "local_key"]
+            }
+            Self::BelongsTo => &["foreign_key", "owner_key"],
+            Self::HasManyThrough => &["foreign_key", "related_key", "local_key", "owner_key"],
+            Self::MorphOne | Self::MorphMany => &["morph_name", "local_key"],
+            Self::MorphTo => &["morph_name"],
+        }
+    }
+
     /// Whether the derive checks the relation's key columns at compile time
     /// (`entity_gen/relations.rs::build_relation_checks`); the polymorphic and
     /// self-referencing kinds are not checked.
@@ -430,7 +444,7 @@ fn type_arguments(segment: &PathSegment) -> impl Iterator<Item = &Type> {
 }
 
 /// The name of the last path segment of `ty`.
-fn terminal_ident(ty: &Type) -> Option<String> {
+pub(crate) fn terminal_ident(ty: &Type) -> Option<String> {
     path_segment(ty).map(|segment| segment.ident.to_string())
 }
 
@@ -497,6 +511,8 @@ pub(crate) struct ModelInput {
     pub(crate) schema: Option<String>,
     #[darling(default)]
     pub(crate) soft_delete: bool,
+    #[darling(default)]
+    pub(crate) read_only: bool,
     #[darling(default)]
     pub(crate) append_only: bool,
     #[darling(default)]

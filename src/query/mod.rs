@@ -23,18 +23,24 @@ mod clauses;
 mod date_filters;
 pub(crate) mod db_sql;
 mod embedded;
+mod expression;
 mod filters;
 mod or_clauses;
+mod outer;
 mod predicates;
 mod rules;
 mod sql;
 mod structure;
 mod view;
 
-pub use advanced::{Aggregate, AggregateCondition, HavingCondition};
+pub use crate::orm::sql_builder::DateUnit;
+pub use advanced::{
+    Aggregate, AggregateCondition, AggregateOperand, ComputedAggregate, HavingCondition,
+};
 pub(crate) use advanced::{HavingClause, page_offset};
 pub use embedded::Subquery;
 pub(crate) use embedded::{Correlation, Embedded, Operand};
+pub use expression::{CaseExpression, Expression, ExpressionComparison, IntoExpression};
 pub use filters::{
     ConditionValue, LogicalOp, Operator, OrBranchBuilder, OrGroup, Order, SortOrder, WhereCondition,
 };

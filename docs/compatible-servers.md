@@ -56,6 +56,9 @@ conflicts with another (SQLSTATE `40001`, "restart transaction"). That error's `
 `SerializationFailure` and `is_retryable()` is true: run the transaction again (see
 [Retrying a Transaction](errors.md#retrying-a-transaction)).
 
+**`lock_for_no_key_update()`.** CockroachDB accepts `FOR NO KEY UPDATE` and locks as for
+`FOR UPDATE`, so an insert that references a locked row waits for the lock.
+
 **Shared locks.** Under `SERIALIZABLE` CockroachDB takes no lock for `lock_for_share()` (unless
 its `enable_shared_locking_for_serializable` setting is on), so such a read waits for a row locked
 `FOR UPDATE` as a plain read does, and `nowait()` does not make it fail.
@@ -142,7 +145,8 @@ TiDB parses `SKIP LOCKED` but ignores it, returning rows other transactions hold
 `update_or_create()`, which read with a shared lock on MySQL, read with `FOR UPDATE` on TiDB.
 
 **Not available on TiDB:** `SERIALIZABLE` transactions (error 8048), `FULLTEXT` indexes and so
-full-text search, `JSON_TABLE` and so `array_remove` on a JSON array column, invisible columns,
+full-text search, `JSON_TABLE` and so `array_remove` on a JSON array column and a
+`where_array_contained_by` whose list holds an object or an array, invisible columns,
 `CONCAT` in an expression default, and stored procedures, functions, triggers and events (the
 schema export has none to write).
 

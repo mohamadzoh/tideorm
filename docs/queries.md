@@ -38,6 +38,7 @@ User::query().where_eq(User::columns.active, true) // checked at compile time
 | `where_not_between(col, min, max)` | `col` lies outside them; a NULL column never matches |
 | `where_like(col, pattern)`, `where_not_like` | `col` matches a `LIKE` pattern, used as written: `%` and `_` stay wildcards |
 | `where_contains(col, text)` | `col` contains `text` literally; its `%` and `_` are escaped |
+| `where_icontains(col, text)` | as `where_contains`, ignoring case |
 | `where_starts_with`, `where_ends_with` | `col` starts or ends with the text literally |
 | `where_null(col)`, `where_not_null(col)` | `col IS NULL`, `col IS NOT NULL` |
 | `where_date(col, date)`, `where_year(col, year)` | `col` falls on a calendar day or in a year (see [Dates](#dates)) |
@@ -89,7 +90,7 @@ User::query()
 
 ### Typed Conditions
 
-A typed column also builds a condition of its own, which `where_col` (and `or_where_col`, `and_where_col`) applies. The value must have the column's type, so a mismatch is a compile error. The conditions are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `like`, `not_like`, `contains`, `starts_with`, `ends_with`, `is_in`, `not_in`, `between`, `is_null` and `is_not_null`:
+A typed column also builds a condition of its own, which `where_col` (and `or_where_col`, `and_where_col`) applies. The value must have the column's type, so a mismatch is a compile error. The conditions are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `like`, `not_like`, `contains`, `icontains`, `starts_with`, `ends_with`, `is_in`, `not_in`, `between`, `is_null` and `is_not_null`:
 
 ```rust,ignore
 User::query().where_col(User::columns.age.gte(18))
@@ -109,7 +110,7 @@ Values are any type a model field can hold (`impl Into<DbValue>`): numbers, text
 - **NaN and infinity.** A filter value holding a NaN or infinite float fails the query, as does a `set()` or `having()` given one: no SQL comparison can take it. Check a float parsed from a request with `is_finite()`.
 - **Columns are identifiers.** The column argument is a column, `table.column`, or a typed column; anything else is rejected when the query runs. SQL expressions go through `where_raw()`, whose SQL you vouch for; never pass user input to it. When the expression needs a value, write `?` for it and pass the value to `where_raw_with()`, which binds it: `where_raw_with("LOWER(email) = LOWER(?)", [email.into()])`. The `?` works on every backend.
 - **Long lists.** A `where_in`/`where_not_in` list of more than 1,000 values that share a type is bound as one array on PostgreSQL (`= ANY($1)`), and a list of more than 1,000 strings as one JSON value on SQLite (`IN (SELECT value FROM json_each(?))`); anywhere else a list of more than 1,000 integers is written inline instead of bound. So a list of ids of any length works everywhere, and one of text on PostgreSQL and SQLite. Other long lists, such as text on MySQL and MariaDB or UUIDs and timestamps on SQLite and MySQL, are bound one parameter each, which caps them at the backend's limit: 32,766 on SQLite, 65,535 on PostgreSQL and MySQL.
-- **`LIKE` and case.** `where_contains`, `where_starts_with` and `where_ends_with` escape `%` and `_`, so they are safe for user input; `where_like` uses its pattern as written. Whether a match is case-sensitive is the backend's: PostgreSQL's is, MySQL's (with its default collations) and SQLite's (for ASCII) are not.
+- **`LIKE` and case.** `where_contains`, `where_starts_with` and `where_ends_with` escape `%` and `_`, so they are safe for user input; `where_like` uses its pattern as written. Whether a match is case-sensitive is the backend's: PostgreSQL's is, MySQL's (with its default collations) and SQLite's (for ASCII) are not. `where_icontains` (and `User::NAME.icontains(..)`) ignores case everywhere, escaping `%` and `_` the same way: `ILIKE` on PostgreSQL, which a trigram index serves; `LOWER(col) LIKE LOWER(?)` on MySQL and MariaDB, which an ordinary index does not serve; `lower()` on both sides on SQLite. SQLite folds ASCII letters only, so `"é"` does not find `"É"` there; on a server the column's collation decides beyond ASCII.
 - **Text equality follows the collation.** MySQL's default collation ignores case and accents, so there `where_eq("email", "ada@example.com")` finds `Ada@Example.com`, `"cafe"` finds `café`, and a unique index refuses both spellings; MariaDB's default collations also ignore trailing spaces, so `"a "` finds `"a"`. PostgreSQL and SQLite compare text exactly. Normalize the values you look up, such as lowercasing emails before saving, to get the same answer everywhere.
 
 ### Where Each Filter Family Works
@@ -170,6 +171,17 @@ Product::query()
 
 Any operator works there: `or_where_in`, `or_where_null`, `or_where_between`, `or_where_like` and the rest. Use `where_any` or `begin_or()` for a second, separate OR group.
 
+Related rows work too: `or_where_has` and `or_where_doesnt_have` take what [`where_has`](advanced-queries.md#filtering-by-related-rows) takes.
+
+```rust,ignore
+// WHERE (role = 'admin' OR has a published post)
+User::query()
+    .or_where_eq(User::columns.role, "admin")
+    .or_where_has::<Post>(Post::columns.user_id, User::columns.id, |posts| {
+        posts.where_eq(Post::columns.published, true)
+    })
+```
+
 ### OR Branches With `begin_or`
 
 `begin_or()` opens an OR group whose branches are ANDs: `or_where_*` starts a branch and `and_where_*` adds to the current one. `end_or()` closes the group and returns to the query. A group with no condition adds nothing.
@@ -197,7 +209,7 @@ Product::query()
     .end_or()
 ```
 
-Every operator has an `and_where_*` form there: `and_where_not`, `and_where_in`, `and_where_null`, `and_where_between`, `and_where_contains`, `and_where_column_gt`, `and_where_json_contains`, `and_where_raw_with` and so on.
+Every operator has an `and_where_*` form there: `and_where_not`, `and_where_in`, `and_where_null`, `and_where_between`, `and_where_contains`, `and_where_column_gt`, `and_where_json_contains`, `and_where_raw_with` and so on. A branch can test related rows with `or_where_has`, `and_where_has`, `or_where_doesnt_have` and `and_where_doesnt_have`. The group `where_any` and `where_all` hand their closure belongs to no model, so it has none of these: use `begin_or()`.
 
 To see the WHERE clause a chain builds, print the query's `debug()` (see [Inspecting a Query](#inspecting-a-query)).
 
@@ -248,17 +260,27 @@ let tasks = Task::query()
     .await?;
 ```
 
-`order_by_related_count::<R>(foreign_key, local_key, direction, constrain)` orders by how many related rows each row has, counted by a subquery per row; `constrain` narrows the rows counted. The count runs for every row the query matches before its `limit()`, so keep the outer query narrow and index the foreign key (PostgreSQL does not index one by itself). A `group_by()` query refuses it. See [Counting Related Rows](relations.md#counting-related-rows).
+`order_by_related_count::<R>(foreign_key, local_key, direction, constrain)` orders by how many related rows each row has, counted by a subquery per row; `constrain` narrows the rows counted. The count runs for every row the query matches before its `limit()`, so keep the outer query narrow and index the foreign key (PostgreSQL does not index one by itself). A `group_by()` query refuses it, and a `constrain` holding both `select()` and `distinct()`, whose distinct values it does not count. See [Counting Related Rows](relations.md#counting-related-rows).
 
-`order_by_raw(expression, direction)` orders by a trusted SQL expression, such as `COALESCE(nickname, name)`; it is checked for statement separators, comments and NUL characters, never escaped.
+`order_by`, `order_asc`, `order_desc` and `order_nulls_last` also take a value computed from the row, such as `User::NICKNAME.coalesce(User::NAME)` or a `CASE`: see [Computed Values](advanced-queries.md#computed-values).
 
-Where NULLs sort is the backend's: PostgreSQL puts them last in ascending order and first in descending order, MySQL and SQLite the other way round. Sort on `IS NULL` first to get one order everywhere:
+`order_by_raw(expression, direction)` orders by a trusted SQL expression, such as `LOWER(name)`; it is checked for statement separators, comments and NUL characters, never escaped. `order_by_raw_with(expression, params, direction)` binds a value to each `?` in it, so a value from a request can take part: `.order_by_raw_with("similarity(name, ?)", [term.into()], Order::Desc)`.
+
+Where NULLs sort is the backend's: PostgreSQL puts them last in ascending order and first in descending order, MySQL and SQLite the other way round. `order_nulls_last(col, direction)` puts them last on every backend, in either direction:
 
 ```rust,ignore
-User::query()
-    .order_by_raw("last_login_at IS NULL", Order::Asc) // NULLs last on every backend
-    .order_asc(User::columns.last_login_at)
+User::query().order_nulls_last(User::columns.last_login_at, Order::Desc)
 ```
+
+The column is named and checked as `order_by` takes it, a joined model's typed column included.
+
+`in_random_order()` shuffles the rows with the backend's own function (`RANDOM()`, or `RAND()` on MySQL and MariaDB). The database draws a number for every matching row and sorts them all, so use it on small sets, usually with `limit()`:
+
+```rust,ignore
+let featured = Post::query().in_random_order().limit(3).get().await?;
+```
+
+Each statement draws again, so `page()` and `paginate()` can repeat or skip rows from one page to the next, and `chunk()`, `stream()` and `cursor_paginate()` refuse it, as they refuse any order but the primary key's. With `cache()`, one draw is kept for the cache's lifetime. `distinct()` and `union()` refuse both of these orderings.
 
 ## Limit, Offset and Pages
 
@@ -307,7 +329,7 @@ let page = Post::query()
     .await?;
 ```
 
-The query follows the rules of `chunk()` below, and refuses `limit()`. A cursor is opaque but not secret: it names the key to continue from, the query's filters still apply, and one that does not decode fails with `Error::Validation` on the field `cursor`.
+The query follows the rules of `chunk()` below, and refuses `limit()`. A cursor is opaque but not secret: it names the key to continue from, the query's filters still apply, and one that does not decode, or whose key is not of the primary key's type, fails with `Error::Validation` on the field `cursor`.
 
 ## Processing Large Results in Chunks
 
@@ -397,7 +419,7 @@ A query reads the model's columns by name rather than `SELECT *`, so a column ad
 
 ### Finding or Creating a Row
 
-`first_or_create(model)` returns the first row the query matches, or creates `model` when it matches none. Each `where_eq` on one of the model's own columns is copied into `model` first, so the new row matches the query and the next call finds it. `update_or_create(model, f)` does the same and applies `f` to the row either way: to the found row, which is then updated (only the columns `f` changed are written), or to `model` before it is created. Both return a `FoundOrCreated<M>`, `Found(m)` or `Created(m)`, with `was_created()`, `model()` and `into_model()`.
+`first_or_create(model)` returns the first row the query matches, or creates `model` when it matches none. Each `where_eq` on one of the model's own columns is copied into `model` first, so the new row matches the query and the next call finds it. A `where_null`, or a `where_eq` with `None`, leaves that field NULL; a field that cannot hold NULL is an error. `update_or_create(model, f)` does the same and applies `f` to the row either way: to the found row, which is then updated (only the columns `f` changed are written), or to `model` before it is created. Both return a `FoundOrCreated<M>`, `Found(m)` or `Created(m)`, with `was_created()`, `model()` and `into_model()`.
 
 ```rust,ignore
 let tag = Tag::query()
@@ -412,7 +434,7 @@ let theme = Setting::query()
     .await?;
 ```
 
-The insert runs in a transaction of its own, a savepoint inside an enclosing one. When two callers miss the row at once and a unique index on the filtered columns refuses the second insert, the second call reads the row the first created and returns it as found, so the index is what makes the pair safe; without one, both may create a row. `create()` runs the model's validation and callbacks as usual. A query with a union, `group_by()` or `having()` is refused, since its rows are not the model's. So is any filter the created row is not given and might not match, which would leave each call creating another row: a filter other than `where_eq` on the model's own columns (`where_null`, `where_gt`, `where_has`, raw SQL), a join, an `or_where_*` group, `offset()`, `skip_locked()` or `only_trashed()`. The lookup is never served from the query cache. Inside a MySQL or MariaDB transaction, the row the other caller created is read with a shared lock (`FOR UPDATE` on TiDB, which has no shared lock), since a plain read would see the transaction's older snapshot. MariaDB 11.6+ reports the row changed, so run the call in a retried transaction there. A PostgreSQL `REPEATABLE READ` transaction cannot see the other row at all and returns the unique violation, which `transaction_retrying` does not retry (it may come from another unique key): retry such a transaction yourself when `is_unique_violation()`. A `SERIALIZABLE` one reports a serialization failure instead, which `transaction_retrying` retries.
+The insert runs in a transaction of its own, a savepoint inside an enclosing one. When two callers miss the row at once and a unique index on the filtered columns refuses the second insert, the second call reads the row the first created and returns it as found, so the index is what makes the pair safe; without one, both may create a row. A plain unique index lets any number of NULLs in, so for a NULL filter it does not help: use a partial unique index, or PostgreSQL's `NULLS NOT DISTINCT`. `create()` runs the model's validation and callbacks as usual. A query with a union, `group_by()` or `having()` is refused, since its rows are not the model's. So is any filter the created row is not given and might not match, which would leave each call creating another row: a filter other than `where_eq` or `where_null` on the model's own columns (`where_gt`, `where_has`, raw SQL), one on a `created_at` or `updated_at` that TideORM stamps itself, a join, an `or_where_*` group, `offset()`, `skip_locked()` or `only_trashed()`. The lookup is never served from the query cache. Inside a MySQL or MariaDB transaction, the row the other caller created is read with a shared lock (`FOR UPDATE` on TiDB, which has no shared lock), since a plain read would see the transaction's older snapshot. MariaDB 11.6+ reports the row changed, so run the call in a retried transaction there. A PostgreSQL `REPEATABLE READ` transaction cannot see the other row at all and returns the unique violation, which `transaction_retrying` does not retry (it may come from another unique key): retry such a transaction yourself when `is_unique_violation()`. A `SERIALIZABLE` one reports a serialization failure instead, which `transaction_retrying` retries.
 
 `update_or_create` reads the row and then updates it, two statements: two callers changing one row can both apply `f` to the value they read, so a counter one of them raised is lost. Move a counter with `increment()` instead, which adds in the database.
 

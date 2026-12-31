@@ -208,9 +208,9 @@ fn derive_into_model(model: &Ident, fields: &[EngineField]) -> TokenStream {
     )
 }
 
-/// The `ActiveModel` struct, declared with `vis`, and apart from it the impls
-/// converting between it and the model, which name the model and so go
-/// beside it.
+/// The `ActiveModel` struct, declared with `vis` for the hidden module below
+/// the model, and apart from it the impls converting between it and the model,
+/// which name the model and so go beside it.
 pub(crate) fn expand_active_model(
     vis: &TokenStream,
     model: &Ident,
@@ -226,7 +226,7 @@ pub(crate) fn expand_active_model(
                 if field.encrypted {
                     quote!(::core::option::Option<::std::string::String>)
                 } else {
-                    field.ty.to_token_stream()
+                    crate::type_paths::one_module_down(field.ty.to_token_stream())
                 }
             })
             .collect(),

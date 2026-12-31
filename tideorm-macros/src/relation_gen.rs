@@ -24,6 +24,9 @@ pub(crate) fn build_relation_wiring(ctx: &BuildContext) -> syn::Result<Vec<Token
 pub(crate) fn generate_with_relations_method(ctx: &BuildContext) -> TokenStream2 {
     let relation_wiring = &ctx.relation_wiring;
     quote! {
+        /// The model with each relation wrapper built from its own fields,
+        /// ready to `load()`: for a model written as a literal, since a loaded
+        /// one has them already.
         pub fn with_relations(mut self) -> Self {
             self.__wire_relations();
             self

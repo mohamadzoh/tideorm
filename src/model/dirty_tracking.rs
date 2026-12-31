@@ -103,12 +103,6 @@ impl SnapshotStore {
         Self::agreed(slots, task)
     }
 
-    /// The baseline of `row` that `task` itself recorded, the shared one
-    /// outside any task, and either only when every pool agrees on it.
-    fn own(&self, row: &RowKey, task: Option<Task>) -> Option<&SnapshotValues> {
-        Self::agreed(self.slots(row)?, task)
-    }
-
     /// `owner`'s baseline among `slots`, when it is the same in every pool.
     fn agreed(slots: &Slots, owner: Option<Task>) -> Option<&SnapshotValues> {
         let mut baselines = slots
@@ -360,16 +354,25 @@ pub(crate) fn remember_models_from<M: Model>(models: &[M], origin: Origin) {
 /// replaced come back, unless the slot's baseline of the row changed again
 /// in the meantime.
 fn set_baselines(baselines: Vec<(RowKey, Option<SnapshotValues>)>, origin: Origin) {
+    let own = current_task().map(|task| (origin, Some(task)));
+    set_slots(baselines, own.into_iter().chain([(origin, None)]));
+}
+
+/// Set each of `slots`' baseline of each row, or drop it for `None`, with a
+/// step that undoes it if the transaction rolls back.
+fn set_slots(
+    baselines: Vec<(RowKey, Option<SnapshotValues>)>,
+    slots: impl Iterator<Item = Slot> + Clone,
+) {
     if baselines.is_empty() {
         return;
     }
-    let own = current_task().map(|task| (origin, Some(task)));
     // Outside a transaction nothing rolls back, so no undo step is kept.
     let in_transaction = crate::cache::in_transaction();
     let mut store = snapshot_store().write();
     let mut undo = Vec::new();
     for (row, values) in baselines {
-        for slot in own.into_iter().chain([(origin, None)]) {
+        for slot in slots.clone() {
             let (previous, standing) = store.replace(row.clone(), slot, values.clone());
             if in_transaction {
                 undo.push((row.clone(), slot, standing, previous));
@@ -398,6 +401,30 @@ pub(crate) fn forget_model_from<M: Model>(model: &M, origin: Origin) {
     if let Some(row) = row_key_for_model(model) {
         set_baselines(vec![(row, None)], origin);
     }
+}
+
+/// Make `model`'s next `update()` write its soft-delete stamp even when the
+/// baseline already holds the same one: the row may have been deleted since
+/// this copy was read. Its other columns keep their baseline.
+pub(crate) fn forget_deleted_at<M: Model>(model: &M) {
+    let Some(position) = super::meta::field_position::<M>(M::deleted_at_column()) else {
+        return forget_model(model);
+    };
+    let Some(row) = row_key_for_model(model) else {
+        return;
+    };
+    let slot = (crate::database::scope_origin(), current_task());
+    let Some(baseline) = own_baseline(&row, slot) else {
+        return;
+    };
+    let stamp = model.field_value(M::field_names()[position]);
+    if stamp.as_ref() != baseline.get(position) {
+        return;
+    }
+    let mut values = baseline.to_vec();
+    // A stamp is never a `bool`, so this NULL differs from every one.
+    values[position] = Value::Bool(None);
+    set_slots(vec![(row, Some(values.into()))], std::iter::once(slot));
 }
 
 /// Forget every dirty-tracking baseline for one model type: the current
@@ -480,18 +507,25 @@ pub(crate) fn changed_fields<M: Model>(model: &M) -> Option<Vec<&'static str>> {
 }
 
 /// Whether `update()` writes each field, in `field_names()` order: those
-/// that differ from the baseline the current task read or wrote, or `None`,
-/// meaning every field, when it has none of its own. Another task's baseline
-/// may predate a change this task never saw, and a field skipped because of
-/// it would lose its write.
+/// that differ from the baseline the current task read from, or wrote to, the
+/// database the update runs on, or `None`, meaning every field, when it has
+/// none of its own there. Another task's baseline may predate a change this
+/// task never saw, and another database's is another row: a field skipped
+/// because of either would lose its write.
 pub(crate) fn fields_to_update<M: Model>(model: &M) -> Option<Vec<bool>> {
     let row = row_key_for_model(model)?;
-    let snapshot = Arc::clone(snapshot_store().read().own(&row, current_task())?);
+    let snapshot = own_baseline(&row, (crate::database::scope_origin(), current_task()))?;
     Some(
         changes(model, &snapshot)
             .map(|(_, changed)| changed)
             .collect(),
     )
+}
+
+/// The baseline `slot`'s task recorded of `row` in its pool, none if it was
+/// forgotten.
+fn own_baseline(row: &RowKey, slot: Slot) -> Option<SnapshotValues> {
+    snapshot_store().read().entry(row, slot)?.values.clone()
 }
 
 /// Each field, and whether its value differs from `snapshot`'s.

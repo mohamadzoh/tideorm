@@ -37,6 +37,7 @@ impl<Related: Model, Pivot: Model> HasManyThrough<Related, Pivot> {
     /// instead. On a soft-delete pivot, a trashed row for the pair is restored
     /// rather than left to block the insert.
     pub async fn attach(&self, related_id: impl Into<Value>) -> Result<()> {
+        crate::model::__ensure_writable::<Pivot>("attach")?;
         let pk = linkable_key(
             self.parent_key("HasManyThrough::attach")?,
             "HasManyThrough::attach",
@@ -269,7 +270,10 @@ async fn pivot_keys<Pivot: Model>(
 ) -> Result<HashSet<ValueKey>> {
     let column = KeyColumn::of::<Pivot>(related_key);
     let keys: Vec<serde_json::Value> = query.pluck(related_key).await?;
-    Ok(keys.iter().map(|key| column.key(key)).collect())
+    Ok(keys
+        .into_iter()
+        .map(|key| column.key(&Value::from(key)))
+        .collect())
 }
 
 /// Insert the pivot rows linking `parent_pk` with each of `related_ids`

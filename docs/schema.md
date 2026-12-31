@@ -69,6 +69,8 @@ Sync also creates the indexes a model declares with `#[index]` and `#[unique_ind
 
 Sync creates **no foreign keys and no enum types**. Declare those in a [migration](migrations.md#foreign-keys).
 
+A [`read_only`](models.md#read-only-models) model is left out: sync never creates, alters or drops its table or view.
+
 ### Existing Tables
 
 On an existing table sync only adds:
@@ -89,6 +91,8 @@ A model's `#[tideorm(schema = "..")]` qualifies every statement sync issues:
 | MySQL, MariaDB | The `analytics` database |
 | SQLite | Nothing; it is ignored |
 
+On PostgreSQL a model that declares no schema is synced where its queries go: the table `search_path` finds, or, when there is none yet, a new one in the current schema (`current_schema()`, the first schema of `search_path` that exists). Sync fails when no schema of the path exists.
+
 Two models of one table (in one schema) share it: the second one adds the columns and indexes the first lacks, and a column both declare keeps the first model's definition.
 
 ### Force Sync
@@ -106,7 +110,9 @@ TideConfig::init()
 ```
 
 - It drops every table before creating any, each one before the registered tables its foreign keys reference. The recreated tables have no foreign keys.
-- On PostgreSQL the drop is `CASCADE`, which drops the keys other tables hold on a table (not those tables), so a reference cycle or an unregistered table referencing a registered one is left to it. MySQL, MariaDB and SQLite (while the referencing table has rows) refuse to drop a referenced table, and report it.
+- On PostgreSQL the drop is `CASCADE`, which drops the keys other tables hold on a table (not those tables), so a reference cycle or an unregistered table referencing a registered one is left to it. **It also drops the views and materialized views that read a table.** Sync logs a warning naming each, and does not create them again.
+- MySQL and MariaDB refuse to drop a referenced table, and report it.
+- SQLite drops with foreign keys off, so an unregistered table referencing a registered one keeps its rows; they point at nothing until you insert the rows they name. A private in-memory database (`cache=private`) needs `max_connections(1)` for this.
 - Seeds run after sync, so `force_sync` does not drop what [seeding](seeding.md) wrote at startup.
 
 `force_sync` is for throwaway development and test databases only. In a process whose `TIDEORM_ENV` is `production` (in any case), it fails with `Error::Configuration` before dropping anything, unless `TIDEORM_ALLOW_FORCE_SYNC` is `1` or `true`. Set that variable only for a database you mean to empty, such as a staging one.
@@ -183,6 +189,26 @@ fn audit_log_ddl() -> String {
 - `TableSchemaBuilder` takes `schema(name)` for a qualified table, and `index` or `indexes` for `IndexDefinition`s.
 - The output starts with a comment naming the backend and the time it was generated, and writes `IF NOT EXISTS` on each statement (MySQL has none for an index).
 
+## Checking the Schema at Startup
+
+Where the schema comes from migrations rather than sync, `check_schema()` fails at startup, not at the first query, when the database lacks a table or column a model reads. It changes nothing.
+
+```rust,ignore
+TideConfig::init().database(&url).connect().await?;
+tideorm::require_db()?.check_schema().await?;
+```
+
+```text
+Configuration error: the database lacks what the models read: table "invoices" (Invoice); column "users"."nickname" (User)
+```
+
+| Call | Checks |
+|---|---|
+| `db.check_schema()` | Every `#[tideorm::model]` linked into the program |
+| `db.check_schema_for::<(User, Post)>()` | The models named, as `TideConfig::models()` takes them |
+
+Every missing table and column is listed at once. Views count, so `read_only` models are checked too. A `#[tideorm(skip)]` field is not a column. Only names are compared: **not types, nullability, keys or indexes**. PostgreSQL compares column names by case, the other backends ignore it, and a model without a `schema` is looked for where its queries go.
+
 ## Schema Export
 
 `schema_file(path)` makes `connect()` write the connected database's schema to `path` as SQL. The file is a readable dump of the schema, meant to be committed and reviewed in diffs:
@@ -244,7 +270,7 @@ CockroachDB's file is what its own `SHOW CREATE ALL` statements write, because i
 
 ### SQLite
 
-SQLite keeps the statement that created each table, view, index and trigger, so the file is those statements, with generated columns, collations, constraints and `AUTOINCREMENT` included. An FTS5 table's shadow tables are left out, since the FTS5 table recreates them.
+Views are written in the order they were created, so a view reading one that was dropped and created again after it has to be moved by hand. SQLite keeps the statement that created each table, view, index and trigger, so the file is those statements, with generated columns, collations, constraints and `AUTOINCREMENT` included. An FTS5 table's shadow tables are left out, since the FTS5 table recreates them.
 
 ### Compatible Servers
 
@@ -256,7 +282,7 @@ SQLite keeps the statement that created each table, view, index and trigger, so 
 
 ### What an Export Leaves Out
 
-An export holds schema, not row data, current sequence values, database accounts or replication subscriptions. The roles and definers it names must exist where you replay it, and the replaying connection needs permission to restore their ownership and grants.
+PostgreSQL comments (`COMMENT ON`) are not written. An export holds schema, not row data, current sequence values, database accounts or replication subscriptions. The roles and definers it names must exist where you replay it, and the replaying connection needs permission to restore their ownership and grants.
 
 ## Reading the Catalog
 

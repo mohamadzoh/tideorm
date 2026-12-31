@@ -34,8 +34,9 @@ use crate::tide_warn;
 ///     .await?;
 /// ```
 ///
-/// The settings are global, and both terminals overwrite the previous ones.
-/// [`reset`](TideConfig::reset) puts them back to defaults, which is how tests
+/// The settings are global, and both terminals overwrite the previous ones,
+/// except that an encryption key or token codec the new builder leaves unset
+/// stays as it was. [`reset`](TideConfig::reset) puts them back to defaults, which is how tests
 /// avoid leaking configuration into each other.
 #[derive(Default)]
 pub struct TideConfig {

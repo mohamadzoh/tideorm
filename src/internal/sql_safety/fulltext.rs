@@ -163,12 +163,18 @@ pub(crate) fn sanitize_postgres_tsquery_literals(input: &str, prefix: bool) -> S
 /// The furthest apart a PostgreSQL proximity search looks, in words.
 const POSTGRES_PROXIMITY_LIMIT: u32 = 64;
 
+/// The distances a PostgreSQL proximity search writes out over all its pairs:
+/// the full limit for 65 words, and less for each pair of a longer text, which
+/// a client may send.
+const POSTGRES_PROXIMITY_ALTERNATIVES: u32 = 4096;
+
 /// Each pair of neighbouring terms within `distance` words of each other,
 /// either way round.
 ///
 /// A tsquery's `<n>` means exactly `n` apart and in that order, so "within" is
-/// written out as every distance up to `distance`, both ways, capped at
-/// [`POSTGRES_PROXIMITY_LIMIT`] to keep the query small.
+/// written out as every distance up to `distance`, both ways, capped by
+/// [`POSTGRES_PROXIMITY_LIMIT`] and [`POSTGRES_PROXIMITY_ALTERNATIVES`] to keep
+/// the query small.
 pub(crate) fn sanitize_postgres_proximity_tsquery_literals(input: &str, distance: u32) -> String {
     let phrases: Vec<String> = postgres_tsquery_phrases(input, false, |_| " <-> ")
         .into_iter()
@@ -177,8 +183,13 @@ pub(crate) fn sanitize_postgres_proximity_tsquery_literals(input: &str, distance
     if phrases.len() < 2 {
         return phrases.concat();
     }
+    let pairs = u32::try_from(phrases.len() - 1).unwrap_or(u32::MAX);
+    let furthest = distance
+        .min(POSTGRES_PROXIMITY_LIMIT)
+        .min(POSTGRES_PROXIMITY_ALTERNATIVES / pairs)
+        .max(1);
     let within = |left: &str, right: &str| {
-        let alternatives: Vec<String> = (1..=distance.clamp(1, POSTGRES_PROXIMITY_LIMIT))
+        let alternatives: Vec<String> = (1..=furthest)
             .flat_map(|apart| {
                 [
                     format!("{left} <{apart}> {right}"),

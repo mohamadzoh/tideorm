@@ -6,6 +6,8 @@ use crate::fixtures::{global_memory_database, memory_database};
 use tideorm::model::{NestedSave, NestedSaveBuilder};
 use tideorm::prelude::*;
 
+#[path = "relations/outer_columns.rs"]
+mod outer_columns;
 #[path = "relations/shapes.rs"]
 mod shapes;
 
@@ -329,4 +331,137 @@ async fn nested_saves_take_typed_keys_and_any_list() {
     assert!(Book::find(12).await.unwrap().is_none());
     assert!(Book::find(11).await.unwrap().is_some());
     Database::reset_global();
+}
+
+/// A key serde writes under another name than its column stores.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    tideorm::orm::EnumIter,
+    tideorm::orm::DeriveActiveEnum,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[orm(rs_type = "String", db_type = "String(StringLen::None)")]
+enum Region {
+    #[default]
+    #[orm(string_value = "eu")]
+    Europe,
+    #[orm(string_value = "us")]
+    America,
+}
+
+#[tideorm::model(table = "rel_regions")]
+struct RegionInfo {
+    #[tideorm(primary_key)]
+    id: i64,
+    region: Region,
+    #[tideorm(has_many = "Office", foreign_key = "region", local_key = "region")]
+    offices: HasMany<Office>,
+}
+
+#[tideorm::model(table = "rel_offices")]
+struct Office {
+    #[tideorm(primary_key)]
+    id: i64,
+    region: Region,
+    #[tideorm(
+        belongs_to = "RegionInfo",
+        foreign_key = "region",
+        owner_key = "region"
+    )]
+    info: BelongsTo<RegionInfo>,
+}
+
+#[tokio::test]
+async fn an_enum_key_loads_eagerly_by_its_stored_value() {
+    let db = memory_database(
+        "CREATE TABLE rel_regions(id INTEGER PRIMARY KEY, region TEXT NOT NULL); \
+         CREATE TABLE rel_offices(id INTEGER PRIMARY KEY, region TEXT NOT NULL); \
+         INSERT INTO rel_regions VALUES(1,'eu'),(2,'us'); \
+         INSERT INTO rel_offices VALUES(1,'eu'),(2,'us'),(3,'eu')",
+    )
+    .await;
+
+    let regions = RegionInfo::query_with(&db)
+        .order_asc("id")
+        .with(RegionInfo::relations.offices)
+        .get()
+        .await
+        .unwrap();
+    let offices: Vec<Vec<i64>> = regions
+        .iter()
+        .map(|region| {
+            let offices = region.offices.get_cached().unwrap().iter();
+            offices.map(|office| office.id).collect()
+        })
+        .collect();
+    assert_eq!(offices, [vec![1, 3], vec![2]]);
+
+    let office = Office::query_with(&db)
+        .with(Office::relations.info)
+        .find_or_fail(2)
+        .await
+        .unwrap();
+    assert_eq!(office.info.get_cached().map(|region| region.id), Some(2));
+}
+
+#[tideorm::model(table = "rel_shelves")]
+struct Shelf {
+    #[tideorm(primary_key)]
+    id: i64,
+    code: String,
+    #[tideorm(
+        has_many = "Volume",
+        foreign_key = "shelf_code",
+        local_key = "code",
+        filter = "Volume::with_withdrawn"
+    )]
+    volumes: HasMany<Volume>,
+}
+
+#[tideorm::model(table = "rel_volumes", soft_delete)]
+struct Volume {
+    #[tideorm(primary_key)]
+    id: i64,
+    shelf_code: String,
+    deleted_at: Option<DateTime<Utc>>,
+}
+
+impl Volume {
+    fn with_withdrawn(query: QueryBuilder<Self>) -> QueryBuilder<Self> {
+        query.with_trashed()
+    }
+}
+
+/// The column's collation matches a trashed row's key that differs by case,
+/// and the relation's filter asks for trashed rows.
+#[tokio::test]
+async fn a_trashed_row_a_filter_reads_is_paired_under_the_collation() {
+    let db = memory_database(
+        "CREATE TABLE rel_shelves(id INTEGER PRIMARY KEY, code TEXT NOT NULL); \
+         CREATE TABLE rel_volumes(id INTEGER PRIMARY KEY, shelf_code TEXT COLLATE NOCASE, \
+         deleted_at TEXT); \
+         INSERT INTO rel_shelves VALUES(1,'A1'); \
+         INSERT INTO rel_volumes VALUES(1,'A1',NULL),(2,'a1','2026-01-01T00:00:00+00:00')",
+    )
+    .await;
+
+    let shelf = Shelf::query_with(&db)
+        .with(Shelf::relations.volumes)
+        .find_or_fail(1)
+        .await
+        .unwrap();
+    let mut volumes: Vec<i64> = shelf
+        .volumes
+        .get_cached()
+        .unwrap()
+        .iter()
+        .map(|volume| volume.id)
+        .collect();
+    volumes.sort_unstable();
+    assert_eq!(volumes, [1, 2]);
 }

@@ -233,33 +233,57 @@ impl<M: Model> BatchUpdateBuilder<M> {
     /// Keep SQLite arithmetic within the model's readable Float/Double/Decimal range.
     /// SQLite otherwise accepts infinity (or a value too wide for f32), which
     /// cannot round-trip through JSON and typed reads. The error aborts the
-    /// entire statement, including rows already updated; NULL stays NULL.
-    /// `kind` is the column's type.
-    fn sqlite_float_arithmetic(
+    /// entire statement, including rows already updated; NULL stays NULL, as
+    /// `expression` is where `nullable` is. `kind` is the column's type, and
+    /// any other is left alone.
+    fn sqlite_float_checked(
         kind: Option<&ColumnType>,
-        col: &str,
-        operator: &str,
-        operand: Value,
-    ) -> Option<BoundSql> {
+        nullable: BoundSql,
+        expression: BoundSql,
+    ) -> BoundSql {
         let maximum = match kind {
             Some(ColumnType::Float) => f64::from(f32::MAX),
             Some(ColumnType::Double) => f64::MAX,
             Some(ColumnType::Decimal(_) | ColumnType::Money(_)) => {
                 crate::internal::SQLITE_DECIMAL_MAX
             }
-            _ => return None,
+            _ => return expression,
         };
-        let mut expression = BoundSql::sql(format!("CASE WHEN {col} IS NULL OR ("));
-        expression
-            .push(applied(col, operator, operand.clone()))
+        let mut checked = BoundSql::sql("CASE WHEN ");
+        checked
+            .push(nullable)
+            .push(" IS NULL OR (")
+            .push(expression.clone())
             .push(format!(") BETWEEN -{maximum:e} AND {maximum:e} THEN "))
-            .push(applied(col, operator, operand))
+            .push(expression)
             .push(format!(" ELSE {SQLITE_ABORT} END"));
-        Some(if maximum == f64::from(f32::MAX) {
-            sqlite_f32_round(expression)
+        if maximum == f64::from(f32::MAX) {
+            sqlite_f32_round(checked)
         } else {
-            expression
-        })
+            checked
+        }
+    }
+
+    /// `expression`, NULL where `nullable` is, kept to what the model can read
+    /// back from `column`: on SQLite within its float range, as
+    /// [`sqlite_float_checked`](Self::sqlite_float_checked) keeps it, or an
+    /// integer within its integer range, which PostgreSQL checks too. `kind`
+    /// is the column's type.
+    pub(super) fn checked(
+        column: &str,
+        kind: Option<&ColumnType>,
+        db_type: DatabaseType,
+        nullable: BoundSql,
+        expression: BoundSql,
+    ) -> BoundSql {
+        match db_type {
+            DatabaseType::SQLite if kind.is_some_and(crate::internal::is_integer) => {
+                Self::sqlite_integer_checked(column, kind, expression)
+            }
+            DatabaseType::SQLite => Self::sqlite_float_checked(kind, nullable, expression),
+            DatabaseType::Postgres => Self::postgres_integer_checked(column, kind, expression),
+            _ => expression,
+        }
     }
 
     /// `col` multiplied, or with `divide` divided, by `factor`.
@@ -314,22 +338,16 @@ impl<M: Model> BatchUpdateBuilder<M> {
                 "SQLite cannot scale this integer column exactly with the requested factor",
             ));
         }
-        let factor = Value::Double(Some(factor));
-        if db_type == DatabaseType::SQLite
-            && let Some(expression) =
-                Self::sqlite_float_arithmetic(kind, col, operator, factor.clone())
-        {
-            return Ok(expression);
-        }
-        Ok(applied(col, operator, factor))
+        let scaled = applied(col, operator, Value::Double(Some(factor)));
+        Ok(match db_type {
+            DatabaseType::SQLite => Self::sqlite_float_checked(kind, BoundSql::sql(col), scaled),
+            _ => scaled,
+        })
     }
 
-    /// `col` plus or minus `by`, as `operator` says. On SQLite the result has
-    /// to stay readable by the model: within its float range, as
-    /// [`sqlite_float_arithmetic`](Self::sqlite_float_arithmetic) keeps it,
-    /// or an integer within its integer range, which PostgreSQL checks too.
-    /// `kind` is the column's type, and `by` is taken as [`step`](Self::step)
-    /// reads it.
+    /// `col` plus or minus `by`, as `operator` says, [`checked`](Self::checked)
+    /// to stay readable by the model. `kind` is the column's type, and `by` is
+    /// taken as [`step`](Self::step) reads it.
     pub(super) fn stepped(
         column: &str,
         kind: Option<&ColumnType>,
@@ -338,21 +356,9 @@ impl<M: Model> BatchUpdateBuilder<M> {
         operator: &str,
         by: &Value,
     ) -> Result<BoundSql> {
-        let operand = Self::step(kind, db_type, by)?;
-        if db_type == DatabaseType::SQLite
-            && let Some(expression) =
-                Self::sqlite_float_arithmetic(kind, col, operator, operand.clone())
-        {
-            return Ok(expression);
-        }
-        let expression = applied(col, operator, operand);
-        Ok(match db_type {
-            DatabaseType::SQLite if kind.is_some_and(crate::internal::is_integer) => {
-                Self::sqlite_integer_checked(column, kind, expression)
-            }
-            DatabaseType::Postgres => Self::postgres_integer_checked(column, kind, expression),
-            _ => expression,
-        })
+        let stepped = applied(col, operator, Self::step(kind, db_type, by)?);
+        let col = BoundSql::sql(col);
+        Ok(Self::checked(column, kind, db_type, col, stepped))
     }
 
     /// On PostgreSQL, which stores `i8`/`u8` in a SMALLINT, `u16` in an

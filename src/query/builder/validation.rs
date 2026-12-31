@@ -93,7 +93,7 @@ impl<'a> QueryView<'a> {
             }
             if super::bound_order_index(column).is_some() {
                 return Err(
-                    "in_order_of(), order_by_related_count() and a relation's latest/oldest order sort by an expression a distinct() query does not select; drop distinct() or order by a selected column"
+                    "order_by() of an expression, in_order_of(), order_by_related_count(), order_by_aggregate(), order_nulls_last(), order_by_raw_with(), in_random_order() and a relation's latest/oldest order sort by a value a distinct() query does not select; drop distinct() or order by a selected column"
                         .to_string(),
                 );
             }
@@ -151,11 +151,7 @@ impl<'a> QueryView<'a> {
                     condition.column
                 ));
             }
-            self.validate_model_column_reference(
-                "WHERE column",
-                &condition.column,
-                known_qualifiers,
-            )?;
+            self.validate_where_reference("WHERE column", &condition.column, known_qualifiers)?;
         }
 
         // The other column of a column comparison is rendered the same way.
@@ -166,10 +162,28 @@ impl<'a> QueryView<'a> {
                     other
                 ));
             }
-            self.validate_model_column_reference("WHERE column", other, known_qualifiers)?;
+            self.validate_where_reference("WHERE column", other, known_qualifiers)?;
         }
 
         Ok(())
+    }
+
+    /// A WHERE column, which inside `where_has` may also be an enclosing
+    /// query's: one of its model is checked against that model.
+    pub(super) fn validate_where_reference(
+        &self,
+        kind: &str,
+        value: &str,
+        known_qualifiers: Option<&BTreeSet<String>>,
+    ) -> std::result::Result<(), String> {
+        if let Some((table, _)) = self.simple_column_reference(value)
+            && !table.is_empty()
+            && !self.model.owns_table_reference(table)
+            && let Some(model) = self.outer_table(table).and_then(|outer| outer.model)
+        {
+            return QueryView { model, ..*self }.validate_model_column_reference(kind, value, None);
+        }
+        self.validate_model_column_reference(kind, value, known_qualifiers)
     }
 
     /// Refuse a raw template whose `?` placeholders and values do not pair up,
@@ -278,7 +292,7 @@ impl<'a> QueryView<'a> {
     ) -> Result<()> {
         if !self.clauses.unions.is_empty() {
             return Err(Error::query(
-                "in_order_of() and order_by_related_count() cannot order a union(), whose ORDER BY sorts its result rows by output name",
+                "order_by() of an expression, in_order_of(), order_by_related_count(), order_by_aggregate(), order_nulls_last(), order_by_raw_with() and in_random_order() cannot order a union(), whose ORDER BY sorts its result rows by output name",
             ));
         }
         match self.clauses.order_terms.get(index) {
@@ -299,7 +313,59 @@ impl<'a> QueryView<'a> {
                     "order_by_related_count() cannot order a group_by() query: its count is correlated with each row's key, which a group does not have",
                 ))
             }
-            Some(crate::query::advanced::OrderTerm::Count(_)) => Ok(()),
+            Some(crate::query::advanced::OrderTerm::Aggregate(aggregate)) => {
+                if self.clauses.group_by.is_empty() {
+                    return Err(Error::query(
+                        "order_by_aggregate() orders groups, and the query has no group_by(): name the columns whose values form each group",
+                    ));
+                }
+                // A computed input was checked with the query's other expressions.
+                let Some((column, operation)) = aggregate.compared_column() else {
+                    return Ok(());
+                };
+                self.ensure_encrypted_input_is_comparable(column, operation)?;
+                self.validate_order_or_group_value(
+                    "order_by_aggregate() column",
+                    column,
+                    false,
+                    qualifiers,
+                )
+                .map_err(Error::query)
+            }
+            // Its columns were checked with the query's other expressions.
+            Some(crate::query::advanced::OrderTerm::Expression(value)) => {
+                if !self.clauses.group_by.is_empty() && !self.clauses.group_by.contains(value) {
+                    self.ensure_reads_groups(
+                        value,
+                        "ORDER BY of an expression group_by() was not given",
+                    )?;
+                }
+                if value.is_constant() {
+                    return Err(Error::query(
+                        "ORDER BY was given a value that reads no column, which sorts nothing: name a column, or compute the value from one",
+                    ));
+                }
+                if self
+                    .expression_type(value)
+                    .as_ref()
+                    .is_some_and(crate::query::sql::rendering::is_document)
+                {
+                    return Err(Error::query(
+                        "ORDER BY of an expression cannot read a JSON or array column, which the databases do not order alike",
+                    ));
+                }
+                Ok(())
+            }
+            Some(crate::query::advanced::OrderTerm::Raw { sql, values }) => {
+                db_sql::validate_raw_sql_fragment("ORDER BY raw SQL", sql)
+                    .and_then(|()| Self::validate_template("ORDER BY raw SQL", sql, values))
+                    .map_err(Error::query)
+            }
+            Some(
+                crate::query::advanced::OrderTerm::Count(_)
+                | crate::query::advanced::OrderTerm::NullRank(_)
+                | crate::query::advanced::OrderTerm::Random,
+            ) => Ok(()),
             None => Err(Error::internal(format!(
                 "ORDER BY term {index} is missing from the query"
             ))),
@@ -309,11 +375,20 @@ impl<'a> QueryView<'a> {
     pub(super) fn validate_query_fragments(&self) -> Result<()> {
         self.ensure_operands_share_connection()?;
         let qualifiers = self.known_qualifiers();
+        // Only WHERE conditions may name an enclosing query's tables.
+        let mut condition_qualifiers = qualifiers.clone();
+        condition_qualifiers.extend(self.clauses.outer.iter().map(|o| o.qualifier.clone()));
         let qualifiers = Some(&qualifiers);
 
         for condition in self.all_conditions() {
-            self.validate_condition(condition, qualifiers)
+            self.validate_condition(condition, Some(&condition_qualifiers))
                 .map_err(Error::query)?;
+            if let ConditionValue::Column(other) = &condition.value {
+                self.ensure_encrypted_input_is_comparable(other, "a column comparison")?;
+            }
+            if let ConditionValue::Expression(comparison) = &condition.value {
+                self.check_expression_comparison(comparison, Some(&condition_qualifiers))?;
+            }
             // An encrypted `None` is stored as NULL, so only NULL tests mean anything.
             if !condition.column.is_empty()
                 && !matches!(
@@ -328,6 +403,11 @@ impl<'a> QueryView<'a> {
             }
         }
 
+        for (expression, operation) in self.held_expressions() {
+            self.check_expression(expression, operation, qualifiers)?;
+        }
+        self.check_groups()?;
+
         for (column, _) in &self.clauses.order_by {
             if let Some(index) = super::bound_order_index(column) {
                 self.validate_order_term(index, qualifiers)?;
@@ -340,7 +420,12 @@ impl<'a> QueryView<'a> {
                 .map_err(Error::query)?;
         }
 
-        for column in &self.clauses.group_by {
+        for column in self
+            .clauses
+            .group_by
+            .iter()
+            .filter_map(crate::query::Expression::lone_column)
+        {
             self.ensure_encrypted_input_is_comparable(column, "GROUP BY")?;
             self.validate_order_or_group_value("GROUP BY column", column, false, qualifiers)
                 .map_err(Error::query)?;

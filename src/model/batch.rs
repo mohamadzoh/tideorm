@@ -8,7 +8,7 @@
 use crate::columns::IntoColumnName;
 use crate::error::{Error, Result};
 use crate::internal::sql_safety::quote_ident;
-use crate::query::{OrGroup, QueryBuilder, WhereCondition};
+use crate::query::{Expression, IntoExpression, OrGroup, QueryBuilder, WhereCondition};
 
 use super::Model;
 
@@ -57,6 +57,7 @@ pub struct BatchUpdateBuilder<M: Model> {
 /// variant; [`set_value`](BatchUpdateBuilder::set_value) takes one built at
 /// run time.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum UpdateValue {
     /// Assign a literal value, bound as a parameter. A `None` of any type is
     /// SQL NULL; the JSON `null` document is NULL too, except in a JSON column.
@@ -67,6 +68,9 @@ pub enum UpdateValue {
     /// user-controlled input. Written by
     /// [`set_trusted_raw`](BatchUpdateBuilder::set_trusted_raw).
     UnsafeRaw(String),
+    /// Assign a value computed from the row's columns as they were before the
+    /// update. Written by [`set_from`](BatchUpdateBuilder::set_from).
+    Expression(Expression),
     /// Add to the column's current value (`col = col + n`): an integer, a
     /// float or a `Decimal`.
     Increment(crate::DbValue),

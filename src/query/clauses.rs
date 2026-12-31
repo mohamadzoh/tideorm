@@ -2,8 +2,9 @@
 //! snapshots and [`QueryBuilder::apply`](super::QueryBuilder::apply) merges
 //! back.
 
-use super::advanced::{HavingClause, OrderTerm};
+use super::advanced::{GroupValue, HavingClause, OrderTerm};
 use super::builder::{DISTINCT_SELECT_MARKER, bound_order_entry, bound_order_index};
+use super::outer::OuterTable;
 use super::structure::SubquerySelect;
 use super::{CTE, JoinClause, OrGroup, Order, UnionClause, WhereCondition, WindowFunction};
 use crate::orm::sql_builder::{LockBehavior, LockType};
@@ -53,8 +54,8 @@ pub(crate) struct Clauses {
     pub(crate) raw_select_expressions: Vec<String>,
     /// Scalar subquery projections, with their bound values. **Appended.**
     pub(crate) subquery_select_expressions: Vec<SubquerySelect>,
-    /// GROUP BY columns. **Appended.**
-    pub(crate) group_by: Vec<String>,
+    /// GROUP BY columns and computed values. **Appended.**
+    pub(crate) group_by: Vec<super::Expression>,
     /// HAVING conditions, AND-ed together. **Appended.**
     pub(crate) having_conditions: Vec<HavingClause>,
     /// Typed HAVING comparisons rechecked after all joins are known. **Appended.**
@@ -92,6 +93,16 @@ pub(crate) struct Clauses {
     /// Which project rules the query is held to. **Not merged**: a query
     /// keeps its own.
     pub(crate) rule_scope: crate::rules::RuleScope,
+    /// What an aggregate terminal selects, each under its alias, beside any
+    /// projection of the query's own. **Not merged**: only the query a
+    /// terminal runs holds any.
+    pub(crate) outputs: Vec<(String, GroupValue)>,
+    /// What an update's `set_from()` assigns, checked as the query's own
+    /// expressions are. **Not merged**: only an update's filter holds any.
+    pub(crate) assigned: Vec<super::Expression>,
+    /// The enclosing queries' tables a `where_has` closure's conditions may
+    /// name. **Not merged**: a query keeps its own.
+    pub(crate) outer: Vec<OuterTable>,
 }
 
 impl Clauses {
@@ -208,10 +219,23 @@ impl Clauses {
             self.only_trashed = false;
         }
 
-        if self.lock != Some(LockType::Update) {
-            self.lock = other.lock.or(self.lock);
+        if let Some(lock) = other.lock {
+            self.add_lock(lock);
         }
         self.lock_behavior = other.lock_behavior.or(self.lock_behavior);
+    }
+
+    /// Lock the rows with `lock` unless the query already takes a stronger one.
+    pub(crate) fn add_lock(&mut self, lock: LockType) {
+        let strength = |lock| match lock {
+            LockType::Update => 3,
+            LockType::NoKeyUpdate => 2,
+            LockType::Share => 1,
+            LockType::KeyShare => 0,
+        };
+        if self.lock.is_none_or(|own| strength(own) < strength(lock)) {
+            self.lock = Some(lock);
+        }
     }
 
     /// Append `other`'s OR groups, merging the group its `or_where_*` calls

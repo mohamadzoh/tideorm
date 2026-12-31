@@ -59,6 +59,7 @@ Details:
 
 - `range` is also written `range(min..=max)` or `range = "min..max"`; all three include `max`. The half-open `range(min..max)` is refused, since in Rust it would leave `max` out.
 - `min`, `max` and `range` take finite bounds only, reject `NaN`, and compare an `f32` at its own precision, so `min = 0.7` accepts `0.7_f32`. An integer is compared exactly, even past 2^53.
+- `min`, `max` and `range` fail text that is not a finite number, the empty string included.
 - `numeric` refuses `NaN`, `inf` and a value past `f64`.
 - `alpha` and `alphanumeric` accept Unicode letters and digits, not only ASCII.
 - A `regex` pattern that does not compile fails every value, with an error naming the pattern.

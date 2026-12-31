@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 mod column_refs;
+mod expressions;
 mod projection;
 mod validation;
 
@@ -402,7 +403,7 @@ impl<'a> QueryView<'a> {
         }
         if self.clauses.lock_behavior.is_some() && self.clauses.lock.is_none() {
             return Err(Error::query(
-                "skip_locked() and nowait() change a row lock: add lock_for_update() or lock_for_share()",
+                "skip_locked() and nowait() change a row lock: add lock_for_update(), lock_for_no_key_update() or lock_for_share()",
             ));
         }
 

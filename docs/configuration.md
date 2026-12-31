@@ -265,7 +265,7 @@ TideConfig::init()
     .await?;
 ```
 
-`TideConfig::reset()` clears the configuration only, `Database::reset_global()` the global connection, and `TokenConfig::reset()` only the tokenization settings. `apply()`, `connect()` and `connect_only()` overwrite the configuration applied before them; one that names no database type clears the stored type instead of keeping the old one. [Testing](testing.md) shows how to avoid global state in tests altogether.
+`TideConfig::reset()` clears the configuration only, `Database::reset_global()` the global connection, and `TokenConfig::reset()` only the tokenization settings. `apply()`, `connect()` and `connect_only()` overwrite the configuration applied before them; one that names no database type clears the stored type instead of keeping the old one. The encryption key and token codecs are the exception: one that sets none keeps those already configured. [Testing](testing.md) shows how to avoid global state in tests altogether.
 
 ## Environment Variables
 

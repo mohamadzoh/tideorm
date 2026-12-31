@@ -1,5 +1,5 @@
 use crate::columns::{IntoColumnNames, column_names};
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 use super::Model;
 
@@ -25,7 +25,7 @@ use super::Model;
 ///
 /// The fields are public because macro-generated model code constructs and
 /// reads this type; they are not part of the supported API.
-#[must_use = "an upsert builder does nothing until `insert` is awaited"]
+#[must_use = "an upsert builder does nothing until `insert` or `insert_if_absent` is awaited"]
 pub struct OnConflictBuilder<M: Model> {
     #[doc(hidden)]
     pub _marker: std::marker::PhantomData<M>,
@@ -80,7 +80,8 @@ impl<M: Model> OnConflictBuilder<M> {
     ///
     /// [`OnConflictBuilder::insert`] then returns the row already stored, or
     /// the new one when nothing collided, so the call reads "insert unless it
-    /// exists" and always yields the row.
+    /// exists" and always yields the row. To learn whether it was new, use
+    /// [`OnConflictBuilder::insert_if_absent`].
     pub fn do_nothing(mut self) -> Self {
         self.update_columns = Some(Vec::new());
         self
@@ -93,5 +94,39 @@ impl<M: Model> OnConflictBuilder<M> {
     /// carries the existing primary key when the insert turned into an update.
     pub async fn insert(self, model: M) -> Result<M> {
         M::__insert_with_conflict(model, self).await
+    }
+
+    /// Insert `model` unless a row with its conflict columns is already there,
+    /// and say which happened.
+    ///
+    /// `Some` holds the row as stored when it was inserted. `None` means the
+    /// row was already there; it is left untouched and not returned. A conflict
+    /// on another unique key is an error. The model is checked against its
+    /// validation rules first; no callbacks run, not even when it is inserted.
+    ///
+    /// [`OnConflictBuilder::do_nothing`] changes nothing here, and naming
+    /// columns to update is an error.
+    ///
+    /// ```no_run
+    /// # use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "tags")]
+    /// # struct Tag { #[tideorm(primary_key, auto_increment)] id: i64, slug: String }
+    /// # async fn example(tag: Tag) -> tideorm::Result<()> {
+    /// let new = Tag::on_conflict([Tag::columns.slug]).insert_if_absent(tag).await?;
+    /// if let Some(tag) = new {
+    ///     println!("created tag {}", tag.id);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn insert_if_absent(mut self, model: M) -> Result<Option<M>> {
+        let names_updates = self.update_columns.as_ref().is_some_and(|c| !c.is_empty());
+        if names_updates || self.exclude_columns.is_some() {
+            return Err(Error::query(
+                "insert_if_absent() updates nothing; drop update_columns() or update_all_except(), or use insert()",
+            ));
+        }
+        self.update_columns = Some(Vec::new());
+        M::__insert_if_absent(model, self).await
     }
 }

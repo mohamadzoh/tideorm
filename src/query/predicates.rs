@@ -35,11 +35,15 @@ impl<M: Model> QueryBuilder<M> {
     /// Push `subquery` as a condition on `column` (empty for a whole
     /// predicate).
     fn push_embedded(self, column: &str, subquery: Subquery) -> Self {
-        self.push_condition(WhereCondition {
+        self.push_condition(Self::embedded(column, subquery))
+    }
+
+    fn embedded(column: &str, subquery: Subquery) -> WhereCondition {
+        WhereCondition {
             column: column.to_string(),
             operator: Operator::Raw,
             value: ConditionValue::Subquery(subquery),
-        })
+        }
     }
 
     /// How a correlated `EXISTS` ties the related rows' `foreign_key` to this
@@ -274,6 +278,20 @@ impl<M: Model> QueryBuilder<M> {
     /// that could not run fails this one; so does one that joins, pages or
     /// unions, which a correlated `EXISTS` cannot keep.
     ///
+    /// A condition inside `constrain` may also name this query's row, by a
+    /// typed column or `table.column`: its own table, a table it joined before
+    /// this call, or one an enclosing `where_has` can name:
+    ///
+    /// ```ignore
+    /// // Chats holding a message newer than the last one read
+    /// Chat::query().where_has::<Message>(Message::columns.chat_id, Chat::columns.id, |messages| {
+    ///     messages.where_column_gt(Message::columns.created_at, Chat::columns.last_read_at)
+    /// });
+    /// ```
+    ///
+    /// Over a model related to itself, that table's name means the related
+    /// row, so the outer row of the same table cannot be named.
+    ///
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
@@ -322,8 +340,6 @@ impl<M: Model> QueryBuilder<M> {
         )
     }
 
-    /// Push `[NOT] EXISTS (SELECT 1 FROM R WHERE R.fk = M.lk AND <related>)`,
-    /// the correlated form of `related`'s own filters and scope.
     fn push_has_condition<R: Model>(
         mut self,
         method: &str,
@@ -332,13 +348,26 @@ impl<M: Model> QueryBuilder<M> {
         local_key: &str,
         related: QueryBuilder<R>,
     ) -> Self {
-        let Some(mut correlation) =
-            self.related_correlation(method, foreign_key, local_key, &related)
-        else {
-            return self;
-        };
+        match self.has_condition(method, negated, foreign_key, local_key, related) {
+            Some(condition) => self.push_condition(condition),
+            None => self,
+        }
+    }
+
+    /// `[NOT] EXISTS (SELECT 1 FROM R WHERE R.fk = M.lk AND <related>)`, the
+    /// correlated form of `related`'s own filters and scope; `None`, with the
+    /// query invalidated, when it has none.
+    pub(in crate::query) fn has_condition<R: Model>(
+        &mut self,
+        method: &str,
+        negated: bool,
+        foreign_key: &str,
+        local_key: &str,
+        related: QueryBuilder<R>,
+    ) -> Option<WhereCondition> {
+        let mut correlation = self.related_correlation(method, foreign_key, local_key, &related)?;
         correlation.negated = negated;
-        self.push_embedded("", Subquery::related(correlation, related))
+        Some(Self::embedded("", Subquery::related(correlation, related)))
     }
 
     /// How `related`'s rows tie to this query's row through `foreign_key`,
@@ -377,6 +406,24 @@ impl<M: Model> QueryBuilder<M> {
         Some(self.correlation(false, foreign_key, local_key))
     }
 
+    /// [`related_correlation`](Self::related_correlation) for a count of rows,
+    /// which would drop the related query's `select()` of `distinct()` values.
+    pub(in crate::query) fn counted_correlation<R: Model>(
+        &mut self,
+        method: &str,
+        foreign_key: &str,
+        local_key: &str,
+        related: &QueryBuilder<R>,
+    ) -> Option<Correlation> {
+        let view = related.view();
+        if view.is_distinct() && view.has_explicit_projection() {
+            self.invalidate_query(format!(
+                "{method}() counts the related rows its filters keep, not the distinct() values of a select()"
+            ));
+        }
+        self.related_correlation(method, foreign_key, local_key, related)
+    }
+
     /// The query `where_has` hands its closure. Over this query's own table
     /// it reads its rows under an alias one level deeper than this query's, so
     /// a qualified column or a nested correlation inside the closure names the
@@ -386,6 +433,8 @@ impl<M: Model> QueryBuilder<M> {
         if R::table_name() == M::table_name() {
             related.self_join_depth = self.self_join_depth + 1;
         }
+        let shadowed = related.view().own_table_ref();
+        related.clauses.outer = self.view().tables_in_scope(&shadowed);
         related
     }
 

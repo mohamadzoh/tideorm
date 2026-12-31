@@ -25,8 +25,9 @@ mod topology;
 
 pub use column_values::__column_type_of;
 pub(crate) use column_values::{
-    array_element, column_type_of, column_value, integer_value, is_integer, is_integer_value,
-    json_to_column_value, value_document,
+    array_element, backend_number, column_type_of, column_value, integer_value, is_integer,
+    is_integer_value, is_number, is_numeric, json_to_column_value, key_from_json, value_document,
+    value_fits,
 };
 pub(crate) use error_translation::{reclassify_error, translate_connection_error, translate_error};
 pub(crate) use json_loss::json_loss;
@@ -242,12 +243,7 @@ pub trait InternalModel:
     fn primary_key_condition(
         primary_key: &<Self as crate::model::ModelMeta>::PrimaryKey,
     ) -> Condition {
-        Self::primary_key_columns()
-            .iter()
-            .zip(Self::primary_key_values(primary_key))
-            .fold(Condition::all(), |condition, (column, value)| {
-                condition.add(column.eq(value))
-            })
+        key_condition::<Self>(Self::primary_key_values(primary_key))
     }
 
     /// This model with its relation wrappers built from its own fields, as a
@@ -449,18 +445,60 @@ pub async fn find_by_primary_key<M>(
 where
     M: crate::model::Model,
 {
+    find_by_key_condition::<M>(
+        connection,
+        M::primary_key_condition(id),
+        include_trashed,
+        || primary_key_error_context::<M>(id, format!("{what}({})", M::primary_key_display(id))),
+    )
+    .await
+}
+
+/// The row whose key columns hold `values`, a key read from a loaded model, as
+/// [`find_by_primary_key`] reads one.
+#[cfg(feature = "entity-manager")]
+pub(crate) async fn find_by_key_values<M>(
+    connection: &crate::database::ConnectionRef,
+    values: Vec<Value>,
+    include_trashed: bool,
+) -> Result<Option<M>>
+where
+    M: crate::model::Model,
+{
+    find_by_key_condition::<M>(
+        connection,
+        key_condition::<M>(values),
+        include_trashed,
+        || model_error_context::<M>("find by primary key"),
+    )
+    .await
+}
+
+/// The condition matching the row whose key columns hold `values`.
+fn key_condition<M: InternalModel>(values: Vec<Value>) -> Condition {
+    M::primary_key_columns()
+        .iter()
+        .zip(values)
+        .fold(Condition::all(), |condition, (column, value)| {
+            condition.add(column.eq(value))
+        })
+}
+
+async fn find_by_key_condition<M>(
+    connection: &crate::database::ConnectionRef,
+    key: Condition,
+    include_trashed: bool,
+    context: impl FnOnce() -> crate::error::ErrorContext,
+) -> Result<Option<M>>
+where
+    M: crate::model::Model,
+{
     let select = if include_trashed {
         M::Entity::find()
     } else {
         scoped_find::<M>()
     };
-    let rows = run_statement(
-        select
-            .filter(M::primary_key_condition(id))
-            .all(&connection.executor()),
-        || primary_key_error_context::<M>(id, format!("{what}({})", M::primary_key_display(id))),
-    )
-    .await?;
+    let rows = run_statement(select.filter(key).all(&connection.executor()), context).await?;
     // The baseline dirty tracking keeps is the one of the database the row
     // came from.
     Ok(rows

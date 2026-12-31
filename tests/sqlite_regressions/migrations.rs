@@ -7,6 +7,8 @@ use tideorm::prelude::*;
 mod partial_indexes;
 #[path = "migrations/runner.rs"]
 mod runner;
+#[path = "migrations/schema_check.rs"]
+mod schema_check;
 #[path = "migrations/sync.rs"]
 mod sync;
 #[path = "migrations/transactional.rs"]
@@ -1053,4 +1055,23 @@ async fn a_schema_generator_renders_a_models_table() {
         "{sql}"
     );
     Database::reset_global();
+}
+
+/// A column of a mixed expression index is not unique by itself, and the
+/// schema file creates a view before the ones reading it.
+#[tokio::test]
+async fn expression_indexes_and_views_of_views() {
+    use tideorm::schema::SchemaWriter;
+    let db = crate::fixtures::memory_database(
+        "CREATE TABLE mixed (a TEXT, b TEXT); \
+         CREATE UNIQUE INDEX mixed_key ON mixed (a, lower(b)); \
+         CREATE VIEW z_base AS SELECT a FROM mixed; \
+         CREATE VIEW a_report AS SELECT a FROM z_base",
+    )
+    .await;
+    let columns = db.catalog().columns("mixed").await.unwrap();
+    assert!(columns.iter().all(|column| !column.unique), "{columns:?}");
+
+    let sql = SchemaWriter::schema_sql(&db).await.unwrap();
+    assert!(sql.find("VIEW z_base") < sql.find("VIEW a_report"), "{sql}");
 }

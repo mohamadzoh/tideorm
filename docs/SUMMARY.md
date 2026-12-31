@@ -47,6 +47,7 @@
 # Operations
 
 - [Errors](errors.md)
+    - [When Mistakes Are Caught](when-mistakes-are-caught.md)
 - [Logging and Profiling](profiling.md)
 - [Project Rules](project-rules.md)
 - [Testing](testing.md)

@@ -418,3 +418,18 @@ async fn each_cell_of_a_row_decodes_as_its_own_type() {
         Price::query_with(&db).aggregates(&extremes).await.unwrap();
     assert_eq!(both, (exact, serde_json::Number::from(5)));
 }
+
+/// A raw condition's own `OR` must not take in the conditions beside it.
+#[tokio::test]
+async fn a_raw_having_with_an_or_keeps_the_other_conditions() {
+    let db = sales_database().await;
+    let regions: Vec<(String, u64)> = Sale::query_with(&db)
+        .group_by(Sale::REGION)
+        .having(Aggregate::count().gte(2))
+        .having_raw("COUNT(*) = 1 OR COUNT(*) = 3")
+        .order_asc(Sale::REGION)
+        .aggregates_per_group(&[Aggregate::count()])
+        .await
+        .unwrap();
+    assert_eq!(regions, [("EU".to_string(), 3)]);
+}

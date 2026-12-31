@@ -10,6 +10,8 @@ use super::state::with_connection_override;
 use super::{Database, TransactionOptions};
 use crate::cache::{PendingInvalidations, Record};
 
+mod own_error;
+
 /// Reported when a clone of the transaction handle outlived the closure.
 const LEAKED_TRANSACTION_MESSAGE: &str = "transaction handle leaked outside the transaction scope";
 
@@ -307,7 +309,7 @@ impl TransactionScope {
                 roll_back_failed(txn).await;
                 Err(e)
             }
-            (Err(txn), outcome) => end_leaked(txn, outcome).await,
+            (Err(txn), outcome) => end_leaked(txn, &record, outcome).await,
         }
     }
 
@@ -324,16 +326,24 @@ impl TransactionScope {
                 roll_back_failed(txn).await;
                 Err(e)
             }
-            (Err(txn), outcome) => end_leaked(txn, outcome).await,
+            (Err(txn), outcome) => end_leaked(txn, &self.record, outcome).await,
         }
     }
 }
 
 /// End a transaction whose handle escaped its scope, a caller bug the
 /// enclosing transaction does not commit past.
-async fn end_leaked<T>(txn: Arc<crate::internal::OrmTransaction>, outcome: Result<T>) -> Result<T> {
+async fn end_leaked<T>(
+    txn: Arc<crate::internal::OrmTransaction>,
+    record: &Record,
+    outcome: Result<T>,
+) -> Result<T> {
     txn.abort("a nested transaction's handle leaked outside its scope");
     let rollback = end_leaked_transaction(txn.as_ref()).await;
+    // The stray handle shares the record, whose undo steps run when it drops:
+    // emptied here, so they run now and not once the handle goes.
+    let undone = std::mem::take(&mut *record.lock());
+    drop(undone);
     Err(leaked_transaction_error(rollback, outcome.err()))
 }
 

@@ -209,6 +209,15 @@ impl LedgerLock {
     #[cfg(feature = "mysql")]
     async fn acquire_mysql(db: &Database, kind: LockKind) -> Result<Self> {
         let session = db.pin_session().await?;
+        // The session idles for the whole run: the server closing it would
+        // free the lock. The largest value Windows takes; a proxy that
+        // refuses the statement keeps its own timeout.
+        if let Err(error) = session
+            .exec_unprepared("SET SESSION wait_timeout = 2147483")
+            .await
+        {
+            crate::tide_warn!("Could not raise the lock session's wait_timeout: {error}");
+        }
         let database = match session
             .fetch_rows("SELECT DATABASE()", Vec::new())
             .await?

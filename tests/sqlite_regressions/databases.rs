@@ -587,6 +587,44 @@ async fn a_pinned_session_keeps_its_connection_settings() {
     assert_eq!(enforced(db).await, Some(1));
 }
 
+/// A write on a pinned session beside its open transaction waits for the
+/// transaction to end, so the rollback leaves it alone.
+#[tokio::test]
+async fn a_statement_beside_a_sessions_transaction_is_not_rolled_back_with_it() {
+    let (db, _file) = crate::fixtures::file_database("beside-session").await;
+    db.exec_raw("CREATE TABLE beside_rows(id INTEGER PRIMARY KEY)")
+        .await
+        .unwrap();
+    let session = db.pin_session().await.unwrap();
+    let (begun, open) = tokio::sync::oneshot::channel();
+    let rolled_back = session.transaction(async |_| {
+        Database::execute("INSERT INTO beside_rows VALUES (1)").await?;
+        begun.send(()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // Schema sync and the schema writer run on the session itself, which
+        // from in here they would wait on for ever.
+        assert!(session.__internal_connection().is_err());
+        Err::<(), _>(Error::query("roll back"))
+    });
+    let beside = async {
+        open.await.unwrap();
+        session
+            .exec_raw("INSERT INTO beside_rows VALUES (2)")
+            .await
+            .unwrap();
+    };
+    let (rolled_back, ()) = tokio::join!(rolled_back, beside);
+    assert!(rolled_back.is_err());
+    let rows = db
+        .query_raw_json("SELECT id FROM beside_rows")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], 2);
+    session.close().await.unwrap();
+    crate::fixtures::close(&db).await;
+}
+
 #[tokio::test]
 async fn the_driver_keeps_a_parameterized_statement_prepared_for_reuse() {
     let db = memory_database("").await;

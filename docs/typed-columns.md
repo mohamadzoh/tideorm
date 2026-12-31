@@ -49,7 +49,7 @@ Every method that takes a column name takes a typed column too, and string names
 | HAVING | `having(Aggregate::sum(..).gt(..))`, `Aggregate::count().gte(..)` and the rest |
 | window functions | `partition_by`, `order_by` on the window builder |
 | reads | `pluck`, `value` |
-| writes | `set`, `coalesce` and the other setters of a [batch update](crud.md#batch-updates), upsert conflict columns (`on_conflict`, `insert_or_update`), `is_field_dirty` |
+| writes | `set`, `set_from`, `coalesce` and the other setters of a [batch update](crud.md#batch-updates), upsert conflict columns (`on_conflict`, `insert_or_update`), `is_field_dirty` |
 
 ```rust,ignore
 User::query().where_in(User::columns.role, ["admin", "moderator"]);    // any list
@@ -105,6 +105,7 @@ A typed column also builds a condition of its own, applied with `where_col`, `or
 | `ColumnOrd` | `gt`, `gte`, `lt`, `lte`, `between` | numbers, `Uuid`, chrono types, `Decimal`, text |
 | `ColumnIn` | `is_in`, `not_in` | any |
 | `ColumnLike` | `like`, `not_like`, `contains`, `starts_with`, `ends_with` | `String`, `Option<String>` |
+| (a method of `Column` itself) | `icontains`: `contains` ignoring case | `String`, `Option<String>` |
 | `ColumnNullable` | `is_null`, `is_not_null` | any `Option` column |
 
 ```rust,ignore
@@ -115,9 +116,20 @@ User::query().where_col(User::columns.age.is_null());
 
 See [Query Builder](queries.md) for every filter.
 
+## Computing With Columns
+
+`+`, `-` and `*` on a typed column, and its `coalesce()`, give an `Expression` the database computes for each row, which filters, orders and updates take. The right side is a number, another typed column or an expression:
+
+```rust,ignore
+Purchase::query().where_col((Purchase::PRICE * Purchase::QUANTITY).gte(100));
+User::query().order_asc(User::NICKNAME.coalesce(User::NAME));
+```
+
+The types are checked when the query runs rather than as it compiles: arithmetic on a text column fails the query. See [Computed Values](advanced-queries.md#computed-values).
+
 ## Columns of Other Models
 
-A typed column knows its model's table. In a query of another model it is written qualified, so `User::columns.id` in a `Post` query means `users.id`, not `posts.id`; this is what makes joins and subqueries with typed columns unambiguous. `Column::name()` returns the bare name and `Column::table()` the table.
+A typed column knows its model's table. In a query of another model it is written qualified, so `User::columns.id` in a `Post` query means `users.id`, not `posts.id`; this is what makes joins and subqueries with typed columns unambiguous. `Column::name()` returns the bare name and `Column::table()` the table. `User::NAME.alias("author")` in a `select()` names the column's result.
 
 A batch update refuses a typed column of another model.
 

@@ -40,3 +40,47 @@ async fn sqlite_sync_keeps_what_an_empty_table_can_take() {
     assert!(column("sync_empty", "stamped").await.default.is_some());
     assert!(column("sync_filled", "stamped").await.default.is_none());
 }
+
+/// `Recreate` drops with SQLite's foreign keys off, so a table sync was not
+/// given keeps the rows pointing at a recreated one, which `ON DELETE CASCADE`
+/// deleted. A private database has no second connection, so its one does, and
+/// enforces them again afterwards.
+#[tokio::test]
+async fn force_sync_keeps_the_rows_of_unregistered_tables() {
+    for url in ["sqlite::memory:", "sqlite::memory:?cache=private"] {
+        let db = Database::builder()
+            .url(url)
+            .max_connections(1)
+            .build()
+            .await
+            .unwrap();
+        db.exec_raw(
+            "CREATE TABLE sync_parent (id INTEGER PRIMARY KEY); \
+             CREATE TABLE sync_child (parent_id INTEGER REFERENCES sync_parent (id) ON DELETE CASCADE); \
+             INSERT INTO sync_parent VALUES (1); \
+             INSERT INTO sync_child VALUES (1)",
+        )
+        .await
+        .unwrap();
+        SyncRegistry::clear();
+        SyncRegistry::register_schema(
+            ModelSchema::new("sync_parent")
+                .column(ColumnDef::new("id", ColumnType::BigInteger).primary_key()),
+        );
+        let result = sync_database_with(&db, SyncMode::Recreate).await;
+        SyncRegistry::clear();
+        result.unwrap();
+
+        assert_eq!(
+            crate::fixtures::row_count(&db, "sync_child").await,
+            1,
+            "{url}"
+        );
+        assert!(
+            db.exec_raw("INSERT INTO sync_child VALUES (99)")
+                .await
+                .is_err(),
+            "foreign keys are enforced again: {url}"
+        );
+    }
+}

@@ -322,3 +322,117 @@ async fn a_stream_reads_the_database_of_the_scope_it_was_made_in() {
     let titles: Vec<String> = stream.map(|task| task.unwrap().title).collect().await;
     assert_eq!(titles, ["b", "f"]);
 }
+
+#[tideorm::model(table = "terminal_visits")]
+struct Visit {
+    #[tideorm(primary_key, auto_increment)]
+    id: i64,
+    page: String,
+    #[tideorm(column = "created_at")]
+    seen_at: DateTime<Utc>,
+}
+
+/// An insert stamps `created_at` over the filter's value, so the row it
+/// creates would not match and each call would create another.
+#[tokio::test]
+async fn first_or_create_refuses_a_filter_on_a_stamped_timestamp() {
+    let db = memory_database(
+        "CREATE TABLE terminal_visits(id INTEGER PRIMARY KEY AUTOINCREMENT, page TEXT NOT NULL, \
+             created_at TEXT NOT NULL)",
+    )
+    .await;
+    let refused = Visit::query_with(&db)
+        .where_eq("page", "home")
+        .where_eq("seen_at", DateTime::<Utc>::UNIX_EPOCH)
+        .first_or_create(Visit::default())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("filters on seen_at"), "{refused}");
+    assert_eq!(Visit::query_with(&db).count().await.unwrap(), 0);
+}
+
+/// A moment is compared as the UTC text SQLite stores, whatever offset it
+/// is written with.
+#[tokio::test]
+async fn a_filter_with_an_offset_compares_the_moment() {
+    let db = memory_database(
+        "CREATE TABLE terminal_visits(id INTEGER PRIMARY KEY AUTOINCREMENT, page TEXT NOT NULL, \
+             created_at TEXT NOT NULL);
+         INSERT INTO terminal_visits VALUES
+             (1, 'early', '2024-05-01T09:00:00+00:00'), (2, 'late', '2024-05-01T11:00:00+00:00')",
+    )
+    .await;
+    // 10:00 UTC, whose own text sorts after both rows.
+    let noon = DateTime::parse_from_rfc3339("2024-05-01T12:00:00+02:00").unwrap();
+    let pages: Vec<String> = Visit::query_with(&db)
+        .where_gte("seen_at", noon)
+        .pluck("page")
+        .await
+        .unwrap();
+    assert_eq!(pages, ["late"]);
+}
+
+#[tideorm::model(table = "terminal_drafts")]
+struct Draft {
+    #[tideorm(primary_key, auto_increment)]
+    id: i64,
+    title: String,
+    parent_id: Option<i32>,
+    meta: Option<serde_json::Value>,
+}
+
+#[tokio::test]
+async fn first_or_create_leaves_a_null_filter_s_field_null() {
+    let db = memory_database(
+        "CREATE TABLE terminal_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, \
+             parent_id INTEGER, meta JSON)",
+    )
+    .await;
+    // The given model holds a parent, which the filter overrides.
+    let child = || Draft {
+        parent_id: Some(9),
+        ..Default::default()
+    };
+    let root = || {
+        Draft::query_with(&db)
+            .where_eq(Draft::TITLE, "a")
+            .where_null(Draft::PARENT_ID)
+    };
+    let created = root().first_or_create(child()).await.unwrap();
+    assert!(created.was_created());
+    assert_eq!(created.model().parent_id, None);
+
+    // `where_eq` with `None`, of the field's width or another, is the same.
+    let found = Draft::query_with(&db)
+        .where_eq(Draft::TITLE, "a")
+        .where_eq("parent_id", None::<i64>)
+        .first_or_create(child())
+        .await
+        .unwrap();
+    assert_eq!(found.model().id, created.model().id);
+    let other = Draft::query_with(&db)
+        .where_eq(Draft::TITLE, "b")
+        .where_eq("parent_id", None::<i32>)
+        .update_or_create(child(), |draft| draft.title.push('!'))
+        .await
+        .unwrap();
+    assert!(other.was_created());
+    assert_eq!(other.model().parent_id, None);
+
+    // A JSON `null` is a document to a JSON column, not SQL NULL.
+    let json_null = || Draft::query_with(&db).where_eq("meta", serde_json::Value::Null);
+    let document = json_null().first_or_create(Draft::default()).await.unwrap();
+    let again = json_null().first_or_create(Draft::default()).await.unwrap();
+    assert!(document.was_created() && !again.was_created());
+
+    let rows = Draft::query_with(&db).count().await.unwrap();
+    let refused = Draft::query_with(&db)
+        .where_null(Draft::TITLE)
+        .first_or_create(Draft::default())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("cannot hold NULL"), "{refused}");
+    assert_eq!(Draft::query_with(&db).count().await.unwrap(), rows);
+}

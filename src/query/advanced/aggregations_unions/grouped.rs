@@ -10,8 +10,8 @@ const TERMINAL: &str = "aggregates_per_group()";
 
 impl<M: Model> QueryBuilder<M> {
     /// Compute aggregates for each group of rows: one row per group, holding
-    /// the [`group_by()`](Self::group_by) columns in the order they were
-    /// added, then the aggregates in the order of `aggregates`.
+    /// the [`group_by()`](Self::group_by) columns and computed values in the
+    /// order they were added, then the aggregates in the order of `aggregates`.
     ///
     /// Each row is read into `T` by position: a tuple, a struct (serde reads
     /// one from a sequence, field by field) or a `serde_json::Value`, which
@@ -21,7 +21,8 @@ impl<M: Model> QueryBuilder<M> {
     /// stays exact (SQLite, which has no decimal arithmetic, adds a decimal
     /// column as floats), and a group column, a `MIN` and a `MAX` read as their
     /// column does, a date as a date, a joined model's column (`"users.name"`)
-    /// included. An enum column of the model's own read into its enum type
+    /// included, and a [date bucket](crate::query::Expression::bucket_in) as a
+    /// `NaiveDate`. An enum column of the model's own read into its enum type
     /// reads as its variant, even one stored as its `string_value`; read into
     /// a `String` or a `serde_json::Value`, or from a joined model, it is the
     /// value stored. An `AVG`, `MIN` or `MAX` over only NULL values is NULL, and
@@ -41,8 +42,10 @@ impl<M: Model> QueryBuilder<M> {
     ///
     /// Filters, joins, the soft-delete scope, [`having()`](Self::having),
     /// CTEs and the ordering apply, and `limit()` and `offset()` count groups,
-    /// not the rows they are made of. Order by group columns: the outputs
-    /// carry generated names. The group columns and aggregates replace any
+    /// not the rows they are made of. Order by a group column, by the same
+    /// expression `group_by()` was given, or by an aggregate with
+    /// [`order_by_aggregate()`](Self::order_by_aggregate): the outputs carry
+    /// generated names. The group columns and aggregates replace any
     /// `select()`, `select_raw()` or `distinct()`. With no aggregates, each
     /// row holds the group columns alone.
     ///
@@ -69,6 +72,17 @@ impl<M: Model> QueryBuilder<M> {
     ///     .aggregates_per_group(&[Aggregate::count(), Aggregate::max(User::ID)])
     ///     .await?;
     /// assert_eq!(per_state, [(false, 1, Some(2)), (true, 2, Some(3))]);
+    ///
+    /// let largest: Vec<(bool, u64, u64)> = User::query()
+    ///     .group_by(User::ACTIVE)
+    ///     .order_by_aggregate(Aggregate::count(), Order::Desc)
+    ///     .limit(1)
+    ///     .aggregates_per_group(&[
+    ///         Aggregate::count(),
+    ///         Aggregate::count().filter(|user| user.where_starts_with(User::NAME, "A")),
+    ///     ])
+    ///     .await?;
+    /// assert_eq!(largest, [(true, 2, 1)]);
     /// # Ok::<(), tideorm::Error>(())
     /// # }).unwrap();
     /// # }
@@ -77,7 +91,16 @@ impl<M: Model> QueryBuilder<M> {
         self,
         aggregates: &[Aggregate],
     ) -> Result<Vec<T>> {
-        let query = self.into_grouped_query()?;
+        let mut query = self.into_grouped_query()?;
+        let groups = query.clauses.group_by.iter().cloned();
+        let outputs = groups
+            .map(GroupValue::Expression)
+            .chain(aggregates.iter().cloned().map(GroupValue::Aggregate));
+        query.clauses.outputs = query
+            .grouped_output_aliases(aggregates.len())
+            .into_iter()
+            .zip(outputs)
+            .collect();
         query.view().ensure_query_is_executable()?;
         query.view().ensure_row_limit()?;
         for (column, operation) in aggregates.iter().filter_map(Aggregate::compared_column) {
@@ -89,29 +112,17 @@ impl<M: Model> QueryBuilder<M> {
                 .ensure_encrypted_column_is_comparable(column, operation)?;
         }
 
+        // The outputs join the statement get() runs, so the filters, the joins,
+        // the soft-delete scope, GROUP BY and HAVING, the CTEs and the ordering
+        // all apply, the limit and the offset to the groups.
         let db_type = query.view().db_type_for_sql()?;
-        let aliases = query.grouped_output_aliases(aggregates.len());
-        let (sql, params) = query.grouped_aggregate_sql(db_type, aggregates, &aliases)?;
-        // Every group column, and every MIN or MAX, reads as its column.
-        let columns = query
-            .clauses
-            .group_by
-            .iter()
-            .map(|column| Some(column.as_str()))
-            .chain(aggregates.iter().map(Aggregate::extreme_column));
-        let (output_types, sources) = query.view().extreme_outputs(
-            aliases
-                .iter()
-                .zip(columns)
-                .filter_map(|(alias, column)| Some((alias.as_str(), column?))),
-        );
+        let (sql, params) = db_sql::built(db_type, &query.view().select_statement(db_type)?)?;
+        let (output_types, sources) = query.view().typed_outputs();
         let rows = query
             .fetch_aggregate_json(&sql, params, &output_types, &sources)
             .await?;
         rows.iter()
-            .map(|row| {
-                query.decode_aggregate_row(Some(row), &aliases, &output_types, &sources, TERMINAL)
-            })
+            .map(|row| query.decode_aggregate_row(Some(row), &output_types, &sources, TERMINAL))
             .collect()
     }
 
@@ -126,6 +137,7 @@ impl<M: Model> QueryBuilder<M> {
         }
         let lock = match self.clauses.lock {
             Some(LockType::Update) => Some("lock_for_update()"),
+            Some(LockType::NoKeyUpdate) => Some("lock_for_no_key_update()"),
             Some(_) => Some("lock_for_share()"),
             None => None,
         };
@@ -191,37 +203,5 @@ impl<M: Model> QueryBuilder<M> {
             aliases.push(alias);
         }
         aliases
-    }
-
-    /// `SELECT <group columns>, <aggregates>`, each under its alias, as the
-    /// statement [`get()`](Self::get) runs, so the filters, the joins, the
-    /// soft-delete scope, GROUP BY and HAVING, the CTEs, the ordering, the
-    /// limit and the offset all apply, the limit and offset to the groups.
-    fn grouped_aggregate_sql(
-        &self,
-        db_type: DatabaseType,
-        aggregates: &[Aggregate],
-        aliases: &[String],
-    ) -> Result<(String, Vec<Value>)> {
-        let format_column = |column: &str| self.format_aggregate_column(db_type, column);
-        // A group column is written as GROUP BY writes it.
-        let outputs = self
-            .clauses
-            .group_by
-            .iter()
-            .map(|column| self.view().format_column_for_db(db_type, column))
-            .chain(
-                aggregates
-                    .iter()
-                    .map(|aggregate| aggregate.render(&format_column)),
-            );
-        let mut grouped = self.clone();
-        grouped.clauses.raw_select_expressions = outputs
-            .zip(aliases)
-            .map(|(expression, alias)| {
-                format!("{} AS {}", expression, db_sql::quote_ident(db_type, alias))
-            })
-            .collect();
-        db_sql::built(db_type, &grouped.view().select_statement(db_type)?)
     }
 }

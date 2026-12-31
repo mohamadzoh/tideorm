@@ -2,6 +2,7 @@
 //! a new one that matches it.
 
 use super::*;
+use crate::orm::sql_builder::ArrayType;
 
 /// What [`QueryBuilder::first_or_create`] and
 /// [`QueryBuilder::update_or_create`] did: found a row the query matches,
@@ -43,7 +44,12 @@ impl<M: Model> QueryBuilder<M> {
     ///
     /// Each `where_eq` on one of the model's own columns is copied into
     /// `model` before it is created, so the new row matches the query and a
-    /// second call finds it. The insert runs in a transaction of its own (a
+    /// second call finds it; a `where_null`, or a `where_eq` with `None`,
+    /// leaves the field NULL, and is an error for a field that cannot hold
+    /// NULL. A plain unique index lets any number of NULLs in, so two callers
+    /// at once can still create two rows with a NULL unless the index says
+    /// otherwise (a partial unique index, or PostgreSQL's
+    /// `NULLS NOT DISTINCT`). The insert runs in a transaction of its own (a
     /// savepoint inside an enclosing one), so when another caller creates a
     /// matching row first and a unique index refuses this one, the row the
     /// other created is read and returned as found; without such an index two
@@ -66,8 +72,9 @@ impl<M: Model> QueryBuilder<M> {
     /// A query with a `union()`, `group_by()` or `having()` is refused: its
     /// rows are not the model's. So is any filter the created row might not
     /// match, so that each call could create another: a filter other than
-    /// `where_eq` on the model's own columns, a join, an OR group,
-    /// `offset()`, `skip_locked()` or `only_trashed()`.
+    /// `where_eq` or `where_null` on the model's own columns, one on a `created_at` or
+    /// `updated_at` TideORM stamps itself, a join, an OR group, `offset()`,
+    /// `skip_locked()` or `only_trashed()`.
     ///
     /// Run this example with the `sqlite` feature.
     ///
@@ -97,6 +104,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # }
     /// ```
     pub async fn first_or_create(mut self, model: M) -> Result<FoundOrCreated<M>> {
+        crate::model::__ensure_writable::<M>("first_or_create")?;
         self.ensure_lookup_reads_models("first_or_create()")?;
         // A cached row may be stale: what is found is updated or decides a create.
         self = self.no_cache();
@@ -120,7 +128,7 @@ impl<M: Model> QueryBuilder<M> {
     /// `apply` makes the same changes either way, so it is the one place
     /// the values live; the update writes only the columns that changed. The
     /// creation follows [`first_or_create`](Self::first_or_create): the
-    /// query's `where_eq` values are copied into `model`, and a row another
+    /// query's `where_eq` and `where_null` filters are copied into `model`, and a row another
     /// caller created first is found and updated instead. The read and the
     /// update are two statements, so two callers updating one row can both
     /// apply their change to the value they read: move a counter with
@@ -156,6 +164,7 @@ impl<M: Model> QueryBuilder<M> {
     where
         F: Fn(&mut M) + Send + Sync,
     {
+        crate::model::__ensure_writable::<M>("update_or_create")?;
         self.ensure_lookup_reads_models("update_or_create()")?;
         // A cached row may be stale: what is found is updated or decides a create.
         self = self.no_cache();
@@ -175,7 +184,7 @@ impl<M: Model> QueryBuilder<M> {
     }
 
     /// Refuse a lookup whose rows are not the model's own, or whose filters
-    /// the created row could fail: only `where_eq` values are copied into it,
+    /// the created row could fail: only `where_eq` and `where_null` are copied into it,
     /// so any other filter could leave each call creating another row.
     fn ensure_lookup_reads_models(&self, terminal: &str) -> Result<()> {
         let modifier = if !self.clauses.unions.is_empty() {
@@ -193,14 +202,38 @@ impl<M: Model> QueryBuilder<M> {
         )))
     }
 
+    /// Whether an insert writes the current time to `column` over the value
+    /// copied into it: a `created_at` or `updated_at`, by field or column
+    /// name, of one of the two types the derive stamps.
+    fn is_stamped(column: &str) -> bool {
+        let Some(column) = M::own_column_name(column) else {
+            return false;
+        };
+        [Some(column), M::canonical_field_name(column)]
+            .into_iter()
+            .flatten()
+            .any(|name| matches!(name, "created_at" | "updated_at"))
+            && M::column_from_str(column).is_some_and(|column| {
+                matches!(
+                    M::get_value_type(column),
+                    ArrayType::ChronoDateTimeUtc | ArrayType::ChronoDateTime
+                )
+            })
+    }
+
     /// Refuse a filter that `matching_model` cannot copy into the row it
     /// creates, which that row might then not match.
     fn ensure_lookup_filters_are_copied(&self, terminal: &str) -> Result<()> {
         let copied = |condition: &WhereCondition| {
             matches!(
                 (&condition.operator, &condition.value),
-                (Operator::Eq, ConditionValue::Single(_))
+                // `where_eq` with a `None` holds no value.
+                (
+                    Operator::Eq,
+                    ConditionValue::Single(_) | ConditionValue::None
+                ) | (Operator::IsNull, _)
             ) && M::own_column_name(&condition.column).is_some()
+                && !Self::is_stamped(&condition.column)
         };
         let modifier = if self.clauses.only_trashed {
             "only_trashed(), whose rows a created row is never one of"
@@ -216,22 +249,23 @@ impl<M: Model> QueryBuilder<M> {
             "an OR group"
         } else if let Some(condition) = self.clauses.conditions.iter().find(|c| !copied(c)) {
             return Err(Error::query(format!(
-                "{terminal} copies the query's where_eq values on {table}'s own columns into the \
-                 row it creates, and this query also filters on {column}, which that row might \
+                "{terminal} copies the query's where_eq and where_null filters on {table}'s own \
+                 columns into the row it creates, and this query also filters on {column}, which that row might \
                  not match, so each call could create another: read the row with first() and \
                  create it yourself",
                 table = M::table_name(),
-                column = match condition.column.is_empty() {
-                    true => "raw SQL",
-                    false => condition.column.as_str(),
+                column = match (&condition.value, condition.column.as_str()) {
+                    (ConditionValue::Expression(_), _) => "an expression",
+                    (_, "") => "raw SQL",
+                    (_, column) => column,
                 },
             )));
         } else {
             return Ok(());
         };
         Err(Error::query(format!(
-            "{terminal} does not support {modifier}: only where_eq filters on {}'s own columns \
-             describe the row it would create",
+            "{terminal} does not support {modifier}: only where_eq and where_null filters on \
+             {}'s own columns describe the row it would create",
             M::table_name()
         )))
     }
@@ -263,23 +297,55 @@ impl<M: Model> QueryBuilder<M> {
         }
     }
 
-    /// `model` with the value of each `where_eq` on one of its own columns,
-    /// so the row it is created as matches the query.
+    /// `model` with the value of each `where_eq` and `where_null` on one of
+    /// its own columns, so the row it is created as matches the query.
     fn matching_model(&self, mut model: M) -> Result<M> {
         for condition in &self.clauses.conditions {
-            let (Operator::Eq, ConditionValue::Single(value)) =
-                (&condition.operator, &condition.value)
-            else {
-                continue;
-            };
             let Some(column) = M::own_column_name(&condition.column) else {
                 continue;
             };
-            let column_type = crate::internal::column_type_of::<M>(column);
-            let value = crate::internal::column_value(value, column_type.as_ref());
-            model.set_field_value(column, value)?;
+            match (&condition.operator, &condition.value) {
+                (Operator::IsNull, _) | (Operator::Eq, ConditionValue::None) => {
+                    Self::set_null(&mut model, column)?;
+                }
+                (Operator::Eq, ConditionValue::Single(value)) => {
+                    let json_null = crate::query::is_json_null(value);
+                    if json_null && !self.view().is_json_column(column) {
+                        Self::set_null(&mut model, column)?;
+                    } else if json_null {
+                        // The JSON `null` document, which is not SQL NULL.
+                        model.set_field_value(column, value.clone())?;
+                    } else {
+                        let column_type = crate::internal::column_type_of::<M>(column);
+                        let value = crate::internal::column_value(value, column_type.as_ref());
+                        model.set_field_value(column, value)?;
+                    }
+                }
+                _ => {}
+            }
         }
         Ok(model)
+    }
+
+    /// Set the field of `column` to NULL, refusing one that cannot hold it,
+    /// whose created row would never match the query.
+    fn set_null(model: &mut M, column: &str) -> Result<()> {
+        // Through JSON, as a typed NULL has to be of the field's exact type.
+        let field = M::canonical_field_name(column).unwrap_or(column);
+        let refused = model
+            .set_field_json(field, serde_json::Value::Null)
+            .is_err()
+            || model
+                .field_value(field)
+                .is_some_and(|value| !crate::query::is_sql_null(&value));
+        if refused {
+            return Err(Error::query(format!(
+                "cannot create a {table} row matching the NULL filter on {column}: its field \
+                 cannot hold NULL",
+                table = M::table_name()
+            )));
+        }
+        Ok(())
     }
 
     /// Create `model` on the query's database in a transaction of its own,

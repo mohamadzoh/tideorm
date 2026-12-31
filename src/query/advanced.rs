@@ -3,7 +3,10 @@ use crate::error::Result;
 use crate::model::Model;
 
 mod aggregations_unions;
-pub use aggregations_unions::{Aggregate, AggregateCondition, HavingCondition};
+pub use aggregations_unions::{
+    Aggregate, AggregateCondition, AggregateOperand, ComputedAggregate, HavingCondition,
+};
+pub(crate) use aggregations_unions::{AggregateInput, GroupValue};
 mod having;
 pub(crate) use having::HavingClause;
 mod ctes_and_scopes;

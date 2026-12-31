@@ -72,6 +72,8 @@ Containment follows PostgreSQL's `@>` on every backend: an object contains anoth
 - **SQLite** has no containment operators, so TideORM builds the test from `json_each` rows: an object matches key by key, an array element by element.
 - **MySQL and MariaDB** use `JSON_CONTAINS`, which on its own lets a value match an array holding it at any depth: `{"tags": "a"}` would match `{"tags": ["a", "b"]}`. TideORM adds a type check for each path of the document you pass, so they follow PostgreSQL there too. Below an array the paths are not known in advance, so MySQL's reading stays there: `[{"k": [1, 2]}]` contains `[{"k": 1}]` on MySQL and MariaDB and not on PostgreSQL.
 
+To filter on one member's value, ask for containment of that member: `Post::query().where_json_contains("metadata", json!({"status": "draft"}))`. The JSON type counts, so `json!({"rank": "5"})` does not match a document holding the number `5`, nor `json!({"rank": 5})` one holding the text `"5"`.
+
 ### Keys and Paths
 
 A key or path exists when there is a member there, one holding JSON `null` included. A `NULL` column matches neither a test nor its negation.
@@ -129,9 +131,11 @@ Post::query().where_array_overlaps("tags", ["rust", "go"]);
 
 | Test | PostgreSQL (native array) | MySQL, MariaDB (JSON array) | SQLite (JSON array) |
 |---|---|---|---|
-| contains | `(? = ANY(col) AND ? = ANY(col) ..)` | `JSON_CONTAINS(col, ?)` of the whole list, with type checks | an `EXISTS` over `json_each(col)` per value, ANDed |
+| contains | `(? = ANY(col) AND ? = ANY(col) ..)` | MySQL: `CAST(? AS JSON) MEMBER OF(col)` per value, ANDed; MariaDB: `JSON_CONTAINS(col, ?)` per value, ANDed | an `EXISTS` over `json_each(col)` per value, ANDed |
 | contained by | `col IS NOT NULL AND NOT EXISTS (..)` over `unnest(col)` for an element outside the list | `JSON_CONTAINS(?, col)`, with type checks | `col IS NOT NULL AND NOT EXISTS (..)` over `json_each(col)` |
-| overlaps | `(? = ANY(col) OR ? = ANY(col) ..)` | `JSON_CONTAINS(col, ?)` per value, ORed | an `EXISTS` over `json_each(col)` per value, ORed |
+| overlaps | `(? = ANY(col) OR ? = ANY(col) ..)` | the same tests, ORed | an `EXISTS` over `json_each(col)` per value, ORed |
+
+An object or array among `values` is compared whole: `{"a": 1}` is not `{"a": 1, "b": 2}`. On MariaDB a number, string or boolean also matches one inside a nested array: `1` finds `[[1, 2]]`. MariaDB tests such a value, and MySQL and MariaDB a contained-by list that holds one, with an `EXISTS` over `JSON_TABLE(col, ..)`, which needs MariaDB 10.6+ and which TiDB lacks. MySQL's `MEMBER OF` needs 8.0.17+ and can use a multi-valued index. On MariaDB a number, string or boolean also matches inside a nested array (`1` in `[[1, 2]]`).
 
 On MySQL, MariaDB and SQLite every array test also checks that the column holds an array (`JSON_TYPE(col) = 'ARRAY'`, `json_type(col) = 'array'`). To test an array inside a JSON document on PostgreSQL, use `where_json_contains` with the array: the array filters there need a native array column.
 

@@ -519,6 +519,9 @@ jobs:
       - name: Build book
         run: mdbook build
 
+      - name: Describe each page
+        run: python3 .github/scripts/page_descriptions.py docs site
+
   rustdoc-and-examples:
     runs-on: ubuntu-latest
     steps:

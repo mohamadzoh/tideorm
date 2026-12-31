@@ -28,6 +28,10 @@
 //! - Reports columns the model no longer declares
 //! - **Does NOT drop existing tables or columns**
 //!
+//! A `#[tideorm(read_only)]` model's table or view is never created, altered
+//! or dropped. [`Database::check_schema`] reports, without changing anything,
+//! the tables and columns the database lacks.
+//!
 //! Sync creates the indexes a model declares with `#[index]` and
 //! `#[unique_index]`, but no foreign keys or enum types; declare those in a
 //! migration.
@@ -36,12 +40,19 @@
 //!
 //! A model's `#[tideorm(schema = "...")]` qualifies every statement sync issues:
 //! on PostgreSQL it names a schema, on MySQL and MariaDB a database, and either
-//! has to exist before sync runs. SQLite ignores it.
+//! has to exist before sync runs. SQLite ignores it. A model that declares no
+//! schema is synced where its queries go: the table `search_path` finds, else a
+//! new one in the connection's current schema.
 //!
 //! ### Force Sync (`force_sync(true)`)
 //!
 //! - Drops the table of every registered model, a table before the registered
 //!   tables its foreign keys reference, and then creates them all
+//! - On PostgreSQL the drop is `CASCADE`, which also drops the views and
+//!   materialized views reading a table; a warning names each. They are not
+//!   created again
+//! - On SQLite the drop runs with foreign keys off, so tables sync was not
+//!   given keep their rows
 //!
 //! ## ⚠️ Warning
 //!
@@ -59,10 +70,13 @@ use crate::database::Database;
 use crate::error::Result;
 use crate::{tide_info, tide_warn};
 
+mod check;
 mod recreate;
 mod registry;
 mod schema;
 
+#[cfg(feature = "translations")]
+pub(crate) use registry::strip_hidden_of;
 #[doc(hidden)]
 pub use registry::{ColumnTypeOf, CompiledModelRegistration};
 use registry::{MODEL_SCHEMAS, register_compiled_models_matching};
@@ -85,6 +99,22 @@ fn push_missing_by_name<T>(known: &mut Vec<T>, added: Vec<T>, name: impl Fn(&T) 
     }
 }
 
+/// Add `schema` to `schemas`, or, where its table is there already, the
+/// columns and indexes that one lacks.
+fn merge_schema(schemas: &mut Vec<ModelSchema>, schema: ModelSchema) {
+    let registered = schemas.iter_mut().find(|registered| {
+        registered.table_name == schema.table_name && registered.schema_name == schema.schema_name
+    });
+    let Some(registered) = registered else {
+        schemas.push(schema);
+        return;
+    };
+    push_missing_by_name(&mut registered.columns, schema.columns, |column| {
+        &column.name
+    });
+    push_missing_by_name(&mut registered.indexes, schema.indexes, |index| &index.name);
+}
+
 impl SyncRegistry {
     /// Get the number of registered TideORM model schemas
     pub fn schema_count() -> usize {
@@ -103,19 +133,7 @@ impl SyncRegistry {
     /// and indexes the table lacks, so two models of one table each get the
     /// columns they read; a column both declare keeps the first definition.
     pub fn register_schema(schema: ModelSchema) {
-        let mut schemas = MODEL_SCHEMAS.write();
-        let registered = schemas.iter_mut().find(|registered| {
-            registered.table_name == schema.table_name
-                && registered.schema_name == schema.schema_name
-        });
-        let Some(registered) = registered else {
-            schemas.push(schema);
-            return;
-        };
-        push_missing_by_name(&mut registered.columns, schema.columns, |column| {
-            &column.name
-        });
-        push_missing_by_name(&mut registered.indexes, schema.indexes, |index| &index.name);
+        merge_schema(&mut MODEL_SCHEMAS.write(), schema);
     }
 
     /// Register every compiled model, independent of its source file layout.
@@ -126,7 +144,9 @@ impl SyncRegistry {
     pub fn register_all_models() -> usize {
         let mut count = 0;
         for model in inventory::iter::<CompiledModelRegistration> {
-            Self::register_schema((model.sync_schema)());
+            if !model.read_only {
+                Self::register_schema((model.sync_schema)());
+            }
             count += 1;
         }
         count
@@ -198,12 +218,13 @@ pub async fn sync_database_with(db: &Database, mode: SyncMode) -> Result<()> {
     if schema_count == 0 {
         let mut available: Vec<_> = inventory::iter::<CompiledModelRegistration>
             .into_iter()
+            .filter(|model| !model.read_only)
             .map(|model| (model.table_name)())
             .collect();
         available.sort_unstable();
         available.dedup();
         return Err(crate::Error::query(format!(
-            "No models registered for schema sync; call auto_models() or models::<YourModel>(). Available compiled model tables: {}",
+            "No models registered for schema sync; call auto_models() or models::<YourModel>(); read_only models are never synced. Available compiled model tables: {}",
             if available.is_empty() {
                 "(none; include your model modules with mod)".to_owned()
             } else {

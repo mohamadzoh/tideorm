@@ -2,7 +2,7 @@
 //! row side by side each compare with the copy they read or wrote, and
 //! `update()` writes the columns that differ from the current task's own.
 
-use crate::fixtures::{close_global, global_memory_database};
+use crate::fixtures::{close, close_global, global_memory_database, memory_database};
 use tideorm::prelude::*;
 use tokio::sync::oneshot;
 
@@ -238,6 +238,31 @@ async fn a_model_without_its_own_baseline_writes_every_column() {
     close_global(&db).await;
 }
 
+/// A row read from one database and updated in another is written whole: the
+/// baseline of the first says nothing about the row the second holds.
+#[tokio::test]
+async fn an_update_in_another_database_writes_every_column() {
+    let db = global_memory_database(USERS).await;
+    let other = memory_database(&USERS.replace("'Alice', 1", "'Old', 0")).await;
+    let user = alice().await;
+    let copied = other.scope(user.clone().update()).await.unwrap();
+    assert_eq!((copied.name.as_str(), copied.active), ("Alice", true));
+    assert_eq!(stored(&other).await, ("Alice".into(), true));
+
+    // Now that this task wrote the row there too, only changes are.
+    other
+        .exec_raw("UPDATE tracked_users SET active = 0")
+        .await
+        .unwrap();
+    let mut user = copied;
+    user.name = "Bob".into();
+    other.scope(user.update()).await.unwrap();
+    assert_eq!(stored(&other).await, ("Bob".into(), false));
+    assert_eq!(stored(&db).await, ("Alice".into(), true));
+    close(&other).await;
+    close_global(&db).await;
+}
+
 /// A rolled-back update gives the baseline back, so updating the same copy
 /// again writes its change.
 #[tokio::test]
@@ -314,6 +339,33 @@ async fn restore_writes_its_cleared_stamp() {
         .await
         .unwrap();
     assert_eq!(rows[0]["deleted_at"], serde_json::Value::Null);
+    close_global(&db).await;
+}
+
+/// `restore()` writes the cleared stamp and leaves the columns this copy did
+/// not change as another writer stored them.
+#[tokio::test]
+async fn restore_leaves_the_other_columns_alone() {
+    let db = global_memory_database(
+        "CREATE TABLE trashed_users(id INTEGER PRIMARY KEY AUTOINCREMENT, \
+         name TEXT NOT NULL, deleted_at TEXT); \
+         INSERT INTO trashed_users VALUES(1, 'Alice', '2026-01-01T00:00:00+00:00'), \
+             (2, 'Bob', NULL)",
+    )
+    .await;
+    // The first copy was read trashed, the second live and trashed since.
+    let trashed = TrashedUser::query().with_trashed().find(1).await.unwrap();
+    let live = TrashedUser::find(2).await.unwrap();
+    db.exec_raw(
+        "UPDATE trashed_users SET name = 'Renamed', deleted_at = '2026-01-02T00:00:00+00:00'",
+    )
+    .await
+    .unwrap();
+    for user in [trashed.unwrap(), live.unwrap()] {
+        let user = user.restore().await.unwrap();
+        assert_eq!((user.name.as_str(), user.deleted_at), ("Renamed", None));
+        assert_eq!(user.changed_fields().unwrap(), Some(Vec::new()));
+    }
     close_global(&db).await;
 }
 

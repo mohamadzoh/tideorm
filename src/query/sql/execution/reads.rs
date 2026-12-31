@@ -12,7 +12,11 @@ impl<M: Model> QueryBuilder<M> {
         row_count: impl FnOnce(&T) -> u64,
     ) -> Result<T> {
         let timer = self.view().start_query_log(sql);
-        let result = statement
+        let checked = async {
+            self.current_db()?.ensure_zones_known(sql).await?;
+            statement.await
+        };
+        let result = checked
             .await
             .map_err(|err| err.with_context(self.view().build_query_error_context(Some(sql))));
         crate::query::QueryView::finish_query_log(timer, &result, row_count);

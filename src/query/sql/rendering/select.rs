@@ -22,7 +22,10 @@ impl<'a> QueryView<'a> {
             (Some(table), column) if table == self.model.table_name() => {
                 std::borrow::Cow::Owned(format!("{}.{}", self.own_table_ref(), column))
             }
-            (Some(table), column) => std::borrow::Cow::Owned(format!("{}.{}", table, column)),
+            (Some(table), column) => std::borrow::Cow::Owned(match self.outer_table(table) {
+                Some(outer) => format!("{}.{}", outer.sql_name(), outer.column(column)),
+                None => format!("{}.{}", table, column),
+            }),
             (None, column) => std::borrow::Cow::Borrowed(column),
         }
     }
@@ -36,11 +39,17 @@ impl<'a> QueryView<'a> {
         }
     }
 
+    /// Whether the model's own columns are written with its table: when the
+    /// query joins another table, or where a bare name could be an output's.
+    pub(in crate::query) fn qualifies_own(&self) -> bool {
+        self.qualify_own || !self.clauses.joins.is_empty()
+    }
+
     /// Whether an unqualified reference to `column`, a database column name,
     /// is written with the model's table: when it is one of the model's
-    /// columns and the query joins another table.
+    /// columns and the query [qualifies them](Self::qualifies_own).
     pub(in crate::query) fn qualifies_model_column(&self, column: &str) -> bool {
-        !self.clauses.joins.is_empty() && self.model.column_names().contains(&column)
+        self.qualifies_own() && self.model.column_names().contains(&column)
     }
 
     /// One of the model's own columns, bare or qualified with its table,
@@ -70,7 +79,7 @@ impl<'a> QueryView<'a> {
     /// canonicalized and quoted part by part. Validation leaves nothing else
     /// in these slots, so anything else is written as it is.
     pub(crate) fn format_column_for_db(&self, db_type: DatabaseType, column: &str) -> String {
-        self.column_sql_for_db(db_type, column, !self.clauses.joins.is_empty())
+        self.column_sql_for_db(db_type, column, self.qualifies_own())
     }
 
     /// [`format_column_for_db`](Self::format_column_for_db), with one of the
@@ -188,6 +197,8 @@ impl<'a> QueryView<'a> {
             .chain(self.raw_projection().cloned())
             .map(|expression| Expr::cust(expression).into())
             .collect();
+        let terminal = self.terminal_outputs(db_type)?;
+        outputs.extend(terminal.into_iter().map(SelectExpr::from));
 
         for subquery in &self.clauses.subquery_select_expressions {
             let query = subquery.query.select(db_type)?;
@@ -270,22 +281,48 @@ impl<'a> QueryView<'a> {
         Ok(())
     }
 
-    fn group_by_and_having(&self, select: &mut SelectStatement, db_type: DatabaseType) {
-        select.add_group_by(
-            self.clauses
-                .group_by
-                .iter()
-                .map(|column| Expr::cust(self.format_column_for_db(db_type, column))),
-        );
+    /// A computed group is named by its alias in the select list: PostgreSQL
+    /// takes the same expression written twice, with a parameter of its own
+    /// each time, for two different ones.
+    fn group_by_and_having(
+        &self,
+        select: &mut SelectStatement,
+        db_type: DatabaseType,
+    ) -> Result<()> {
+        let mut groups = Vec::with_capacity(self.clauses.group_by.len());
+        for group in &self.clauses.group_by {
+            let sql = match (group.lone_column(), self.group_alias(group)) {
+                (Some(column), _) => self.format_column_for_db(db_type, column),
+                (None, Some(alias)) => db_sql::quote_ident(db_type, alias),
+                (None, None) => {
+                    return Err(Error::query(
+                        "group_by() of a computed value works only with aggregates_per_group(), which selects the value under a name GROUP BY can use",
+                    ));
+                }
+            };
+            groups.push(Expr::cust(sql));
+        }
+        select.add_group_by(groups);
 
         if !self.clauses.having_conditions.is_empty() {
-            let clauses = self
-                .clauses
-                .having_conditions
-                .iter()
-                .map(|clause| self.having_bound(db_type, clause));
+            let several = self.clauses.having_conditions.len() > 1;
+            let mut clauses = Vec::with_capacity(self.clauses.having_conditions.len());
+            for clause in &self.clauses.having_conditions {
+                let bound = self.having_bound(db_type, clause)?;
+                // A raw fragment may hold an `OR`, which would take in its
+                // neighbours.
+                clauses.push(match clause {
+                    HavingClause::Raw { .. } if several => {
+                        let mut grouped = BoundSql::sql("(");
+                        grouped.push(bound).push(")");
+                        grouped
+                    }
+                    _ => bound,
+                });
+            }
             select.and_having(BoundSql::join(clauses, " AND ").into());
         }
+        Ok(())
     }
 
     /// The query's CTEs, `RECURSIVE` when one refers to itself, or `None`
@@ -379,7 +416,7 @@ impl<'a> QueryView<'a> {
         let mut select = SelectStatement::new();
         self.project(&mut select, db_type)?;
         self.add_tables_and_filter(&mut select, db_type)?;
-        self.group_by_and_having(&mut select, db_type);
+        self.group_by_and_having(&mut select, db_type)?;
         if let Some(with) = with {
             select.with_cte(with);
         }

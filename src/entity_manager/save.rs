@@ -6,7 +6,7 @@ use crate::error::Result;
 use crate::model::Model;
 use crate::relations::{HasMany, HasManyThrough, HasOne};
 
-use super::{EntityManager, ManagedModel, model_identity_key};
+use super::{EntityManager, LoadedKey, ManagedModel, model_identity_key};
 
 thread_local! {
     /// The manager whose unit of work is running here, by address; `0` for none.
@@ -108,6 +108,12 @@ where
 /// Run `work` as a unit of work of `entity_manager`: after any the manager is
 /// running already, in one transaction, with the context put back if that
 /// does not commit.
+///
+/// The transaction, or savepoint, begins before the wait for the manager: a
+/// caller inside a transaction holds its connection and savepoint slot when it
+/// gets here, so taking the manager first would let the two wait for each
+/// other. The manager is held until the transaction has ended and its undo
+/// steps have run.
 pub(super) async fn in_unit_of_work<T, Fut>(
     entity_manager: &Arc<EntityManager>,
     work: impl FnOnce() -> Fut + Send + 'static,
@@ -116,14 +122,17 @@ where
     Fut: Future<Output = Result<T>> + Send + 'static,
     T: Send + 'static,
 {
-    let _running = entity_manager.unit_of_work.lock().await;
-    entity_manager
+    // Outlives the transaction below, also when this future is dropped.
+    let mut running = None;
+    let result = entity_manager
         .db
-        .atomically(with_entity_manager_transaction_scope(
-            entity_manager,
-            async move { work().await },
-        ))
-        .await
+        .atomically(async {
+            running = Some(entity_manager.unit_of_work.lock().await);
+            with_entity_manager_transaction_scope(entity_manager, async move { work().await }).await
+        })
+        .await;
+    drop(running);
+    result
 }
 
 /// Save `entity` and sync its loaded relations inside the unit of work the caller
@@ -172,7 +181,7 @@ where
 
 /// Persists one entity held by a loaded relation during a relation sync — or,
 /// when the identity map already holds an identical copy, only syncs that
-/// entity's own relations — and returns its identity key afterwards.
+/// entity's own relations.
 ///
 /// The copies are compared column by column, as a managed flush compares an
 /// entity with its snapshot: their JSON leaves out a field the model's own
@@ -185,7 +194,7 @@ where
 pub(crate) fn sync_related_entity<'a, T>(
     entity: &'a mut T,
     entity_manager: &'a Arc<EntityManager>,
-) -> futures_util::future::BoxFuture<'a, Result<Option<String>>>
+) -> futures_util::future::BoxFuture<'a, Result<()>>
 where
     T: ManagedModel,
 {
@@ -195,7 +204,7 @@ where
 async fn sync_related_entity_inner<T>(
     entity: &mut T,
     entity_manager: &Arc<EntityManager>,
-) -> Result<Option<String>>
+) -> Result<()>
 where
     T: ManagedModel,
 {
@@ -203,7 +212,9 @@ where
     let unchanged = match existing_key.as_deref() {
         Some(key) => match entity_manager.get_by_entity_manager_key::<T>(key) {
             Some(cached) => entity.same_columns(&cached),
-            None => false,
+            // A stored `read_only` row with no tracked copy to differ from was
+            // only read; a new or edited one is saved, which refuses it.
+            None => T::read_only() && !entity.is_new(),
         },
         None => false,
     };
@@ -213,24 +224,22 @@ where
             .tide_sync_entity_manager_relations(entity_manager)
             .await?;
         entity_manager.put(entity);
-        return Ok(existing_key);
+        return Ok(());
     }
 
-    let saved = save_in_scope(entity, entity_manager).await?;
-    let saved_key = super::meta::model_entity_manager_key(&saved)?;
-    *entity = saved;
-    Ok(saved_key)
+    *entity = save_in_scope(entity, entity_manager).await?;
+    Ok(())
 }
 
 /// The keys of `baseline` that `current` no longer holds: the rows a copy of a
 /// relation removed since it loaded. None without a baseline, since nothing can
 /// have left a set that was never recorded.
-fn removed_keys(baseline: Option<&[String]>, current: &[String]) -> Vec<String> {
-    let current: HashSet<&String> = current.iter().collect();
+fn removed_keys(baseline: Option<&[LoadedKey]>, current: &[LoadedKey]) -> Vec<LoadedKey> {
+    let current: HashSet<&str> = current.iter().map(|key| key.identity.as_str()).collect();
     baseline
         .unwrap_or_default()
         .iter()
-        .filter(|key| !current.contains(key))
+        .filter(|key| !current.contains(key.identity.as_str()))
         .cloned()
         .collect()
 }
@@ -238,31 +247,53 @@ fn removed_keys(baseline: Option<&[String]>, current: &[String]) -> Vec<String> 
 /// The keys of `current` that `baseline` did not hold, each once. Without a
 /// baseline every key is new: reporting none would lose a relation set before
 /// it ever loaded, and attaching one already attached is a no-op.
-fn added_keys(baseline: Option<&[String]>, current: &[String]) -> Vec<String> {
-    let baseline: HashSet<&String> = baseline.unwrap_or_default().iter().collect();
-    let mut seen = HashSet::new();
+fn added_keys(baseline: Option<&[LoadedKey]>, current: &[LoadedKey]) -> Vec<String> {
+    let mut seen: HashSet<&str> = baseline
+        .unwrap_or_default()
+        .iter()
+        .map(|key| key.identity.as_str())
+        .collect();
     current
         .iter()
-        .filter(|key| !baseline.contains(key) && seen.insert(*key))
-        .cloned()
+        .filter(|key| seen.insert(&key.identity))
+        .map(|key| key.identity.clone())
         .collect()
+}
+
+/// The row `key` names, which a relation no longer holds: the instance the
+/// identity map tracks, else, once the context was cleared or for a copy
+/// another manager loaded, the row as stored. `None` when it is gone already,
+/// as a trashed one is unless `include_trashed`.
+async fn removed_row<T>(
+    entity_manager: &Arc<EntityManager>,
+    key: &LoadedKey,
+    include_trashed: bool,
+) -> Result<Option<T>>
+where
+    T: Model,
+{
+    if let Some(tracked) = entity_manager.get_by_entity_manager_key::<T>(&key.identity) {
+        return Ok(Some(tracked));
+    }
+    let connection = entity_manager.db.__get_connection()?;
+    crate::internal::find_by_key_values::<T>(&connection, key.values.clone(), include_trashed).await
 }
 
 /// Deletes the entities a copy of an owner's relation held at its baseline but
 /// no longer lists in `current_keys`, and drops them from the identity map.
 pub(crate) async fn delete_detached_entities<T>(
     entity_manager: &Arc<EntityManager>,
-    baseline: Option<&[String]>,
-    current_keys: &[String],
+    baseline: Option<&[LoadedKey]>,
+    current_keys: &[LoadedKey],
 ) -> Result<()>
 where
     T: Model + Clone + Send + Sync + 'static,
 {
     for key in removed_keys(baseline, current_keys) {
-        if let Some(deleted) = entity_manager.get_by_entity_manager_key::<T>(&key) {
+        if let Some(deleted) = removed_row::<T>(entity_manager, &key, false).await? {
             with_entity_manager_db(entity_manager, deleted.delete()).await?;
         }
-        entity_manager.remove_by_entity_manager_key::<T>(&key);
+        entity_manager.remove_by_entity_manager_key::<T>(&key.identity);
     }
 
     Ok(())
@@ -316,8 +347,8 @@ where
     let children = state.cached_mut().map(children).unwrap_or_default();
     let current_keys = children
         .iter()
-        .filter_map(|child| super::meta::model_entity_manager_key(&**child).transpose())
-        .collect::<Result<Vec<String>>>()?;
+        .filter_map(|child| LoadedKey::of(&**child).transpose())
+        .collect::<Result<Vec<_>>>()?;
     delete_detached_entities::<R>(owner.entity_manager, baseline.as_deref(), &current_keys).await?;
 
     let mut updated_keys = Vec::with_capacity(children.len());
@@ -329,7 +360,8 @@ where
                 foreign_key
             )));
         }
-        updated_keys.extend(sync_related_entity(child, owner.entity_manager).await?);
+        sync_related_entity(child, owner.entity_manager).await?;
+        updated_keys.extend(LoadedKey::of(&*child)?);
     }
     state.loaded_keys = Some(updated_keys);
     Ok(())
@@ -412,15 +444,14 @@ where
     if let Some(items) = relation.as_mut() {
         updated_keys.reserve(items.len());
         for item in items.iter_mut() {
-            let key = sync_related_entity(item, owner.entity_manager)
-                .await?
-                .ok_or_else(|| {
-                    crate::Error::query(format!(
-                        "{} relation '{}' requires persisted related keys after save",
-                        owner.table, name
-                    ))
-                })?;
-            related_values.insert(key.clone(), related_value(item)?);
+            sync_related_entity(item, owner.entity_manager).await?;
+            let key = LoadedKey::of(&*item)?.ok_or_else(|| {
+                crate::Error::query(format!(
+                    "{} relation '{}' requires persisted related keys after save",
+                    owner.table, name
+                ))
+            })?;
+            related_values.insert(key.identity.clone(), related_value(item)?);
             updated_keys.push(key);
         }
     }
@@ -428,10 +459,9 @@ where
     let entity_manager = owner.entity_manager;
     let baseline = relation.loaded_keys();
     for key in removed_keys(baseline, &updated_keys) {
-        if let Some(deleted) = entity_manager.get_by_entity_manager_key::<R>(&key)
-            && let Some(value) = deleted.field_value(related_key)
-        {
-            relation.detach(value).await?;
+        // A trashed row's pivot row is still there to remove.
+        if let Some(detached) = removed_row::<R>(entity_manager, &key, true).await? {
+            relation.detach(related_value(&detached)?).await?;
         }
     }
     for key in added_keys(baseline, &updated_keys) {

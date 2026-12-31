@@ -4,7 +4,7 @@ Add `tideorm` to your `Cargo.toml` with one backend feature and the `runtime-tok
 
 ```toml
 [dependencies]
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -18,13 +18,13 @@ Each backend is a Cargo feature that builds its driver:
 
 ```toml
 # PostgreSQL
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 
 # MySQL or MariaDB
-tideorm = { version = "0.20.0", default-features = false, features = ["mysql", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["mysql", "runtime-tokio"] }
 
 # SQLite
-tideorm = { version = "0.20.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 ```
 
 The default feature set is `["postgres", "runtime-tokio"]`. Set `default-features = false` and name your features explicitly: a MySQL- or SQLite-only project that leaves the defaults on still compiles the whole PostgreSQL driver.
@@ -58,7 +58,7 @@ Five features unlock optional APIs. They add no dependencies; they only make the
 | `encrypted-fields` | `#[tideorm(encrypted = "..")]` columns, encrypted on write and decrypted on load; see [Encrypted Fields](encrypted-fields.md) |
 
 ```toml
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext", "entity-manager"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext", "entity-manager"] }
 ```
 
 Each page for a feature-gated API names its feature at the top.

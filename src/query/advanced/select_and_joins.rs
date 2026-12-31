@@ -145,7 +145,41 @@ impl<M: Model> QueryBuilder<M> {
     /// User::query().lock_for_update().validate().unwrap();
     /// ```
     pub fn lock_for_update(mut self) -> Self {
-        self.clauses.lock = Some(LockType::Update);
+        self.clauses.add_lock(LockType::Update);
+        self
+    }
+
+    /// Lock the rows this query reads as
+    /// [`lock_for_update()`](Self::lock_for_update) does, but let other
+    /// transactions insert rows whose foreign key names them
+    /// (`SELECT ... FOR NO KEY UPDATE`, PostgreSQL).
+    ///
+    /// Such an insert takes a lock of its own on the row it references, which
+    /// waits for `lock_for_update()` and not for this one. Use it for a parent
+    /// row the transaction changes without deleting it or changing its key.
+    ///
+    /// ```rust,ignore
+    /// // Orders of this customer can still be added meanwhile.
+    /// let customer = Customer::query()
+    ///     .where_eq(Customer::ID, id)
+    ///     .lock_for_no_key_update()
+    ///     .first_or_fail()
+    ///     .await?;
+    /// ```
+    ///
+    /// CockroachDB takes the lock of `lock_for_update()` for it, so there such
+    /// inserts wait. MySQL and MariaDB have no such lock, so the query fails
+    /// there when it runs. SQLite renders nothing, as for `lock_for_update()`,
+    /// which wins when both are called.
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String }
+    /// User::query().where_eq("id", 1).lock_for_no_key_update().validate().unwrap();
+    /// ```
+    pub fn lock_for_no_key_update(mut self) -> Self {
+        self.clauses.add_lock(LockType::NoKeyUpdate);
         self
     }
 
@@ -155,8 +189,9 @@ impl<M: Model> QueryBuilder<M> {
     ///
     /// Use it to keep a row the transaction depends on, such as a parent it
     /// is adding children to, from changing or being deleted under it.
-    /// [`lock_for_update()`](Self::lock_for_update) wins when both are
-    /// called. SQLite renders nothing, as for `lock_for_update()`. TiDB
+    /// [`lock_for_update()`](Self::lock_for_update) and
+    /// [`lock_for_no_key_update()`](Self::lock_for_no_key_update) win over it.
+    /// SQLite renders nothing, as for `lock_for_update()`. TiDB
     /// refuses a shared lock unless its `tidb_enable_noop_functions` is on.
     ///
     /// ```
@@ -166,14 +201,13 @@ impl<M: Model> QueryBuilder<M> {
     /// User::query().where_eq("id", 1).lock_for_share().validate().unwrap();
     /// ```
     pub fn lock_for_share(mut self) -> Self {
-        self.clauses.lock.get_or_insert(LockType::Share);
+        self.clauses.add_lock(LockType::Share);
         self
     }
 
     /// Leave out the rows another transaction holds locked instead of waiting
     /// for them (`... SKIP LOCKED`), with
-    /// [`lock_for_update()`](Self::lock_for_update) or
-    /// [`lock_for_share()`](Self::lock_for_share).
+    /// [`lock_for_update()`](Self::lock_for_update) or another row lock.
     ///
     /// Workers taking jobs from one table each get a different row:
     ///
@@ -204,7 +238,7 @@ impl<M: Model> QueryBuilder<M> {
 
     /// Fail at once instead of waiting for a row another transaction holds
     /// locked (`... NOWAIT`), with [`lock_for_update()`](Self::lock_for_update)
-    /// or [`lock_for_share()`](Self::lock_for_share). The error is a
+    /// or another row lock. The error is a
     /// [`LockNotAvailable`](crate::error::DbFailureKind::LockNotAvailable)
     /// failure, which [`Error::is_retryable`](crate::Error::is_retryable)
     /// counts as retryable.

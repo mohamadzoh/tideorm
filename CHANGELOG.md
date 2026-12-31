@@ -5,6 +5,158 @@ All notable changes to TideORM will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-31
+
+### Added
+
+- `Expression`, a value the database computes from a row: `+`, `-` and `*` on typed columns,
+  numbers and other expressions, `Column::coalesce`, and `Expression::when(..).otherwise(..)` for a
+  `CASE`. Its comparisons are conditions:
+  `where_col((Order::PRICE * Order::QUANTITY - Order::PAID).gt(0))`. Values are bound and read as
+  the type of the column beside them, and mixed types are an error.
+- `order_by`, `order_asc`, `order_desc`, `reorder` and `order_nulls_last` take an `Expression`:
+  `order_desc(Purchase::PRICE * Purchase::QUANTITY)`, or a `CASE`.
+- `update_all().set_from(column, expression)` writes a value computed from the row as it was before
+  the update, on every backend. MySQL and MariaDB refuse two assignments that read each other's
+  columns.
+- `Aggregate::sum`, `avg`, `min`, `max` and `count_distinct` take an `Expression`:
+  `Aggregate::sum(Order::PRICE * Order::QUANTITY)`. `Aggregate::filter(|o| ..)` computes one over
+  the rows its conditions keep, on every backend. Both work in `aggregates()`,
+  `aggregates_per_group()`, `having()` and `order_by_aggregate()`.
+- `having()` compares an aggregate with another aggregate or with an expression of the `group_by()`
+  columns: `Aggregate::sum(Order::TOTAL).gt(Aggregate::sum(Order::COST))`.
+- `order_by_aggregate(aggregate, order)` orders the groups of a `group_by()` query.
+- `group_by()` takes an `Expression`, read with `aggregates_per_group()`.
+- `bucket(DateUnit::Month)` and `bucket_in(DateUnit::Day, "+03:00")` on date and timestamp columns
+  and expressions give the first day of the day, month or year, read as a `NaiveDate` on every
+  backend. Zones are `UTC`, an offset, or (not on SQLite) an `Area/Location` name; a name a MySQL or
+  MariaDB server does not know is an error.
+- `where_icontains` (with `or_where_` and `and_where_` forms) and `Column::icontains` on text
+  columns: a literal `contains` that ignores case on every backend. SQLite folds ASCII letters
+  only; on a server the column's collation decides beyond that.
+- The conditions inside a `where_has`, `where_doesnt_have`, `with_count` or
+  `order_by_related_count` closure can compare with, and filter on, the enclosing query's row:
+  `m.where_column_gt(Message::columns.created_at, Chat::columns.last_read_at)`.
+- `or_where_has` and `or_where_doesnt_have` on a query, and these with `and_where_has` and
+  `and_where_doesnt_have` after `begin_or()`.
+- `on_conflict(..).insert_if_absent(model)` inserts a model unless a row with its conflict columns
+  is there, and says which happened: `Some(row)` when it inserted, `None` when the stored row was
+  left untouched.
+- `order_nulls_last(column, order)` puts NULLs last on every backend, in either direction, and
+  `in_random_order()` orders by the backend's random function.
+- `order_by_raw_with(sql, params, order)`: `order_by_raw()` whose `?` placeholders bind values, as
+  `where_raw_with` and `having_raw_with` do.
+- `lock_for_no_key_update()` locks rows as `lock_for_update()` does, but lets other transactions
+  insert rows whose foreign key names them (PostgreSQL's `FOR NO KEY UPDATE`). MySQL and MariaDB
+  have no such lock and refuse it.
+- `first_or_create()` and `update_or_create()` take `where_null()` and `where_eq(column, None)`:
+  the created row holds NULL there, and a field that cannot hold NULL is an error.
+- `translations::Translated<T>`: a model field holding one value per language in its own JSON
+  column (`Translated` or `Option<Translated>` for text), with fallback-language reads and no
+  trait to implement. `HasTranslations` is unchanged.
+- `#[tideorm(read_only)]` maps a view, or a table something else writes: every write through
+  TideORM is refused before callbacks run or anything is sent, and schema sync (`force_sync`
+  included) and `SchemaGenerator` leave its table alone.
+- `Database::check_schema()` and `check_schema_for::<(..)>()` report every table and column the
+  models read and the database lacks, without changing it.
+- `Database::try_transaction()` and `try_atomically()` return an error type of your own that
+  implements `From<tideorm::Error>`; either kind of error rolls back.
+- `Column::alias("author_name")` names a typed column's result in `select()` and `add_select()`:
+  `Book::query().join::<Author>(..).select((Book::TITLE, Author::NAME.alias("author_name")))`.
+- `update_all().set_null(column)` writes NULL; a typed column must be an `Option` field's.
+- A book page, [When Mistakes Are Caught](docs/when-mistakes-are-caught.md), lists what fails to
+  compile and what is refused at run time, and shows how to check a query in a unit test.
+
+### Changed
+
+- The `Default` of a model starts a field with its `#[tideorm(default = "..")]` when that is a plain
+  value of the field's type (`true`, a number, `'text'` for a `String`), so
+  `create(Offer { ..Default::default() })` stores what the column's `DEFAULT` says. It stored the
+  Rust type's default. Defaults the database computes are unchanged.
+- `UpdateValue` is `#[non_exhaustive]` and has an `Expression` variant: a `match` on it needs a
+  wildcard arm.
+- The scope names the new builder methods take (`where_icontains`, `or_where_has`,
+  `order_nulls_last`, `in_random_order` and the others above) are reserved: a
+  `#[tideorm::scopes]` method of one of those names no longer compiles. Rename the scope.
+- On PostgreSQL, schema sync puts a model that declares no schema where its queries go: the table
+  `search_path` finds, else a new one in the current schema. It used `public` whatever
+  `search_path` said.
+- On SQLite a timestamp with an offset is stored and compared as its UTC time (see the drivers'
+  changelog). Rows stored with another offset keep their text, which sorts by the offset it was
+  written with.
+- `force_sync` on SQLite drops tables with foreign keys off, so rows of tables that sync was not
+  given are no longer deleted or nulled by the drop. On PostgreSQL it logs a warning naming each
+  view its `CASCADE` drops.
+- `with_count` and `order_by_related_count` refuse a related query holding both `select()` and
+  `distinct()`, whose distinct values the count never followed.
+- A relation key that its kind does not read, and that names a column the relation does not join
+  on, is a compile error naming the key to use: `owner_key = "email"` on a `HasMany` joined on the
+  primary key instead.
+- A statement on a pinned session, from outside the transaction open on it, waits for that
+  transaction to end. It used to run inside it, and was rolled back with it.
+- `first_or_create` and `update_or_create` refuse a filter on a `created_at` or `updated_at` that
+  TideORM stamps: the created row never matched it, so every call created another.
+- The `min`, `max` and `range` rules fail text that is not a number, which they let through.
+- Two seeds of one name are refused, and a rollback finds every seed it is to revert before it
+  reverts any.
+- An `if_not_exists` index that PostgreSQL and SQLite skip because another table holds its name is
+  logged as a warning.
+
+### Fixed
+
+- A `?` inside square brackets of a raw template is a placeholder, so
+  `where_raw_with("x = ANY(ARRAY[?::text])", ..)` works.
+- A column comparison such as `where_column_eq("id", "secret")` is refused when its right-hand
+  column is encrypted; only the left one was checked.
+- `first_or_create()` with a JSON `null` filter on a JSON column stores the JSON `null` document,
+  not SQL NULL.
+- `update()` compares a model only with what this task read from the database it writes to. A copy
+  read from one database and updated in another skipped the columns the two did not share.
+- `restore()` writes only the cleared stamp and what this copy changed; it wrote every column back.
+- Eager loading matches enum and other keys whose serde form differs from the stored value, and
+  keeps the trashed rows a relation's filter asks for when keys match only by collation.
+- Models take `super::` paths and `Self` in field and relation types.
+- Saving an aggregate deletes a removed child, or detaches a removed link, that the entity manager
+  no longer tracks, after `clear()` or through another manager.
+- Two flushes of one entity manager beside a nested transaction no longer wait for each other for
+  ever.
+- Concurrent upserts of one new key on MySQL and MariaDB no longer fail with a deadlock.
+- MariaDB rolls the whole transaction back when a row it reads for writing changed since the
+  transaction's snapshot (error 1020, by default from 11.6). The transaction now ends there, as
+  after a deadlock; its later statements committed one by one.
+- On MySQL and MariaDB an engine insert holding its auto-increment key reports that key, negative
+  ones included, and a one-row `on_conflict_do_nothing` insert reports a duplicate key as the
+  conflict.
+- The SQL builder keeps the parentheses of an `OR` inside chained conditions, and refuses an
+  `UPDATE` or an `ON CONFLICT` update that sets no column.
+- A MySQL or MariaDB transaction that a statement inside it committed (`TRUNCATE`, DDL,
+  `LOCK TABLES`) no longer reports a rollback that undid nothing: `test_transaction` and nested
+  transactions fail with an `Error::Transaction` saying so.
+- A transaction rolled back because its handle leaked restores dirty tracking and the entity
+  manager's state at once, not when the stray handle drops.
+- MySQL and MariaDB array filters (`where_array_contains`, `_overlaps`, `_contained_by`) compare
+  whole elements, as the other backends do: `{"a": 1}` no longer matches an element
+  `{"a": 1, "b": 2}`.
+- Several `having_raw` conditions no longer mix: an `OR` inside one stays inside it.
+- `chunk()`, `chunks()`, `stream()` and `cursor_paginate()` page by the key's database value, so
+  byte keys and keys with a serde form of their own work; a cursor of another key type is an
+  `Error::Validation`.
+- `in_order_of` places the rows holding NULL where its list has a JSON `null`.
+- A PostgreSQL proximity search of many words no longer builds a query of unbounded size.
+- Several changes to one column in one `alter_table` no longer undo each other on MySQL and
+  MariaDB, `change_column` keeps the column's other attributes under `ANSI_QUOTES`, and a default
+  set alone works on `TEXT`, `BLOB`, `JSON` and current-time columns.
+- Changing a PostgreSQL `serial` column to `BIGINT` widens its sequence, which stayed 32-bit.
+- The migration and seed lock on MySQL and MariaDB is no longer lost when a run outlasts the
+  server's `wait_timeout`.
+- `ColumnInfo::unique` is false for a column that is one part of an expression index and for an
+  index PostgreSQL holds as invalid, and the SQLite schema file writes views in creation order.
+- An encrypted field that does not decode into its type no longer quotes the decrypted value in
+  the error.
+- The JSON methods of `HasTranslations` leave out the model's hidden fields.
+- The `email` rule accepts an apostrophe, and `is_safe_key` refuses control characters and an
+  encoded `..`.
+
 ## [0.20.0] - 2026-12-25
 
 Requires `tideorm-engine` 0.4, which requires `tideorm-driver` 0.3.

@@ -1,7 +1,7 @@
 use crate::config::DatabaseType;
 use crate::database::Database;
 use crate::error::{Error, ErrorContext, Result};
-use crate::internal::sql_safety::quote_qualified;
+use crate::internal::sql_safety::{quote_ident, quote_qualified};
 use crate::internal::{ConnectionTrait, OrmConnection, build_statement, translate_error};
 use crate::migration::ddl::{self, ColumnDefinition};
 use crate::migration::{ColumnType, StringLen, can_auto_increment, column_type_sql};
@@ -9,7 +9,7 @@ use crate::model::IndexDefinition;
 use crate::schema::{ColumnSchema, TableSchema, catalog};
 use crate::{tide_debug, tide_info, tide_warn};
 
-use super::SyncRegistry;
+use super::{SyncRegistry, merge_schema};
 
 /// Column definition for TideORM schema synchronization
 #[derive(Debug, Clone)]
@@ -36,7 +36,8 @@ crate::schema::column_declaration_methods!(ColumnDef, col_type: ColumnType);
 pub struct ModelSchema {
     /// Table name in the database
     pub table_name: String,
-    /// Schema name (default: "public")
+    /// The schema the model declares; empty when it declares none, which is
+    /// the connection's current schema on PostgreSQL.
     pub schema_name: String,
     /// Column definitions
     pub columns: Vec<ColumnDef>,
@@ -46,14 +47,11 @@ pub struct ModelSchema {
     pub indexes: Vec<IndexDefinition>,
 }
 
-/// The schema a [`ModelSchema`] names until [`ModelSchema::schema`] sets one.
-const DEFAULT_SCHEMA: &str = "public";
-
 /// The database a MySQL catalog probe or statement has to name for `schema`:
 /// the declared one, or `None` for the connected database. MySQL's schema *is*
-/// a database, and the PostgreSQL-flavoured default names none.
+/// a database, and PostgreSQL's `public` names none.
 fn mysql_database(schema: &str) -> Option<&str> {
-    (!schema.is_empty() && schema != DEFAULT_SCHEMA).then_some(schema)
+    (!schema.is_empty() && schema != "public").then_some(schema)
 }
 
 impl ModelSchema {
@@ -61,7 +59,7 @@ impl ModelSchema {
     pub fn new(table_name: impl Into<String>) -> Self {
         Self {
             table_name: table_name.into(),
-            schema_name: DEFAULT_SCHEMA.to_string(),
+            schema_name: String::new(),
             columns: Vec::new(),
             primary_keys: Vec::new(),
             indexes: Vec::new(),
@@ -127,9 +125,12 @@ impl ModelSchema {
 }
 
 pub(super) async fn sync_model_schemas(db: &Database, force_sync: bool) -> Result<()> {
-    let models = SyncRegistry::get_all_schemas();
+    let mut models = SyncRegistry::get_all_schemas();
     let conn = db.__internal_connection()?;
     let backend = conn.get_database_backend();
+    if backend == DatabaseType::Postgres {
+        models = in_their_schemas(&conn, models).await?;
+    }
 
     let mut existing = Vec::with_capacity(models.len());
     for model in &models {
@@ -139,7 +140,7 @@ pub(super) async fn sync_model_schemas(db: &Database, force_sync: bool) -> Resul
     // Every drop runs before any create, so a table is dropped before the
     // tables it references, whatever order the models registered in.
     if force_sync {
-        super::recreate::drop_tables(&conn, backend, &models, &existing).await?;
+        super::recreate::drop_tables(db, &conn, backend, &models, &existing).await?;
     }
 
     for (model, table_exists) in models.iter().zip(existing) {
@@ -163,6 +164,43 @@ pub(super) async fn sync_model_schemas(db: &Database, force_sync: bool) -> Resul
     Ok(())
 }
 
+/// `models` with a PostgreSQL schema given to each that declares none, those of
+/// one table then merged.
+async fn in_their_schemas(
+    conn: &OrmConnection,
+    models: Vec<ModelSchema>,
+) -> Result<Vec<ModelSchema>> {
+    let mut merged = Vec::with_capacity(models.len());
+    for mut model in models {
+        if model.schema_name.is_empty() {
+            model.schema_name = unqualified_schema(conn, &model.table_name).await?;
+        }
+        merge_schema(&mut merged, model);
+    }
+    Ok(merged)
+}
+
+/// The PostgreSQL schema the model's queries reach `table` in: that of the table
+/// `search_path` finds, else the current one. A new table in the current schema
+/// would hide one found further along the path.
+pub(super) async fn unqualified_schema(conn: &impl ConnectionTrait, table: &str) -> Result<String> {
+    let sql = "SELECT COALESCE((SELECT n.nspname FROM pg_class c \
+               JOIN pg_namespace n ON n.oid = c.relnamespace \
+               WHERE c.oid = to_regclass($1)), current_schema())::text AS name";
+    let table = quote_ident(DatabaseType::Postgres, table);
+    let rows = catalog::query(conn, DatabaseType::Postgres, sql, vec![table.into()]).await?;
+    let schema = match rows.first() {
+        Some(row) => catalog::get::<Option<String>>(row, "name")?,
+        None => None,
+    };
+    schema.ok_or_else(|| {
+        Error::configuration(
+            "Cannot tell which schema to use: the connection's search_path names no schema \
+             that exists, so create one or set search_path",
+        )
+    })
+}
+
 /// Create the model's declared indexes the table lacks.
 ///
 /// On a table sync has just created, a failure is an error: the model's own
@@ -176,7 +214,16 @@ async fn sync_indexes(
     new_table: bool,
 ) -> Result<()> {
     for index in &model.indexes {
-        check_index_owner(conn, model, backend, &index.name).await?;
+        // `IF NOT EXISTS` hides a name another table holds, on repeated syncs
+        // too.
+        catalog::check_index_owner(
+            conn,
+            backend,
+            qualifying_schema(model, backend),
+            &model.table_name,
+            &index.name,
+        )
+        .await?;
         // MySQL has no `CREATE INDEX IF NOT EXISTS`, so ask the catalog first.
         if matches!(backend, DatabaseType::MySQL | DatabaseType::MariaDB)
             && catalog::mysql_index_exists(
@@ -218,32 +265,6 @@ async fn sync_indexes(
     Ok(())
 }
 
-/// Index names are schema-wide on SQLite and PostgreSQL. IF NOT EXISTS
-/// otherwise hides a collision with another table, including on repeated syncs.
-async fn check_index_owner(
-    conn: &OrmConnection,
-    model: &ModelSchema,
-    backend: DatabaseType,
-    index: &str,
-) -> Result<()> {
-    let owner =
-        catalog::index_table(conn, backend, qualifying_schema(model, backend), index).await?;
-    if let Some(owner) = owner {
-        let matches = if backend == DatabaseType::SQLite {
-            owner.eq_ignore_ascii_case(&model.table_name)
-        } else {
-            owner == model.table_name
-        };
-        if !matches {
-            return Err(Error::configuration(format!(
-                "Index '{index}' belongs to table '{owner}', not '{}'; choose a distinct index name",
-                model.table_name
-            )));
-        }
-    }
-    Ok(())
-}
-
 /// Run one DDL statement against `model`'s table, keeping the statement and
 /// the table on the error.
 pub(super) async fn execute_ddl(
@@ -267,7 +288,9 @@ pub(super) async fn execute_ddl(
 
 /// The schema a model's DDL has to be qualified with, if any.
 ///
-/// PostgreSQL qualifies with the model's schema, `public` by default. On MySQL
+/// PostgreSQL qualifies with the model's schema, which sync sets to the
+/// current one for a model declaring none, so that no `DROP` follows
+/// `search_path` into another. On MySQL
 /// the schema is a database, named only when the model declared one; SQLite
 /// has none. The catalog probes resolve the same way, so the table is created
 /// where they look for it - and where the model's queries go.

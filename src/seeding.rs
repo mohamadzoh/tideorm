@@ -247,26 +247,30 @@ impl Seeder {
     }
 
     /// Revert the last `steps` seeds the ledger records, newest first, reading
-    /// the ledger once: each revert removes the entry it pops, and is recorded
-    /// in `result`.
+    /// the ledger once, and record each in `result`.
     async fn rollback_steps_locked(
         &self,
         database: &Database,
         steps: usize,
         result: &mut SeedResult,
     ) -> Result<()> {
-        let mut executed = open_ledger(database).await?.keys(database).await?;
+        let executed = open_ledger(database).await?.keys(database).await?;
 
-        for _ in 0..steps {
-            let Some(last_name) = executed.pop() else {
-                break;
-            };
-            let seed = self.find(&last_name).map_err(|_| {
-                Error::not_found(format!(
-                    "Seed '{}' is the last one the _seeds table records, but this seeder does not register it; register it again to roll it back, or delete its _seeds row",
-                    last_name
-                ))
-            })?;
+        // Every seed is found before any is reverted, so a missing one does
+        // not leave the rollback part done.
+        let seeds = executed
+            .iter()
+            .rev()
+            .take(steps)
+            .map(|name| {
+                self.find(name).map_err(|_| {
+                    Error::not_found(format!(
+                        "Seed '{name}' is recorded in the _seeds table, but this seeder does not register it, so nothing was rolled back; register it again, or delete its _seeds row"
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for seed in seeds {
             result.rolled_back.push(revert(seed, database).await?);
         }
 
@@ -294,6 +298,8 @@ impl Seeder {
     pub async fn refresh(&self) -> std::result::Result<SeedResult, SeedFailure> {
         let database = self.db()?;
         let mut result = SeedResult::default();
+        // Before the reset deletes anything the run could not put back.
+        self.sort_seeds_by_priority_and_deps()?;
         let outcome = with_seed_lock(&database, async {
             self.reset_locked(&database, &mut result).await?;
             self.run_locked(&database, &mut result).await
@@ -341,6 +347,16 @@ impl Seeder {
             .enumerate()
             .map(|(index, seed)| (seed.name(), index))
             .collect();
+        if let Some((_, seed)) = seeds
+            .iter()
+            .enumerate()
+            .find(|&(index, seed)| index_by_name[seed.name()] != index)
+        {
+            return Err(Error::configuration(format!(
+                "Two seeds are named '{}'; the _seeds table tells seeds apart by name",
+                seed.name()
+            )));
+        }
         let edges: Vec<(usize, usize)> = seeds
             .iter()
             .enumerate()

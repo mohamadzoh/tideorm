@@ -46,7 +46,7 @@ Set `TIDE_LOG_QUERIES` to `1` or `true` while developing:
 TIDE_LOG_QUERIES=true cargo run
 ```
 
-Every statement is then printed to stderr as `[TideORM DEBUG] Query: <sql>`. Query-builder statements print before they run; typed CRUD (`find`, `save`, `update`, `delete`, upserts), raw SQL and migration DDL print once they complete. Bound values are never printed: a statement appears with its markers (`$1`, `?`). The variable is read once, when the first statement runs; any other value, `false` and `0` included, leaves it off.
+Every statement is then printed to stderr as `[TideORM DEBUG] Query: <sql>`. Query-builder statements print before they run; typed CRUD (`find`, `save`, `update`, `delete`, upserts), raw SQL and migration DDL print once they complete. A statement appears with its markers (`$1`, `?`), not its bound values; a database error message, though, can quote one (MySQL's `Duplicate entry '..'`). The variable is read once, when the first statement runs; any other value, `false` and `0` included, leaves it off.
 
 `TIDE_LOG_QUERIES` also turns on the `QueryLogger`'s history and statistics (below), so `QueryLogger::history()` has the statements too.
 
@@ -87,7 +87,7 @@ The level decides only what is printed; an enabled logger keeps its history and 
 
 The level also governs TideORM's own status lines (`[TideORM] ..`) and warnings (`[TideORM WARN] ..`), which print unless the level is set to `Off` or `Error`.
 
-What the logger records: query-builder statements, tagged with their table, and every statement the engine runs (typed CRUD, raw SQL, migration DDL), once it completes, with its duration, row count and error. Bound values are never recorded.
+What the logger records: query-builder statements, tagged with their table, and every statement the engine runs (typed CRUD, raw SQL, migration DDL), once it completes, with its duration, row count and error. Bound values are not recorded with the statement, but the error is the database's own text, which can quote a value (a duplicate key, for one).
 
 ### Reading the History and Statistics
 

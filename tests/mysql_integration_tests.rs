@@ -51,6 +51,9 @@ mod parity;
 #[path = "support/catalog_parity.rs"]
 mod catalog_parity;
 
+#[path = "support/features/mod.rs"]
+mod features;
+
 #[path = "support/review_backend.rs"]
 mod review_backend;
 

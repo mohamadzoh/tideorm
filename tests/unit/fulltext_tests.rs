@@ -937,6 +937,14 @@ fn test_postgres_proximity_finds_the_words_within_the_distance_either_way() {
             .count(),
         127
     );
+    // A long text, which a client may send, shares the limit between its pairs.
+    let long = vec!["word"; 129].join(" ");
+    assert_eq!(
+        sanitize_postgres_proximity_tsquery(&long, 64)
+            .matches(" | ")
+            .count(),
+        128 * 63
+    );
 }
 
 #[test]

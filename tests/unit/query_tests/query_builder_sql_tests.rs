@@ -598,15 +598,14 @@ fn test_build_select_sql_with_params_parameterizes_mysql_array_predicates() {
         .build_select_sql_with_params_for_db(DatabaseType::MySQL)
         .unwrap();
 
-    assert!(sql.contains("JSON_CONTAINS(`tags`, ?)"));
-    assert!(sql.contains("(JSON_CONTAINS(`tags`, ?) OR JSON_CONTAINS(`tags`, ?))"));
+    let holds = "CAST(? AS JSON) MEMBER OF(`tags`)";
+    assert!(sql.contains(&format!("({holds} AND {holds})")), "{sql}");
+    assert!(sql.contains(&format!("({holds} OR {holds})")), "{sql}");
     assert!(!sql.contains("ops'"));
-    assert_eq!(params.len(), 3);
-    assert!(
-        matches!(params.first(), Some(Value::String(Some(json))) if json == "[\"ops'\",\"core\"]")
-    );
-    assert!(matches!(params.get(1), Some(Value::String(Some(json))) if json == "\"ops'\""));
-    assert!(matches!(params.get(2), Some(Value::String(Some(json))) if json == "\"core\""));
+    let texts: Vec<_> = ["\"ops'\"", "\"core\"", "\"ops'\"", "\"core\""]
+        .map(Value::from)
+        .into();
+    assert_eq!(params, texts);
 }
 
 #[test]
@@ -1063,4 +1062,61 @@ fn test_window_shorthands_take_any_number_of_partition_columns() {
         lag.contains("LAG(\"id\", 2) OVER (ORDER BY \"id\" ASC)"),
         "{lag}"
     );
+}
+
+#[test]
+fn test_where_icontains_ignores_case_on_every_backend() {
+    let query = QueryBuilder::<QueryTestUser>::new().where_icontains("name", "A_%");
+    let render = |db_type| {
+        query
+            .view()
+            .build_select_sql_with_params_for_db(db_type)
+            .unwrap()
+    };
+    let pattern = vec![Value::String(Some("%A!_!%%".to_string()))];
+
+    let (sql, params) = render(DatabaseType::Postgres);
+    assert!(sql.ends_with("WHERE \"name\" ILIKE $1 ESCAPE '!'"), "{sql}");
+    assert_eq!(params, pattern);
+
+    for db_type in [DatabaseType::MySQL, DatabaseType::MariaDB] {
+        let (sql, params) = render(db_type);
+        assert!(
+            sql.ends_with("WHERE LOWER(`name`) LIKE LOWER(?) ESCAPE '!'"),
+            "{sql}"
+        );
+        assert_eq!(params, pattern);
+    }
+
+    let (sql, params) = render(DatabaseType::SQLite);
+    assert!(sql.contains("lower(raw_hay)"), "{sql}");
+    assert!(!sql.contains("LIKE 'A'"), "{sql}");
+    assert_eq!(params, vec![Value::String(Some("A_%".to_string()))]);
+}
+
+#[test]
+fn test_where_has_names_the_enclosing_rows() {
+    let same_name = |q: QueryBuilder<ScopedQueryTestUser>| {
+        q.where_column_eq("role", QueryTestUser::columns.name)
+    };
+    let outer = QueryBuilder::<QueryTestUser>::new().where_has("id", "id", same_name);
+    // Over its own table, the table's name means the nearest of those rows.
+    let nested = QueryBuilder::<QueryTestUser>::new().where_has(
+        "id",
+        "id",
+        |q: QueryBuilder<QueryTestUser>| q.where_has("id", "id", same_name),
+    );
+
+    for (db_type, quote) in [
+        (DatabaseType::Postgres, '"'),
+        (DatabaseType::MySQL, '`'),
+        (DatabaseType::MariaDB, '`'),
+        (DatabaseType::SQLite, '"'),
+    ] {
+        for (query, table) in [(&outer, "query_test_users"), (&nested, "tideorm_related")] {
+            let sql = query.build_sql_preview_for(db_type);
+            let expected = format!("{quote}role{quote} = {quote}{table}{quote}.{quote}name{quote}");
+            assert!(sql.contains(&expected), "{expected}: {sql}");
+        }
+    }
 }

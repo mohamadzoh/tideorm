@@ -2,11 +2,10 @@
 //! `MODIFY COLUMN` writes whole.
 
 use crate::config::DatabaseType;
-use crate::internal::sql_safety::quote_ident;
-use crate::migration::ddl::{current_time_for, is_current_timestamp};
+use crate::migration::ddl::{ColumnDefinition, current_time_for, is_current_timestamp};
 
 /// A MySQL column's declaration, as `SHOW CREATE TABLE` writes it.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct KeptAttributes {
     /// Its type: `int(11)`, `varchar(20)`, `enum('a','b')`.
     pub(super) column_type: String,
@@ -87,6 +86,65 @@ fn definition_words(text: &str) -> Vec<(usize, usize)> {
     words
 }
 
+/// The declaration `column` has once `ADD COLUMN` added it, for a later change
+/// in the same alteration to restate.
+pub(super) fn added_column_attributes(
+    column: &ColumnDefinition,
+    db_type: DatabaseType,
+) -> Option<KeptAttributes> {
+    let mut column = column.clone();
+    // Restated, `UNIQUE` would add a second index, and MySQL's column `CHECK`
+    // a second constraint; MariaDB's belongs to the column and would be lost.
+    column.unique = false;
+    if db_type == DatabaseType::MySQL {
+        column.check = None;
+    }
+    mysql_column_attributes(&column.to_sql(db_type), &column.name)
+}
+
+/// What follows the name on `line` of a `SHOW CREATE TABLE` when it declares
+/// `column`. The name is in backticks, in double quotes under `ANSI_QUOTES`,
+/// or bare under `sql_quote_show_create=0`.
+fn after_column_name<'a>(line: &'a str, column: &str) -> Option<&'a str> {
+    // The words a key or constraint line starts with, never a bare column's.
+    const KEY_LINES: [&str; 10] = [
+        "PRIMARY",
+        "UNIQUE",
+        "KEY",
+        "INDEX",
+        "FULLTEXT",
+        "SPATIAL",
+        "CONSTRAINT",
+        "FOREIGN",
+        "CHECK",
+        "PERIOD",
+    ];
+    let (name, rest) = match line.chars().next()? {
+        quote @ ('`' | '"') => {
+            let mut name = String::new();
+            let mut characters = line.char_indices().skip(1).peekable();
+            loop {
+                let (index, character) = characters.next()?;
+                if character != quote {
+                    name.push(character);
+                } else if characters.next_if(|&(_, next)| next == quote).is_some() {
+                    name.push(quote);
+                } else {
+                    break (name, &line[index + 1..]);
+                }
+            }
+        }
+        _ => {
+            let (word, rest) = line.split_at(line.find(' ')?);
+            if KEY_LINES.iter().any(|key| word.eq_ignore_ascii_case(key)) {
+                return None;
+            }
+            (word.to_string(), rest)
+        }
+    };
+    (name.eq_ignore_ascii_case(column) && rest.starts_with(' ')).then_some(rest)
+}
+
 /// What `create_table`, a MySQL or MariaDB `SHOW CREATE TABLE`, declares for
 /// `column`: its type, its character set and collation, and after them
 /// `NOT NULL DEFAULT '5'`, `NOT NULL AUTO_INCREMENT`,
@@ -113,12 +171,9 @@ pub(super) fn mysql_column_attributes(create_table: &str, column: &str) -> Optio
         "REFERENCES",
     ];
 
-    let quoted = quote_ident(DatabaseType::MySQL, column);
-    let definition = create_table.lines().map(str::trim).find_map(|line| {
-        let head = line.get(..quoted.len())?;
-        let rest = line.get(quoted.len()..)?;
-        (head.eq_ignore_ascii_case(&quoted) && rest.starts_with(' ')).then_some(rest)
-    })?;
+    let definition = create_table
+        .lines()
+        .find_map(|line| after_column_name(line.trim(), column))?;
     let definition = definition.trim().trim_end_matches(',');
     let mut character: Vec<&str> = Vec::new();
     // Where the type ends: at the first word that is not part of it.

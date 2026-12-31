@@ -2,6 +2,8 @@ use super::*;
 
 use std::hash::{Hash, Hasher};
 
+use crate::query::expression::{Expression, ExpressionNode};
+
 fn hash_condition_value<H: Hasher>(value: &ConditionValue, hasher: &mut H) {
     std::mem::discriminant(value).hash(hasher);
     match value {
@@ -16,6 +18,10 @@ fn hash_condition_value<H: Hasher>(value: &ConditionValue, hasher: &mut H) {
         ConditionValue::Column(other) | ConditionValue::Invalid(other) => other.hash(hasher),
         ConditionValue::RawTemplate { sql, values } => hash_fragment(sql, values, hasher),
         ConditionValue::Subquery(subquery) => subquery.hash_into(hasher),
+        ConditionValue::Expression(comparison) => {
+            hash_expression(&comparison.left, hasher);
+            hash_expression(&comparison.right, hasher);
+        }
     }
 }
 
@@ -56,5 +62,41 @@ pub(super) fn hash_or_group<H: Hasher>(group: &OrGroup, hasher: &mut H) {
     group.nested_groups.len().hash(hasher);
     for nested_group in &group.nested_groups {
         hash_or_group(nested_group, hasher);
+    }
+}
+
+/// Hash what `expression` is made of, each value as it binds.
+pub(in crate::query) fn hash_expression<H: Hasher>(expression: &Expression, hasher: &mut H) {
+    std::mem::discriminant(&expression.0).hash(hasher);
+    match &expression.0 {
+        ExpressionNode::Column(text) | ExpressionNode::Invalid(text) => text.hash(hasher),
+        ExpressionNode::Value(value) => value.hash_binding(hasher),
+        ExpressionNode::Arithmetic(left, operator, right) => {
+            operator.hash(hasher);
+            hash_expression(left, hasher);
+            hash_expression(right, hasher);
+        }
+        ExpressionNode::Coalesce(values) => {
+            values.len().hash(hasher);
+            for value in values {
+                hash_expression(value, hasher);
+            }
+        }
+        ExpressionNode::Case { arms, otherwise } => {
+            arms.len().hash(hasher);
+            for (condition, then) in arms {
+                hash_or_group(condition, hasher);
+                hash_expression(then, hasher);
+            }
+            otherwise.is_some().hash(hasher);
+            if let Some(otherwise) = otherwise {
+                hash_expression(otherwise, hasher);
+            }
+        }
+        ExpressionNode::Bucket { of, unit, zone } => {
+            (unit, zone).hash(hasher);
+            hash_expression(of, hasher);
+        }
+        ExpressionNode::One => {}
     }
 }

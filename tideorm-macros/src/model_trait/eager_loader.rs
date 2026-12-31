@@ -165,13 +165,6 @@ pub(super) fn generate_typed_relations(ctx: &BuildContext) -> TokenStream2 {
         .iter()
         .filter_map(|field| {
             let (related_ty, _) = eager_lookup(ctx, field)?;
-            // Inside the struct below, `Self` would be that struct.
-            let related_ty = match &related_ty {
-                syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("Self") => {
-                    quote!(#struct_name)
-                }
-                _ => quote!(#related_ty),
-            };
             let ident = field.ident();
             let name = field.name();
             Some((
@@ -209,13 +202,13 @@ pub(super) fn generate_typed_relations(ctx: &BuildContext) -> TokenStream2 {
     }
 }
 
-/// Every parent's key, as JSON, in the order of `models`.
+/// Every parent's key, as its column stores it, in the order of `models`.
 fn parent_keys(parent_key_ident: &Ident) -> TokenStream2 {
     quote! {
         &models
             .iter()
-            .map(|model| ::tideorm::prelude::json!(model.#parent_key_ident))
-            .collect::<Vec<_>>()
+            .map(|model| ::std::clone::Clone::clone(&model.#parent_key_ident).into())
+            .collect::<Vec<::tideorm::DbValue>>()
     }
 }
 

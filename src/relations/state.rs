@@ -3,6 +3,8 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::helpers::QuerySource;
+#[cfg(feature = "entity-manager")]
+use crate::entity_manager::LoadedKey;
 use crate::error::Result;
 use crate::internal::Value;
 use crate::model::Model;
@@ -29,12 +31,12 @@ pub(crate) struct RelationState<C> {
     /// children. A wrapper given no key counts as one.
     pub(crate) owner_is_new: bool,
     pub(crate) source: QuerySource,
-    /// The entity-manager identity keys of the rows this copy of the relation
-    /// held when it loaded through an entity manager, or when a save last
-    /// synced it. A save diffs the relation against them, so it removes only
-    /// what this copy removed, never rows another copy added meanwhile.
+    /// The keys of the rows this copy of the relation held when it loaded
+    /// through an entity manager, or when a save last synced it. A save diffs
+    /// the relation against them, so it removes only what this copy removed,
+    /// never rows another copy added meanwhile.
     #[cfg(feature = "entity-manager")]
-    pub(crate) loaded_keys: Option<Vec<String>>,
+    pub(crate) loaded_keys: Option<Vec<LoadedKey>>,
 }
 
 impl<C> Default for RelationState<C> {
@@ -56,9 +58,9 @@ impl<C> Default for RelationState<C> {
 #[cfg(feature = "entity-manager")]
 pub(crate) fn baseline_keys<'a, E: Model + 'a>(
     rows: impl IntoIterator<Item = &'a E>,
-) -> Option<Vec<String>> {
+) -> Option<Vec<LoadedKey>> {
     rows.into_iter()
-        .filter_map(|row| crate::entity_manager::model_entity_manager_key(row).transpose())
+        .filter_map(|row| LoadedKey::of(row).transpose())
         .collect::<Result<_>>()
         .ok()
 }
@@ -70,7 +72,7 @@ impl<C> RelationState<C> {
     /// load did not return, which another owner may hold now. A copy with no
     /// baseline keeps none, and keys that cannot be made leave none.
     #[cfg(feature = "entity-manager")]
-    pub(crate) fn rebase_baseline(&mut self, keys: Option<Vec<String>>) {
+    pub(crate) fn rebase_baseline(&mut self, keys: Option<Vec<LoadedKey>>) {
         if self.loaded_keys.is_some() {
             self.loaded_keys = keys;
         }

@@ -181,13 +181,14 @@ impl ValidatableValue for serde_json::Value {
     }
 
     fn as_f64_value(&self) -> Option<f64> {
-        self.as_f64()
+        self.as_f64().or_else(|| self.as_str()?.parse().ok())
     }
 
     fn as_i128_value(&self) -> Option<i128> {
         self.as_i64()
             .map(i128::from)
             .or_else(|| self.as_u64().map(i128::from))
+            .or_else(|| self.as_str()?.parse().ok())
     }
 }
 

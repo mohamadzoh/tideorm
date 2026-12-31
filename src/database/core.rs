@@ -75,7 +75,9 @@ impl Database {
     /// `SET`, a `PRAGMA`, `GET_LOCK`) holds for every later statement through
     /// the handle, which a pool, handing each statement whichever connection
     /// is free, cannot promise. Transactions opened on it run on that
-    /// connection too.
+    /// connection too, and one open there makes every other use of the
+    /// session wait until it ends, such as a statement from another task;
+    /// inside the transaction the handle's statements join it.
     ///
     /// The connection closes with [`close`](Self::close) or once the last
     /// clone of the handle drops, and is never replaced: once it is lost, the
@@ -226,7 +228,23 @@ impl Database {
     /// Get the raw internal connection (for internal use only)
     #[doc(hidden)]
     pub fn __internal_connection(&self) -> Result<crate::internal::OrmConnection> {
-        Ok(self.current_inner()?.connection().clone())
+        let own = self.current_inner()?;
+        // A session has one connection, whose statements wait for the
+        // transaction open on it: from inside that transaction, for ever.
+        #[cfg(any(feature = "postgres", feature = "mysql", feature = "sqlite"))]
+        if matches!(
+            own.connection().inner,
+            crate::orm::DatabaseConnectionType::Session(_)
+        ) && matches!(
+            self.__get_connection()?,
+            ConnectionRef::Transaction(_, pool, _) if Arc::ptr_eq(&pool, &own)
+        ) {
+            return Err(Error::transaction(
+                "this runs on the pinned session itself, which its open transaction holds: \
+                 run it before the transaction begins or after it ends",
+            ));
+        }
+        Ok(own.connection().clone())
     }
 
     /// Get the database backend type

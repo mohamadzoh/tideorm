@@ -82,11 +82,12 @@ pub trait SoftDelete: Model {
     }
 
     /// Clear the soft-delete timestamp and persist the restored record.
+    ///
+    /// The cleared stamp is always written, and the other columns only when
+    /// this copy changed them, as [`update`](Model::update) writes them.
     async fn restore(mut self) -> Result<Self> {
-        // Written even when this copy's baseline already holds no stamp: the
-        // row may have been deleted since it was read.
-        self.forget_baseline();
         self.set_deleted_at(None);
+        crate::model::forget_deleted_at(&self);
         self.update().await
     }
 

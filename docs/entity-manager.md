@@ -6,7 +6,7 @@ An `EntityManager` is an explicit persistence context: one database handle, an i
 
 ```toml
 [dependencies]
-tideorm = { version = "0.20.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
+tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
 ```
 
 Use the backend feature you need (`postgres`, `mysql` or `sqlite`) alongside `entity-manager`.
@@ -75,7 +75,7 @@ async fn add_draft(db: Database) -> tideorm::Result<()> {
 ### What a Save Writes
 
 - The root is written through the manager's database handle.
-- Loaded `HasOne<T>`, `HasMany<T>` and `HasManyThrough<T, P>` relations are synchronized with the saved aggregate: new related models are inserted, changed ones updated, `HasOne`/`HasMany` children removed from the relation are deleted by the child model's own primary key, and `HasManyThrough` pivot rows are attached or detached as needed.
+- Loaded `HasOne<T>`, `HasMany<T>` and `HasManyThrough<T, P>` relations are synchronized with the saved aggregate: new related models are inserted, changed ones updated, `HasOne`/`HasMany` children removed from the relation are deleted by the child model's own primary key, and `HasManyThrough` pivot rows are attached or detached as needed. A removed row is one the relation held when it loaded, whether or not the context still tracks it: after `clear()`, or in a save through another manager, it is read by its key first, and a row that is gone already is skipped.
 - Both `foreign_key` and `local_key` are honoured, so relations keyed by a column other than `id` work.
 - Nested loaded child graphs continue through the same context.
 - Relations that were not loaded are left untouched.

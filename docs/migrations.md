@@ -179,7 +179,7 @@ Concurrent migrators are serialized with a lock, so replicas booting together ap
 |---|---|
 | PostgreSQL | A session advisory lock, taken with `pg_try_advisory_lock` every 250 ms (a blocked `pg_advisory_lock` would hold a snapshot a running `CREATE INDEX CONCURRENTLY` waits for), its session's idle and transaction timeouts turned off. Waiting longer than 300 seconds fails with an `Error::Transaction` |
 | CockroachDB | A transaction-scoped advisory lock (`pg_advisory_xact_lock`), released by a rollback |
-| MySQL, MariaDB | `GET_LOCK('tideorm_migrations:<database>', 300)`; a name past 64 characters uses a hash of the database name. Waiting longer than 300 seconds fails with an `Error::Transaction` naming the lock. Vitess holds it on a reserved connection |
+| MySQL, MariaDB | `GET_LOCK('tideorm_migrations:<database>', 300)`, on a session whose `wait_timeout` is raised so the server does not close it mid-run; a name past 64 characters uses a hash of the database name. Waiting longer than 300 seconds fails with an `Error::Transaction` naming the lock. Vitess holds it on a reserved connection |
 | SQLite | An OS lock on a sidecar file, `<database file>.tideorm-migrations.lock`, which must not be deleted; an in-memory database uses an in-process lock |
 
 Seeds take a lock of their own the same way; see [Seeding](seeding.md).
@@ -367,8 +367,8 @@ schema.alter_table("users", |t| {
 
 | Backend | How a column changes |
 |---|---|
-| PostgreSQL | In place: its type, nullability or default |
-| MySQL, MariaDB | `MODIFY COLUMN` restates the column whole, so `alter_table` first reads the table's `SHOW CREATE TABLE` and keeps what the change leaves alone: its nullability, default, `AUTO_INCREMENT`, comment and, for a column that still holds text, its character set and collation. A change of default alone runs `ALTER COLUMN .. SET DEFAULT` |
+| PostgreSQL | In place: its type, nullability or default. A `serial` column made `BIGINT` has its sequence widened too, which would otherwise still run out at 2³¹ |
+| MySQL, MariaDB | `MODIFY COLUMN` restates the column whole, so `alter_table` first reads the table's `SHOW CREATE TABLE` and keeps what the change leaves alone: its nullability, default, `AUTO_INCREMENT`, comment and, for a column that still holds text, its character set and collation. A later change in the same alteration keeps the earlier ones, and a column the table does not declare is an error. A change of default alone runs `ALTER COLUMN .. SET DEFAULT`, or restates the column for a current-time default |
 | SQLite | It cannot change a column, or add or drop a foreign key on a table it has, so such an alteration fails before any of its statements runs (see [Rebuilding a SQLite Table](#rebuilding-a-sqlite-table)). A column added with `references` takes its key along, which then wants the column to default to NULL |
 
 ### Renaming a Table
@@ -384,6 +384,10 @@ async fn down(&self, schema: &mut Schema) -> tideorm::Result<()> {
 ```
 
 MySQL and MariaDB run `RENAME TABLE`, PostgreSQL and SQLite `ALTER TABLE .. RENAME TO`. The rows, columns and indexes move with the table, and foreign keys in other tables follow it.
+
+### Renaming Encrypted Columns
+
+An [encrypted field](encrypted-fields.md)'s key is derived from the table and column names, so renaming the column, or the table that holds it, makes its existing rows unreadable. Either keep the stored name and rename only in Rust, with `#[tideorm(column = "old_name")]` on the field or `#[tideorm(table = "old_table")]` on the model, or read the rows through a model with the old names and write them through one with the new names.
 
 ### Tables in Another Schema
 
@@ -414,6 +418,8 @@ if schema.database_type() == DatabaseType::Postgres {
     schema.raw("CREATE EXTENSION IF NOT EXISTS pg_trgm").await?;
 }
 ```
+
+An index is found by name: on PostgreSQL and SQLite, whose index names are shared by all tables, the `if_not_exists` forms (`create_table_if_not_exists` included) skip an index whose name another table holds, as a table renamed out of the way still does, and log a warning naming that table.
 
 MySQL has no `CREATE INDEX IF NOT EXISTS`, and neither MySQL nor MariaDB takes `DROP INDEX IF EXISTS` on a table, so there the `if` forms ask the catalog first. `has_table` and `has_column` look in the connection's current schema on PostgreSQL, its database on MySQL and MariaDB, and the main database on SQLite; a migration running in a transaction sees what it has created.
 

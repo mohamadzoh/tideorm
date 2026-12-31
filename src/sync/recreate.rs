@@ -1,11 +1,14 @@
 //! The drops of `force_sync`: every registered table that exists, each one
 //! before the registered tables its foreign keys reference.
 
+use std::collections::BTreeSet;
+
 use crate::config::DatabaseType;
+use crate::database::Database;
 use crate::error::Result;
 use crate::internal::OrmConnection;
 use crate::schema::catalog;
-use crate::tide_warn;
+use crate::{tide_debug, tide_warn};
 
 use super::schema::{ModelSchema, execute_ddl, qualifying_schema, table_reference};
 
@@ -27,11 +30,13 @@ pub(super) fn refuse_in_production(environment: Option<&str>, allowed: bool) -> 
 /// `models[i]`'s does.
 ///
 /// A table a foreign key references cannot be dropped first on MySQL and
-/// MariaDB, nor on SQLite while the referencing table has rows. PostgreSQL's
-/// `CASCADE` drops the keys other tables hold on a table (not those tables),
-/// so a reference cycle or an unregistered referencing table is left to it;
-/// elsewhere the database reports one.
+/// MariaDB, which report one. PostgreSQL's `CASCADE` drops the keys other
+/// tables hold on a table (not those tables), so a reference cycle or an
+/// unregistered referencing table is left to it; it drops the views reading a
+/// table too. SQLite drops with foreign keys off, where a `DROP TABLE` would
+/// otherwise delete or null the rows of the tables referencing it.
 pub(super) async fn drop_tables(
+    db: &Database,
     conn: &OrmConnection,
     backend: DatabaseType,
     models: &[ModelSchema],
@@ -62,8 +67,29 @@ pub(super) async fn drop_tables(
         references.push(targets);
     }
 
-    for index in drop_order(&references) {
-        let model = tables[index];
+    let drops: Vec<&ModelSchema> = drop_order(&references)
+        .into_iter()
+        .map(|index| tables[index])
+        .collect();
+    match backend {
+        DatabaseType::Postgres => warn_dependent_views(conn, &drops).await,
+        #[cfg(feature = "sqlite")]
+        DatabaseType::SQLite if !drops.is_empty() => {
+            return drop_without_foreign_keys(db, conn, &drops).await;
+        }
+        _ => {}
+    }
+    #[cfg(not(feature = "sqlite"))]
+    let _ = db;
+    drop_each(conn, backend, &drops).await
+}
+
+async fn drop_each(
+    conn: &OrmConnection,
+    backend: DatabaseType,
+    models: &[&ModelSchema],
+) -> Result<()> {
+    for model in models {
         let cascade = if backend == DatabaseType::Postgres {
             " CASCADE"
         } else {
@@ -77,6 +103,88 @@ pub(super) async fn drop_tables(
         tide_warn!("Dropped TideORM table: {}", model.table_name);
     }
     Ok(())
+}
+
+/// Name the views and materialized views `CASCADE` is about to drop with
+/// `models`' tables. A server that cannot list them only loses the warning.
+async fn warn_dependent_views(conn: &OrmConnection, models: &[&ModelSchema]) {
+    const SQL: &str = "WITH RECURSIVE dependents(oid) AS (\
+        SELECT to_regclass($1)::oid \
+        UNION \
+        SELECT r.ev_class FROM dependents t \
+        JOIN pg_depend d ON d.refobjid = t.oid AND d.classid = 'pg_rewrite'::regclass \
+            AND d.refclassid = 'pg_class'::regclass \
+        JOIN pg_rewrite r ON r.oid = d.objid) \
+        SELECT (n.nspname || '.' || c.relname)::text AS name FROM dependents t \
+        JOIN pg_class c ON c.oid = t.oid AND c.relkind IN ('v', 'm') \
+        JOIN pg_namespace n ON n.oid = c.relnamespace";
+    let mut views = BTreeSet::new();
+    for model in models {
+        let table = table_reference(model, DatabaseType::Postgres);
+        let read = async {
+            catalog::query(conn, DatabaseType::Postgres, SQL, vec![table.into()])
+                .await?
+                .iter()
+                .map(|row| catalog::get::<String>(row, "name"))
+                .collect::<Result<Vec<_>>>()
+        };
+        match read.await {
+            Ok(names) => views.extend(names),
+            Err(error) => tide_debug!("Could not list the views CASCADE drops: {}", error),
+        }
+    }
+    for view in views {
+        tide_warn!("force_sync drops view {view} with the table it reads; create it again");
+    }
+}
+
+/// Drop `models`' SQLite tables with foreign keys off, on a session of its
+/// own: the pragma holds for one connection.
+#[cfg(feature = "sqlite")]
+async fn drop_without_foreign_keys(
+    db: &Database,
+    conn: &OrmConnection,
+    models: &[&ModelSchema],
+) -> Result<()> {
+    // No session reaches a private database, so its one connection does.
+    let private = conn
+        .get_sqlite_connection_pool()
+        .filter(|pool| pool.connect_options().is_connection_private());
+    let Some(pool) = private else {
+        let session = db.pin_session().await?;
+        let dropped = async {
+            let conn = session.__internal_connection()?;
+            pragma(&conn, "PRAGMA foreign_keys = OFF").await?;
+            drop_each(&conn, DatabaseType::SQLite, models).await
+        }
+        .await;
+        let closed = session.close().await;
+        return dropped.and(closed);
+    };
+    if pool.options().get_max_connections() != 1 {
+        return Err(crate::Error::configuration(
+            "force_sync turns SQLite's foreign keys off on one connection, and each connection \
+             of a private database has its own: set max_connections(1)",
+        ));
+    }
+    let enforced = match pragma(conn, "PRAGMA foreign_keys").await?.first() {
+        Some(row) => catalog::get::<i64>(row, "foreign_keys")? != 0,
+        None => false,
+    };
+    pragma(conn, "PRAGMA foreign_keys = OFF").await?;
+    let dropped = drop_each(conn, DatabaseType::SQLite, models).await;
+    // Back on also when a drop failed: the connection stays in the pool.
+    let restored = if enforced {
+        pragma(conn, "PRAGMA foreign_keys = ON").await.map(drop)
+    } else {
+        Ok(())
+    };
+    dropped.and(restored)
+}
+
+#[cfg(feature = "sqlite")]
+async fn pragma(conn: &OrmConnection, sql: &str) -> Result<Vec<crate::internal::QueryResult>> {
+    catalog::query(conn, DatabaseType::SQLite, sql, Vec::new()).await
 }
 
 /// Whether a referenced table, as the catalog writes it (`schema.name` on

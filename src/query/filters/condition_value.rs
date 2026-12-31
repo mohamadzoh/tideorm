@@ -44,6 +44,10 @@ pub enum ConditionValue {
     /// Another column of the same row, which the condition's column is
     /// compared with (`where_column_gt("updated_at", "created_at")`).
     Column(String),
+    /// Two computed values compared, as an
+    /// [`Expression`](crate::query::Expression)'s comparisons build it; the
+    /// condition's own column is empty.
+    Expression(crate::query::ExpressionComparison),
     /// A value no SQL comparison can take, such as a NaN float, with the
     /// reason the query fails with when it runs.
     Invalid(String),
@@ -65,6 +69,7 @@ impl std::fmt::Display for ConditionValue {
             Self::RawExpr(sql) | Self::RawTemplate { sql, .. } => f.write_str(sql),
             Self::Subquery(subquery) => write!(f, "{}", subquery),
             Self::Column(column) => f.write_str(column),
+            Self::Expression(comparison) => write!(f, "{}", comparison),
             Self::Invalid(reason) => write!(f, "<invalid: {}>", reason),
         }
     }
@@ -191,7 +196,7 @@ fn non_finite(value: &Value) -> bool {
 /// document rather than SQL NULL, so a test against it keeps some rows.
 pub(crate) fn condition_is_vacuous(
     condition: &WhereCondition,
-    is_json: impl Fn(&str) -> bool,
+    is_json: &dyn Fn(&str) -> bool,
 ) -> bool {
     match (&condition.operator, &condition.value) {
         (Operator::NotIn, ConditionValue::List(values)) => {
@@ -207,18 +212,27 @@ pub(crate) fn condition_is_vacuous(
         }
         (Operator::ArrayContains, ConditionValue::List(values)) => values.is_empty(),
         // A pattern of `%` alone matches every value, as an empty `contains`,
-        // `starts_with` or `ends_with` does.
+        // `icontains`, `starts_with` or `ends_with` does.
         (Operator::Like, ConditionValue::Single(Value::String(Some(pattern)))) => {
             !pattern.is_empty() && pattern.chars().all(|character| character == '%')
         }
         (
-            Operator::Contains | Operator::StartsWith | Operator::EndsWith,
+            Operator::Contains | Operator::IContains | Operator::StartsWith | Operator::EndsWith,
             ConditionValue::Single(Value::String(Some(literal))),
         ) => literal.is_empty(),
         // Every object document contains `{}`, and every array `[]`.
         (Operator::JsonContains, ConditionValue::Single(Value::Json(Some(document)))) => {
             document.as_object().is_some_and(serde_json::Map::is_empty)
                 || document.as_array().is_some_and(Vec::is_empty)
+        }
+        // A value compared with itself, or two that are the same for every row.
+        (operator, ConditionValue::Expression(comparison)) => {
+            let (left, right) = (&comparison.left, &comparison.right);
+            let varies = |side: &crate::query::Expression| {
+                side.varies(&|condition: &WhereCondition| condition_is_vacuous(condition, is_json))
+            };
+            (matches!(operator, Operator::Eq | Operator::Gte | Operator::Lte) && left == right)
+                || !(varies(left) || varies(right))
         }
         _ => false,
     }

@@ -240,6 +240,7 @@ The query builder, the model API and migrations work on every backend. These are
 | Full-text search | Yes | Yes | Yes | Yes (FTS5) |
 | Schema-qualified tables (`schema.table`) | Schemas | Databases | Databases | No |
 | `lock_for_update()` | Yes | Yes | Yes | Renders nothing: SQLite locks the whole database |
+| `lock_for_no_key_update()` | Yes | Not supported | Not supported | Renders nothing |
 | `lock_for_share()` | `FOR SHARE` | `FOR SHARE` | `LOCK IN SHARE MODE` | Renders nothing |
 | `skip_locked()`, `nowait()` | Yes | Yes | Yes (`SKIP LOCKED` from 10.6) | Render nothing |
 
@@ -294,7 +295,7 @@ Product::query()
 - **Text length and types.** SQLite checks neither, so a string longer than its `VARCHAR(255)` is stored there and refused by PostgreSQL and MySQL. `#[validate(max_length = 255)]` keeps the backends in step; see [Validation](validation.md).
 - **Trailing spaces.** MariaDB's default collations ignore trailing spaces in `=`; MySQL 8's do not.
 - **Window defaults.** MariaDB's `LAG` and `LEAD` take no default value, so TideORM writes the default with a `CASE` around them.
-- **Subquery limits.** MySQL and MariaDB refuse a `LIMIT` in an `IN` subquery.
+- **Subquery limits.** MySQL and MariaDB refuse a `LIMIT` in an `IN` subquery, so there TideORM reads such a subquery through a derived table.
 - **Transactions.** SQLite refuses a read-only transaction (`AccessMode::ReadOnly`), and runs a migration inside a transaction, where `PRAGMA foreign_keys` has no effect. See [Transactions](transactions.md) and [Migrations](migrations.md).
 - **Altering tables.** SQLite's `ALTER TABLE` cannot change or drop some columns; TideORM refuses those with an error that explains how to rebuild the table. MySQL and MariaDB keep a changed column's `NOT NULL`, default, auto-increment and comment, as PostgreSQL does. See [Migrations](migrations.md).
 - **Batch inserts.** PostgreSQL, MariaDB and SQLite insert a batch with multi-row `INSERT .. RETURNING`; MySQL inserts multi-row statements and reads them back with one `SELECT` when the keys are known in advance, and otherwise inserts row by row. See [Reading and Writing](crud.md).

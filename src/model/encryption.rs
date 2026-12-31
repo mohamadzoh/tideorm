@@ -41,11 +41,12 @@ pub(crate) fn decrypt_model_field<T: DeserializeOwned>(
     let decrypted = decrypt_text(&text, table_name, field_name, column_name)?;
     serde_json::from_value(decrypted)
         .map(Some)
-        .map_err(|error| {
+        // Not serde's message, which quotes the plaintext: errors travel to logs.
+        .map_err(|_| {
             Error::conversion(format!(
-                "Failed to deserialize decrypted field '{}': {}",
+                "Failed to deserialize decrypted field '{}': the stored value does not fit {}",
                 encrypted_field_label(field_name, column_name),
-                error
+                std::any::type_name::<T>()
             ))
         })
 }
@@ -110,6 +111,7 @@ pub(crate) fn prepare_batch_update_value<M: ModelMeta>(
         UpdateValue::Value(value) => return Ok(UpdateValue::Value(encrypt(value)?)),
         UpdateValue::Coalesce(value) => return Ok(UpdateValue::Coalesce(encrypt(value)?)),
         UpdateValue::UnsafeRaw(_) => "trusted raw SQL",
+        UpdateValue::Expression(_) => "set_from",
         UpdateValue::Increment(_) => "increment",
         UpdateValue::Decrement(_) => "decrement",
         UpdateValue::Multiply(_) => "multiply",

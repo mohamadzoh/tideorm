@@ -1,11 +1,16 @@
 //! The statements an [`AlterTableBuilder`] runs.
 
+use std::collections::HashMap;
+
 use crate::config::DatabaseType;
 use crate::error::{Error, Result};
 use crate::internal::sql_safety::{quote_ident, quote_qualified};
+use crate::migration::ddl::is_current_timestamp;
 use crate::migration::{column_type_sql, ddl};
 
-use super::mysql_columns::{holds_text, restate_attributes};
+use super::mysql_columns::{
+    KeptAttributes, added_column_attributes, holds_text, restate_attributes,
+};
 use super::{AlterOperation, AlterTableBuilder, ColumnChange};
 
 impl AlterTableBuilder {
@@ -26,6 +31,10 @@ impl AlterTableBuilder {
     pub(crate) fn build(&self) -> Result<Vec<String>> {
         let mut statements = Vec::with_capacity(self.operations.len());
         let mut indexes = self.sqlite_column_indexes.clone();
+        // Each column an earlier operation touched, by its lowercased name
+        // now: its MySQL declaration, or `None` when it has none left. A
+        // column not here is as the table stores it.
+        let mut columns: HashMap<String, Option<KeptAttributes>> = HashMap::new();
         for operation in &self.operations {
             // SQLite refuses to drop a column an index covers, such as the
             // unique index a unique column added on SQLite comes with. Only
@@ -42,7 +51,7 @@ impl AlterTableBuilder {
                 }
                 indexes.retain(|(column, _)| column != name);
             }
-            statements.extend(self.build_operation(operation)?);
+            statements.extend(self.build_operation(operation, &mut columns)?);
             if let Some(column) = self.sqlite_unique_addition(operation) {
                 let index = self.sqlite_column_index(&column.name);
                 statements.push(format!(
@@ -107,12 +116,20 @@ impl AlterTableBuilder {
         )
     }
 
-    fn build_operation(&self, operation: &AlterOperation) -> Result<Vec<String>> {
+    fn build_operation(
+        &self,
+        operation: &AlterOperation,
+        columns: &mut HashMap<String, Option<KeptAttributes>>,
+    ) -> Result<Vec<String>> {
         let db_type = self.database_type;
         let table = ddl::quote_table(db_type, &self.name);
 
         let sql = match operation {
             AlterOperation::AddColumn(column, key) => {
+                columns.insert(
+                    column.name.to_ascii_lowercase(),
+                    added_column_attributes(column, db_type),
+                );
                 let mut plain;
                 let column = match self.sqlite_unique_addition(operation) {
                     Some(column) => {
@@ -145,6 +162,7 @@ impl AlterTableBuilder {
                 sql
             }
             AlterOperation::DropColumn(name) => {
+                columns.insert(name.to_ascii_lowercase(), None);
                 format!(
                     "ALTER TABLE {} DROP COLUMN {}",
                     table,
@@ -152,6 +170,10 @@ impl AlterTableBuilder {
                 )
             }
             AlterOperation::RenameColumn(from, to) => {
+                let from_key = from.to_ascii_lowercase();
+                let definition = self.column_declaration(columns, &from_key);
+                columns.insert(from_key, None);
+                columns.insert(to.to_ascii_lowercase(), definition);
                 format!(
                     "ALTER TABLE {} RENAME COLUMN {} TO {}",
                     table,
@@ -160,7 +182,7 @@ impl AlterTableBuilder {
                 )
             }
             AlterOperation::ChangeColumn(name, change) => {
-                return self.change_column_sql(&table, name, change);
+                return self.change_column_sql(&table, name, change, columns);
             }
             AlterOperation::AddIndex(index, predicate) => {
                 ddl::create_index_where(db_type, &table, index, predicate.as_deref(), false)?
@@ -202,6 +224,18 @@ impl AlterTableBuilder {
         Ok(vec![sql])
     }
 
+    /// The MySQL declaration of the column `key` after the operations in
+    /// `columns`.
+    fn column_declaration(
+        &self,
+        columns: &HashMap<String, Option<KeptAttributes>>,
+        key: &str,
+    ) -> Option<KeptAttributes> {
+        columns
+            .get(key)
+            .map_or_else(|| self.kept_attributes.get(key).cloned(), Clone::clone)
+    }
+
     /// The statements that make `change` to the column `name` of the quoted
     /// `table`: none for an empty change.
     fn change_column_sql(
@@ -209,6 +243,7 @@ impl AlterTableBuilder {
         table: &str,
         name: &str,
         change: &ColumnChange,
+        columns: &mut HashMap<String, Option<KeptAttributes>>,
     ) -> Result<Vec<String>> {
         let db_type = self.database_type;
         let column = quote_ident(db_type, name);
@@ -237,44 +272,92 @@ impl AlterTableBuilder {
                 }
                 format!("ALTER TABLE {} {}", table, actions.join(", "))
             }
-            DatabaseType::MySQL | DatabaseType::MariaDB if !change.restates() => {
-                match &change.default {
-                    Some(Some(default)) => {
-                        format!("ALTER TABLE {table} ALTER COLUMN {column} SET DEFAULT {default}")
-                    }
-                    Some(None) => format!("ALTER TABLE {table} ALTER COLUMN {column} DROP DEFAULT"),
-                    None => return Ok(Vec::new()),
-                }
-            }
             DatabaseType::MySQL | DatabaseType::MariaDB => {
-                let kept = self.kept_attributes.get(name);
-                let type_sql = match (&change.column_type, kept) {
-                    (Some(column_type), _) => column_type_sql(column_type, db_type),
-                    (None, Some(kept)) => kept.column_type.clone(),
-                    (None, None) => {
-                        return Err(Error::query(format!(
-                            "cannot change column '{}' of table '{}': MySQL restates a column \
-                             whole, and the table has no such column to restate",
-                            name, self.name
-                        )));
+                let key = name.to_ascii_lowercase();
+                let kept = self.column_declaration(columns, &key);
+                // `SET DEFAULT` takes no current time, which only a restated
+                // column does.
+                let current_time =
+                    matches!(&change.default, Some(Some(default)) if is_current_timestamp(default));
+                if !change.restates() && !(current_time && kept.is_some()) {
+                    let sql = match &change.default {
+                        Some(Some(default)) => {
+                            // MySQL takes a `TEXT`, `BLOB` or `JSON` default
+                            // only as an expression.
+                            let expression = kept.as_ref().is_some_and(|kept| {
+                                let type_sql = kept.column_type.to_ascii_lowercase();
+                                type_sql.ends_with("text")
+                                    || type_sql.ends_with("blob")
+                                    || type_sql == "json"
+                            }) && !default.eq_ignore_ascii_case("NULL")
+                                && !default.starts_with('(');
+                            let default = if expression {
+                                format!("({default})")
+                            } else {
+                                default.clone()
+                            };
+                            format!(
+                                "ALTER TABLE {table} ALTER COLUMN {column} SET DEFAULT {default}"
+                            )
+                        }
+                        Some(None) => {
+                            format!("ALTER TABLE {table} ALTER COLUMN {column} DROP DEFAULT")
+                        }
+                        None => return Ok(Vec::new()),
+                    };
+                    if let Some(mut kept) = kept {
+                        kept.rest = restate_attributes(
+                            &kept.rest,
+                            None,
+                            change.default.as_ref(),
+                            &kept.column_type,
+                        );
+                        columns.insert(key, Some(kept));
                     }
+                    return Ok(vec![sql]);
+                }
+                // A bare `MODIFY COLUMN` would drop NOT NULL, the default and
+                // AUTO_INCREMENT from a column not read.
+                let Some(kept) = kept else {
+                    return Err(Error::query(format!(
+                        "cannot change column '{}' of table '{}': MySQL restates a column \
+                         whole, and the table has no such column to restate",
+                        name, self.name
+                    )));
                 };
-                let (character, rest) = kept.map_or(("", ""), |kept| {
-                    (kept.character.as_str(), kept.rest.as_str())
-                });
+                let type_sql = change.column_type.as_ref().map_or_else(
+                    || kept.column_type.clone(),
+                    |column_type| column_type_sql(column_type, db_type),
+                );
                 // A character set or collation stays with a column that still
                 // holds text, which would otherwise take the table's; any
                 // other type refuses one.
-                let character = if holds_text(&type_sql) { character } else { "" };
-                let rest =
-                    restate_attributes(rest, change.nullable, change.default.as_ref(), &type_sql);
+                let character = if holds_text(&type_sql) {
+                    kept.character
+                } else {
+                    String::new()
+                };
+                let rest = restate_attributes(
+                    &kept.rest,
+                    change.nullable,
+                    change.default.as_ref(),
+                    &type_sql,
+                );
                 let mut sql = format!("ALTER TABLE {table} MODIFY COLUMN {column} {type_sql}");
-                for attribute in [character, rest.as_str()] {
+                for attribute in [character.as_str(), rest.as_str()] {
                     if !attribute.is_empty() {
                         sql.push(' ');
                         sql.push_str(attribute);
                     }
                 }
+                columns.insert(
+                    key,
+                    Some(KeptAttributes {
+                        column_type: type_sql,
+                        character,
+                        rest,
+                    }),
+                );
                 sql
             }
             // Emitting a SQL comment here would let the migration be recorded

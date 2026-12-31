@@ -94,7 +94,7 @@ pub(super) const QUERIES: Queries = Queries {
     // is written as its expression.
     indexes: "SELECT i.relname::text AS name, \
               COALESCE(a.attname::text, pg_get_indexdef(x.indexrelid, k, true)) AS column_name, \
-              x.indisunique AS is_unique, x.indisprimary AS is_primary, \
+              (x.indisunique AND x.indisvalid) AS is_unique, x.indisprimary AS is_primary, \
               a.attname IS NOT NULL AS whole_column, x.indpred IS NOT NULL AS is_partial \
               FROM pg_index x \
               JOIN pg_class t ON t.oid = x.indrelid \

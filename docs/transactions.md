@@ -26,6 +26,7 @@ When the closure returns `Ok`, the transaction commits. When it returns `Err` or
 | `transaction` | An async closure handed the transaction | The usual case |
 | `transaction_with` | `TransactionOptions`, then an async closure | An isolation level, an access mode or a SQLite `BEGIN` mode |
 | `atomically` | A plain future | Work that needs no handle; the future may borrow local variables |
+| `try_transaction`, `try_atomically` | As the two above | Work that returns an error type of your own; see [below](#returning-your-own-error) |
 
 `atomically` is the same transaction for a future instead of a closure. Every TideORM call inside it joins the transaction anyway:
 
@@ -38,6 +39,40 @@ let order = require_db()?.atomically(async {
 ```
 
 Use `require_db()?` for the global database. `Database::current()?` is the database the surrounding code runs on: the enclosing transaction's, else a `scope`'s, else the global one. `Database::current()?.transaction(..)` therefore opens a savepoint inside an enclosing transaction. Inside a transaction, `Database::current()` returns the transaction's handle: drop it before the transaction ends, or the commit fails (see [Leaked Handles](#leaked-handles)).
+
+### Returning Your Own Error
+
+`transaction` and `atomically` return TideORM's `Error`. When the work can also fail for a reason of your own, such as an item that is sold out, use `try_transaction` or `try_atomically`: they return any error type that implements `From<tideorm::Error>`, so `?` works on TideORM's calls and on yours, and either kind rolls the transaction back.
+
+```rust
+use tideorm::prelude::*;
+
+#[derive(Debug)]
+enum BuyError {
+    SoldOut,
+    Database(tideorm::Error),
+}
+
+impl From<tideorm::Error> for BuyError {
+    fn from(error: tideorm::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+async fn buy(db: &Database, id: i64) -> Result<Item, BuyError> {
+    db.try_atomically(async {
+        let mut item = Item::find_or_fail(id).await?;
+        if item.stock == 0 {
+            return Err(BuyError::SoldOut);
+        }
+        item.stock -= 1;
+        Ok(item.update().await?)
+    })
+    .await
+}
+```
+
+With `thiserror`, `Database(#[from] tideorm::Error)` writes the `From` for you. Where the error type is not clear from the surrounding code, name it: `db.try_transaction::<BuyError, _, _>(async |tx| ..)`.
 
 ## Scopes
 
@@ -60,7 +95,7 @@ Inside a transaction opened on the same database's pool, the calls in a scope jo
 | The application's database | Nothing: `User::find(id)`, `User::query()`, `user.save()` |
 | One read from another database, such as a replica | `User::query_with(&replica)`, `User::find_with(id, &replica)`; eager loads of that query read there too |
 | Every call in a piece of code on another database, such as a tenant's | `tenant_db.scope(async { .. })` |
-| Several writes that succeed or fail together | `db.transaction(..)` or `db.atomically(..)` |
+| Several writes that succeed or fail together | `db.transaction(..)` or `db.atomically(..)`; `db.try_transaction(..)` or `db.try_atomically(..)` to return an error of your own |
 
 A call that names no database uses the innermost scope around it (a transaction is one), else the global database. A call that names one (`query_with`, `find_with`) joins the innermost enclosing transaction opened on that database's pool, and otherwise runs on that database's own connection, even inside another database's transaction: a replica read inside a primary's transaction goes to the replica, outside the transaction. Model writes (`create`, `save`, `update`, `delete`) name no database, so run them inside a `scope` or a transaction of the database they belong to.
 
@@ -213,7 +248,9 @@ What happens after a statement fails inside a transaction depends on the failure
 - **MySQL, MariaDB and SQLite** keep a transaction going after an ordinary failed statement, such as a constraint violation, so the closure can catch the error and continue.
 - **SQLite** rolls a transaction back by itself after some failed statements (a constraint's `ON CONFLICT ROLLBACK`, a trigger's `RAISE(ROLLBACK)`), and **every database** rolls back the whole transaction a deadlock hits, savepoints included.
 
-In the last case TideORM refuses the transaction's later statements, nested transactions and its commit at every savepoint depth, even when the closure caught the error, so nothing runs outside it; rolling back stays safe. Retry the whole transaction: its earlier writes were rolled back too.
+In that last case TideORM refuses the transaction's later statements, nested transactions and its commit at every savepoint depth, even when the closure caught the error, so nothing runs outside it; rolling back stays safe. Retry the whole transaction: its earlier writes were rolled back too.
+
+MySQL and MariaDB also **commit** the open transaction by themselves before some statements that succeed: DDL (`CREATE TABLE`, `ALTER TABLE`, `TRUNCATE`, ..) and `LOCK TABLES`, among others. The work before such a statement is stored for good, whatever the closure returns, and so is each statement after it. TideORM logs a warning (`tracing`) when such a transaction ends, and `test_transaction` and a nested transaction, which cannot keep their promise then, fail with an `Error::Transaction` naming the implicit commit. Run DDL before or after the transaction there, and empty a table with `delete_all()` rather than `TRUNCATE`. PostgreSQL and SQLite run it inside.
 
 A connection goes back to the pool with no transaction open: one left open is rolled back, and a connection that cannot be brought back to that state is closed.
 
@@ -262,7 +299,7 @@ session.close().await?;
 ```
 
 - The connection is opened with the pool's settings but outside the pool, so it takes none of the pool's connections.
-- Transactions begun on the session run on its connection. A second one begun there waits until the first ends; nest through the transaction instead.
+- Transactions begun on the session run on its connection. Inside one, the session's statements join it. A statement from elsewhere, such as another task holding a clone of the handle, waits until the transaction ends, so it is never rolled back with it, and so does a second transaction; nest through the transaction instead. Do not wait inside the transaction for a task that uses the session: each would wait for the other.
 - It closes with `close()` or when the last clone of the handle drops, and is never replaced: once it is lost, the handle's statements fail.
 - `pin_session()` on a session opens another one.
 - It fails on a transaction's handle, which belongs to its scope, and on a private SQLite database (in memory without a shared cache, or a temporary one), where a new connection would open an empty database.

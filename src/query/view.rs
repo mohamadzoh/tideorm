@@ -12,6 +12,7 @@ use super::QueryBuilder;
 use super::clauses::Clauses;
 
 /// What a query reads from its model, as function pointers.
+#[derive(Debug)]
 pub(crate) struct ModelInfo {
     type_name: fn() -> &'static str,
     table_name: fn() -> &'static str,
@@ -131,6 +132,10 @@ pub(crate) struct QueryView<'a> {
     pub(crate) clauses: &'a Clauses,
     /// See `QueryBuilder::self_join_depth`.
     pub(crate) self_join_depth: usize,
+    /// Whether the model's own columns are written with its table even without
+    /// a join: in HAVING and ORDER BY, MySQL reads a bare name as the output
+    /// of that name.
+    pub(crate) qualify_own: bool,
 }
 
 impl<M: Model> QueryBuilder<M> {
@@ -141,6 +146,7 @@ impl<M: Model> QueryBuilder<M> {
             database: &self.database,
             clauses: &self.clauses,
             self_join_depth: self.self_join_depth,
+            qualify_own: false,
         }
     }
 }

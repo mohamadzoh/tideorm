@@ -127,7 +127,11 @@ impl Catalog<'_> {
     /// The columns of the table or view `table`, in order; none when there is
     /// no such table.
     pub async fn columns(&self, table: &str) -> Result<Vec<ColumnInfo>> {
-        let indexes = self.indexes(table).await?;
+        let connection = self.db.__get_connection()?;
+        let executor = connection.executor();
+        let backend = executor.get_database_backend();
+        let (schema, table_name) = table_parts(&executor, backend, table).await?;
+        let indexes = indexes_with_parts(&executor, backend, schema, table_name).await?;
         let foreign_keys = self.foreign_keys(table).await?;
         self.rows(table, |queries| queries.columns)
             .await?
@@ -139,8 +143,9 @@ impl Catalog<'_> {
                     nullable: flag(row, "nullable")?,
                     default: get(row, "default_value")?,
                     primary_key: flag(row, "primary_key")?,
-                    unique: indexes.iter().any(|index| {
+                    unique: indexes.iter().any(|(index, parts)| {
                         index.unique
+                            && *parts == 1
                             && !index.primary
                             && !index.partial
                             && index.columns == [name.as_str()]
@@ -328,24 +333,40 @@ pub(crate) async fn table_indexes(
     schema: Option<&str>,
     table: &str,
 ) -> Result<Vec<IndexInfo>> {
-    let mut indexes: Vec<IndexInfo> = Vec::new();
+    let indexes = indexes_with_parts(conn, backend, schema, table).await?;
+    Ok(indexes.into_iter().map(|(index, _)| index).collect())
+}
+
+/// [`table_indexes`] with how many key parts each has, the expressions
+/// [`IndexInfo::columns`] leaves out included.
+async fn indexes_with_parts(
+    conn: &impl ConnectionTrait,
+    backend: DatabaseType,
+    schema: Option<&str>,
+    table: &str,
+) -> Result<Vec<(IndexInfo, usize)>> {
+    let mut indexes: Vec<(IndexInfo, usize)> = Vec::new();
     for row in table_rows(conn, backend, queries(backend).indexes, schema, table).await? {
         let name: String = get(&row, "name")?;
         let column: Option<String> = get(&row, "column_name")?;
         let whole = flag(&row, "whole_column")?;
         match indexes.last_mut() {
-            Some(index) if index.name == name => {
+            Some((index, parts)) if index.name == name => {
                 index.columns.extend(column);
                 index.whole_columns &= whole;
+                *parts += 1;
             }
-            _ => indexes.push(IndexInfo {
-                name,
-                columns: column.into_iter().collect(),
-                unique: flag(&row, "is_unique")?,
-                primary: flag(&row, "is_primary")?,
-                whole_columns: whole,
-                partial: flag(&row, "is_partial")?,
-            }),
+            _ => indexes.push((
+                IndexInfo {
+                    name,
+                    columns: column.into_iter().collect(),
+                    unique: flag(&row, "is_unique")?,
+                    primary: flag(&row, "is_primary")?,
+                    whole_columns: whole,
+                    partial: flag(&row, "is_partial")?,
+                },
+                1,
+            )),
         }
     }
     Ok(indexes)
@@ -381,6 +402,32 @@ pub(crate) async fn index_table(
     };
     let rows = query(conn, backend, sql, table_params(backend, schema, index)).await?;
     rows.first().map(|row| get(row, "name")).transpose()
+}
+
+/// Refuse the index `index` when a table other than `table` holds its name in
+/// `schema`: PostgreSQL and SQLite index names are schema-wide, so
+/// `IF NOT EXISTS` would leave `table` without it.
+pub(crate) async fn check_index_owner(
+    conn: &impl ConnectionTrait,
+    backend: DatabaseType,
+    schema: Option<&str>,
+    table: &str,
+    index: &str,
+) -> Result<()> {
+    let Some(owner) = index_table(conn, backend, schema, index).await? else {
+        return Ok(());
+    };
+    let matches = if backend == DatabaseType::SQLite {
+        owner.eq_ignore_ascii_case(table)
+    } else {
+        owner == table
+    };
+    if matches {
+        return Ok(());
+    }
+    Err(Error::configuration(format!(
+        "Index '{index}' belongs to table '{owner}', not '{table}'; choose a distinct index name"
+    )))
 }
 
 /// The answer of an existence probe. A failure to read it surfaces rather

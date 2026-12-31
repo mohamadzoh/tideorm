@@ -308,24 +308,27 @@ async fn introspect_sqlite(conn: &OrmConnection) -> Result<Catalog> {
     // first, then virtual tables and views, which can read them, then the
     // indexes (a key or `UNIQUE` constraint's is part of its table) and the
     // triggers, which keep an FTS5 index in step with its table.
+    // shortcut: views go in creation order, so one reading a view dropped and
+    // created again after it still comes first; order by dependency if needed.
     let statements = query(
         conn,
         DatabaseType::SQLite,
         "SELECT sql FROM (
-             SELECT CASE l.type WHEN 'table' THEN 0 ELSE 1 END AS rank, l.name AS name, m.sql AS sql
+             SELECT CASE l.type WHEN 'table' THEN 0 ELSE 1 END AS rank, 0 AS created, l.name AS name, m.sql AS sql
              FROM pragma_table_list l
              JOIN sqlite_master m ON m.name = l.name AND m.type = 'table'
              WHERE l.schema = 'main' AND l.type IN ('table', 'virtual')
                AND l.name NOT GLOB 'sqlite_*'
              UNION ALL
-             SELECT CASE type WHEN 'view' THEN 2 WHEN 'index' THEN 3 ELSE 4 END, name, sql
+             SELECT CASE type WHEN 'view' THEN 2 WHEN 'index' THEN 3 ELSE 4 END,
+                    CASE type WHEN 'view' THEN rowid ELSE 0 END, name, sql
              FROM sqlite_master
              WHERE type IN ('view', 'index', 'trigger')
                AND tbl_name NOT GLOB 'sqlite_*'
                AND tbl_name NOT IN (SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow')
          )
          WHERE sql IS NOT NULL
-         ORDER BY rank, name",
+         ORDER BY rank, created, name",
         Vec::new(),
     )
     .await?;

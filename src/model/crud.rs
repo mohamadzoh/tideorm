@@ -6,6 +6,7 @@ pub(crate) async fn insert_all<M>(models: Vec<M>) -> Result<Vec<M>>
 where
     M: Model,
 {
+    __ensure_writable::<M>("insert_all")?;
     if models.is_empty() {
         return Ok(Vec::new());
     }
@@ -52,8 +53,23 @@ pub(super) async fn stored_row<M: Model>(
     Ok(model)
 }
 
-/// Refuse `operation`, an update or delete, on an `append_only` model's rows.
+/// Refuse `operation`, any write, on a `read_only` model's rows. The derive
+/// calls it before a write's callbacks run.
+#[doc(hidden)]
+pub fn __ensure_writable<M: crate::model::ModelMeta>(operation: &str) -> Result<()> {
+    if M::read_only() {
+        return Err(Error::query(format!(
+            "{} is read_only: {operation} is refused",
+            M::table_name()
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse `operation`, an update or delete, on an `append_only` or `read_only`
+/// model's rows.
 pub(crate) fn ensure_not_append_only<M: crate::model::ModelMeta>(operation: &str) -> Result<()> {
+    __ensure_writable::<M>(operation)?;
     if M::append_only() {
         return Err(Error::query(format!(
             "{} is append_only: its rows are only inserted, so {operation} is refused",
@@ -63,12 +79,14 @@ pub(crate) fn ensure_not_append_only<M: crate::model::ModelMeta>(operation: &str
     Ok(())
 }
 
-/// Refuse `operation`, a write of a `transaction_only` model's rows, unless
-/// `connection`, the one it runs on, is a transaction's.
+/// Refuse `operation`, a write of a `read_only` model's rows, or of a
+/// `transaction_only` model's unless `connection`, the one it runs on, is a
+/// transaction's.
 pub(crate) fn ensure_in_transaction<M: crate::model::ModelMeta>(
     connection: &crate::database::ConnectionRef,
     operation: &str,
 ) -> Result<()> {
+    __ensure_writable::<M>(operation)?;
     if M::transaction_only()
         && !matches!(connection, crate::database::ConnectionRef::Transaction(..))
     {
@@ -180,6 +198,35 @@ pub async fn __delete_row<M: Model>(model: &M) -> Result<u64> {
         connection.recording(|| super::dirty_tracking::forget_model(model));
     }
     Ok(result?.rows_affected)
+}
+
+/// The body of [`Model::save`].
+pub(super) async fn save<M: Model>(model: M) -> Result<M> {
+    __ensure_writable::<M>("save")?;
+    if model.is_new() {
+        return M::create(model).await;
+    }
+    let single_counter_key = M::primary_key_auto_increment() && M::primary_key_names().len() == 1;
+    if single_counter_key {
+        return model.update().await;
+    }
+    // The hooks run by what the write is, and an append-only model refuses
+    // the probing `UPDATE`, so either asks for the row first. The probe
+    // counts trashed rows: saving over one must update it, not insert into
+    // a conflict with it.
+    if model.__has_callbacks() || M::append_only() {
+        return if super::exists_including_trashed::<M>(&model.primary_key()).await? {
+            model.update().await
+        } else {
+            M::create(model).await
+        };
+    }
+    // Otherwise the `UPDATE` by the key is the probe, one round trip: it
+    // reaches a trashed row too, and one that matched no row is `NotFound`.
+    match model.clone().update().await {
+        Err(Error::NotFound { .. }) => M::create(model).await,
+        saved => saved,
+    }
 }
 
 pub(crate) async fn transaction<F, T>(f: F) -> Result<T>

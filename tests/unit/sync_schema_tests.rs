@@ -152,14 +152,15 @@ fn qualifying_schema_follows_what_the_model_declared() {
     );
     assert_eq!(qualifying_schema(&model, DatabaseType::SQLite), None);
 
-    // Undeclared: PostgreSQL's `public`, and MySQL's connected database.
+    // Undeclared: the connection's own schema or database.
     let undeclared = ModelSchema::new("users");
-    assert_eq!(qualifying_schema(&undeclared, pg), Some("public"));
+    assert_eq!(qualifying_schema(&undeclared, pg), None);
     assert_eq!(qualifying_schema(&undeclared, DatabaseType::MySQL), None);
 
-    let unqualified = ModelSchema::new("users").schema("");
-    assert_eq!(qualifying_schema(&unqualified, pg), None);
-    assert_eq!(qualifying_schema(&unqualified, DatabaseType::MySQL), None);
+    // A declared `public` stays, and names no MySQL database.
+    let public = ModelSchema::new("users").schema("public");
+    assert_eq!(qualifying_schema(&public, pg), Some("public"));
+    assert_eq!(qualifying_schema(&public, DatabaseType::MySQL), None);
 }
 
 #[test]

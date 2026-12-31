@@ -170,7 +170,8 @@ pub(super) fn validate_primary_key_fields(
 ///
 /// The wrapper type decides the relation kind, so a `has_one = ".."` style
 /// attribute has to sit on the wrapper it names, and each kind has to spell out
-/// the keys it has no sensible default for rather than silently joining on `id`.
+/// the keys it has no sensible default for rather than silently joining on `id`,
+/// and no key it does not read that asks for another join.
 pub(super) fn validate_relation_fields(
     struct_ident: &Ident,
     fields: &[ModelField],
@@ -202,6 +203,23 @@ pub(super) fn validate_relation_fields(
             );
             combine_error(&mut errors, syn::Error::new_spanned(&field.ty, message));
             continue;
+        }
+
+        let given = [
+            ("foreign_key", &field.foreign_key),
+            ("local_key", &field.local_key),
+            ("owner_key", &field.owner_key),
+            ("related_key", &field.related_key),
+            ("morph_name", &field.morph_name),
+        ];
+        let joined = joined_columns(kind, field, fields);
+        for (key, value) in given {
+            // One naming a column the relation joins on anyway changes nothing.
+            let misplaced = |value: &String| !kind.keys().contains(&key) && !joined.contains(value);
+            if value.as_ref().is_some_and(misplaced) {
+                let message = misplaced_key_message(kind, key);
+                combine_error(&mut errors, syn::Error::new_spanned(field.ident(), message));
+            }
         }
 
         // Each key with the name it conventionally has, which the message
@@ -264,6 +282,49 @@ pub(super) fn validate_relation_fields(
     }
 
     into_result(errors)
+}
+
+/// The columns `field`, a relation of `kind`, joins on, those it takes by
+/// default included.
+fn joined_columns(kind: RelationKind, field: &ModelField, fields: &[ModelField]) -> Vec<String> {
+    let reads = |key| kind.keys().contains(&key);
+    let mut columns = Vec::new();
+    if reads("foreign_key") {
+        columns.extend(field.foreign_key.clone());
+    }
+    if reads("owner_key") {
+        columns.push(field.owner_key.clone().unwrap_or_else(|| "id".to_string()));
+    }
+    if reads("local_key") {
+        match &field.local_key {
+            Some(key) => columns.push(key.clone()),
+            None => {
+                let keys = fields.iter().filter(|field| field.primary_key);
+                columns.extend(keys.flat_map(|key| [key.name(), key.column_name()]));
+            }
+        }
+    }
+    if let Some(morph) = field.morph_name.as_ref().filter(|_| reads("morph_name")) {
+        columns.push(format!("{morph}_id"));
+    }
+    columns
+}
+
+/// What to use instead of `key`, which a relation of `kind` does not read.
+fn misplaced_key_message(kind: RelationKind, key: &str) -> String {
+    let wrapper = kind.wrapper();
+    let instead = match key {
+        "morph_name" => {
+            return format!(
+                "`morph_name` is a polymorphic relation's: use a `MorphOne<..>` or \
+                 `MorphMany<..>` field, since a `{wrapper}<..>` would read the rows of every type"
+            );
+        }
+        "owner_key" if kind.keys().contains(&"local_key") => "local_key",
+        "local_key" | "related_key" if kind == RelationKind::BelongsTo => "owner_key",
+        _ => kind.keys()[0],
+    };
+    format!("a `{wrapper}<..>` relation has no `{key}`; use `{instead}`")
 }
 
 /// The column conventionally holding a key of the model named `model`:

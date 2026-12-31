@@ -29,8 +29,12 @@ impl SchemaGenerator {
     }
 
     /// Add the table of the model `M`, typed as schema sync would create it
-    /// on this generator's backend.
+    /// on this generator's backend. A `read_only` model adds none: its table
+    /// or view is not this program's to create.
     pub fn add_model<M: crate::sync::SyncModel>(&mut self) -> &mut Self {
+        if M::__read_only() {
+            return self;
+        }
         self.add_table(M::sync_schema().table_schema(self.database_type))
     }
 

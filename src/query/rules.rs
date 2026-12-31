@@ -1,5 +1,6 @@
 //! The project rules a query is held to (`crate::rules`), checked as it runs.
 
+use super::advanced::OrderTerm;
 use super::builder::{DISTINCT_SELECT_MARKER, raw_order_by_expression};
 use super::{
     ConditionValue, HavingClause, Operand, Operator, QueryBuilder, QueryView, WindowFunctionType,
@@ -164,7 +165,11 @@ impl<'a> QueryView<'a> {
                 clauses
                     .order_by
                     .iter()
-                    .any(|(term, _)| raw_order_by_expression(term).is_some()),
+                    .any(|(term, _)| raw_order_by_expression(term).is_some())
+                    || clauses
+                        .order_terms
+                        .iter()
+                        .any(|term| matches!(term, OrderTerm::Raw { .. })),
                 "order_by_raw()",
             ),
             (

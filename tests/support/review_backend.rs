@@ -3379,3 +3379,153 @@ async fn review_unencodable_raw_parameters_fail_their_statement() {
     assert_eq!(table_ids(&db, &table).await, vec![2]);
     db.exec_raw(&format!("DROP TABLE {table}")).await.unwrap();
 }
+
+/// MySQL and MariaDB commit the open transaction before DDL. What follows runs
+/// as it always did there, but a rollback that undid nothing is an error, as is
+/// the end of a savepoint that went with the transaction.
+#[tokio::test]
+async fn review_mysql_ddl_inside_a_transaction_ends_it() {
+    if !matches!(
+        backend::DATABASE_TYPE,
+        DatabaseType::MySQL | DatabaseType::MariaDB
+    ) || !backend::connect().await
+        || super::parity::skip_on(&[DatabaseServer::Vitess], "documented implicit commit")
+    {
+        return;
+    }
+    let (db, table) = private_table("review_implicit_commit").await;
+    db.atomically(alter_between_inserts(db.clone(), table.clone()))
+        .await
+        .unwrap();
+    assert_eq!(table_ids(&db, &table).await, vec![1, 2]);
+    for nested in [false, true] {
+        db.exec_raw(&format!("DELETE FROM {table}")).await.unwrap();
+        let work = alter_between_inserts(db.clone(), table.clone());
+        let result = if nested {
+            db.atomically(db.atomically(work)).await
+        } else {
+            db.test_transaction(work).await
+        };
+        let error = result.unwrap_err();
+        assert!(matches!(error, Error::Transaction { .. }), "{error:?}");
+        assert!(error.to_string().contains("implicit commit"), "{error}");
+        // The rows are kept, and the connection is clean again.
+        assert_eq!(table_ids(&db, &table).await, vec![1, 2]);
+        db.transaction(async |_| Ok(())).await.unwrap();
+    }
+    db.exec_raw(&format!("DROP TABLE {table}")).await.unwrap();
+}
+
+async fn alter_between_inserts(db: Database, table: String) -> tideorm::Result<()> {
+    db.exec_raw(&format!("INSERT INTO {table} VALUES (1)"))
+        .await?;
+    db.exec_raw(&format!("ALTER TABLE {table} COMMENT = 'altered'"))
+        .await?;
+    db.exec_raw(&format!("INSERT INTO {table} VALUES (2)"))
+        .await?;
+    Ok(())
+}
+
+/// Upserts of one new key running at once all succeed, and leave one row.
+/// Each locked the gap the key belongs in before inserting into it, so all
+/// but one deadlocked. The later rounds update rows already there, which
+/// MariaDB refuses to a transaction that read them before they changed.
+#[tokio::test]
+async fn review_mysql_concurrent_upserts_of_a_new_key_all_succeed() {
+    if !matches!(
+        backend::DATABASE_TYPE,
+        DatabaseType::MySQL | DatabaseType::MariaDB
+    ) || !backend::connect().await
+    {
+        return;
+    }
+    #[tideorm::model(table = "review_upsert_race")]
+    struct Race {
+        #[tideorm(primary_key, auto_increment)]
+        id: i64,
+        code: String,
+        hits: i64,
+    }
+    let db = Database::builder()
+        .url(backend::database_url())
+        .max_connections(6)
+        .build()
+        .await
+        .unwrap();
+    db.exec_raw("DROP TABLE IF EXISTS review_upsert_race")
+        .await
+        .unwrap();
+    db.exec_raw("CREATE TABLE review_upsert_race(id BIGINT PRIMARY KEY AUTO_INCREMENT, code VARCHAR(50) NOT NULL UNIQUE, hits BIGINT NOT NULL)")
+        .await
+        .unwrap();
+    for round in 0..10 {
+        let code = format!("code-{}", round % 5);
+        // Even rounds all write one value, so the losers' updates change
+        // nothing in the row that won.
+        let upsert = |writer: i64| {
+            let race = Race {
+                id: 0,
+                code: code.clone(),
+                hits: if round % 2 == 0 { 7 } else { writer },
+            };
+            db.scope(async move { Race::insert_or_update(race, vec!["code"]).await })
+        };
+        let written = futures_util::future::join_all((0..6).map(upsert)).await;
+        let ids: Vec<i64> = written.into_iter().map(|row| row.unwrap().id).collect();
+        assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+    }
+    assert_eq!(Race::query_with(&db).count().await.unwrap(), 5);
+    db.exec_raw("DROP TABLE review_upsert_race").await.unwrap();
+}
+
+/// Sync puts a model that declares no schema where its queries go: the table
+/// `search_path` finds, else the path's first schema. It used `public`
+/// whatever the path, and an empty table in the first schema would hide a
+/// filled one in `public`.
+#[tokio::test]
+async fn review_postgres_sync_follows_the_search_path() {
+    use tideorm::migration::ColumnType;
+    use tideorm::sync::{ColumnDef, ModelSchema, SyncMode, SyncRegistry, sync_database_with};
+    if backend::DATABASE_TYPE != DatabaseType::Postgres || !backend::connect().await {
+        return;
+    }
+    let db = Database::builder()
+        .url(backend::database_url())
+        .max_connections(1)
+        .build()
+        .await
+        .unwrap();
+    db.exec_raw(
+        "DROP TABLE IF EXISTS public.review_path_old, public.review_path_new; \
+         DROP SCHEMA IF EXISTS review_path CASCADE; CREATE SCHEMA review_path; \
+         CREATE TABLE public.review_path_old(id BIGINT PRIMARY KEY); \
+         INSERT INTO public.review_path_old VALUES (1)",
+    )
+    .await
+    .unwrap();
+    db.exec_raw("SET search_path=review_path,public")
+        .await
+        .unwrap();
+    SyncRegistry::clear();
+    for table in ["review_path_old", "review_path_new"] {
+        SyncRegistry::register_schema(
+            ModelSchema::new(table)
+                .column(ColumnDef::new("id", ColumnType::BigInteger).primary_key()),
+        );
+    }
+    let result = sync_database_with(&db, SyncMode::Additive).await;
+    SyncRegistry::clear();
+    result.unwrap();
+    let schemas = db
+        .query_raw_json(
+            "SELECT schemaname::text AS name FROM pg_tables \
+             WHERE tablename IN ('review_path_old', 'review_path_new') ORDER BY tablename",
+        )
+        .await
+        .unwrap();
+    let schemas: Vec<_> = schemas.iter().map(|row| row["name"].as_str()).collect();
+    assert_eq!(schemas, [Some("review_path"), Some("public")]);
+    db.exec_raw("DROP SCHEMA review_path CASCADE; DROP TABLE public.review_path_old")
+        .await
+        .unwrap();
+}

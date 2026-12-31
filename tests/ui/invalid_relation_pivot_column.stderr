@@ -2,4 +2,4 @@ error[E0080]: evaluation panicked: many-to-many relation 'roles' references an u
   --> tests/ui/invalid_relation_pivot_column.rs:30:5
    |
 30 |     roles: HasManyThrough<Role, UserRole>,
-   |     ^^^^^ evaluation of `__tideorm_internal_user::_` failed here
+   |     ^^^^^ evaluation of `_` failed here

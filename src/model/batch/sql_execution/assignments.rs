@@ -116,6 +116,9 @@ impl<M: Model> BatchUpdateBuilder<M> {
                 return Ok(Expr::val(Self::column_value(column, kind, value, db_type)?));
             }
             UpdateValue::UnsafeRaw(expression) => return Ok(Expr::cust(expression.clone())),
+            UpdateValue::Expression(expression) => {
+                return Self::computed_value(column, kind, expression, db_type);
+            }
             UpdateValue::Increment(by) => Self::stepped(column, kind, &col, db_type, "+", by)?,
             UpdateValue::Decrement(by) => Self::stepped(column, kind, &col, db_type, "-", by)?,
             UpdateValue::Multiply(by) => Self::scaled(column, kind, &col, db_type, *by, false)?,
@@ -160,6 +163,34 @@ impl<M: Model> BatchUpdateBuilder<M> {
         Ok(assigned.into())
     }
 
+    /// The value of `expression` in `column`, whose type is `kind`: a value on
+    /// its own is checked and bound as [`set`](Self::set) binds it, and a
+    /// computed one is refused when the column cannot hold what it is made of.
+    fn computed_value(
+        column: &str,
+        kind: Option<&ColumnType>,
+        expression: &Expression,
+        db_type: DatabaseType,
+    ) -> Result<Expr> {
+        if let Some(value) = expression.lone_value() {
+            return Ok(Expr::val(Self::column_value(column, kind, value, db_type)?));
+        }
+        let query = QueryBuilder::<M>::new();
+        let view = query.view();
+        if let Some(kind) = kind {
+            view.ensure_assignable(expression, column, kind)?;
+        }
+        let computed = view.expression_beside(db_type, expression, false, kind)?;
+        // Another column of the type holds nothing this one cannot.
+        let copied = expression
+            .lone_column()
+            .is_some_and(|source| crate::internal::column_type_of::<M>(source).as_ref() == kind);
+        if copied {
+            return Ok(computed.into());
+        }
+        Ok(Self::checked(column, kind, db_type, computed.clone(), computed).into())
+    }
+
     /// Refuse a computed setter the column cannot take: the structured ones
     /// need a JSON column, or a PostgreSQL array for the array setters, and
     /// arithmetic a numeric one. `kind` is the column's type.
@@ -198,22 +229,12 @@ impl<M: Model> BatchUpdateBuilder<M> {
             UpdateValue::Increment(_)
             | UpdateValue::Decrement(_)
             | UpdateValue::Multiply(_)
-            | UpdateValue::Divide(_) => {
-                let numeric = kind.is_some_and(|kind| {
-                    crate::internal::is_integer(kind)
-                        || matches!(
-                            kind,
-                            ColumnType::Float
-                                | ColumnType::Double
-                                | ColumnType::Decimal(_)
-                                | ColumnType::Money(_)
-                        )
-                });
-                if !numeric {
-                    return Err(Error::query(format!(
-                        "bulk arithmetic requires a numeric column; {column} is not numeric"
-                    )));
-                }
+            | UpdateValue::Divide(_)
+                if !kind.is_some_and(crate::internal::is_numeric) =>
+            {
+                return Err(Error::query(format!(
+                    "bulk arithmetic requires a numeric column; {column} is not numeric"
+                )));
             }
             _ => {}
         }
@@ -242,6 +263,51 @@ impl<M: Model> BatchUpdateBuilder<M> {
             })
     }
 
+    /// The order `updates` are assigned in: each `set_from()` before the
+    /// assignment of a column it reads, and otherwise as given. MySQL and
+    /// MariaDB assign one column at a time and read one already assigned as
+    /// changed, so there only this order reads the row as it was, and
+    /// assignments that read each other's columns have none.
+    fn assignment_order(
+        updates: &[(&String, &UpdateValue)],
+        db_type: DatabaseType,
+    ) -> Result<Vec<usize>> {
+        let mut edges = Vec::new();
+        for (reader, (_, value)) in updates.iter().enumerate() {
+            let UpdateValue::Expression(expression) = value else {
+                continue;
+            };
+            let reads: Option<Vec<&str>> = expression.reads().map(|columns| {
+                let own = |column| M::own_column_name(column).unwrap_or(column);
+                columns.into_iter().map(own).collect()
+            });
+            for (assigned, (column, _)) in updates.iter().enumerate() {
+                // Raw SQL in a `CASE` condition may read any column.
+                let read = reads
+                    .as_ref()
+                    .is_none_or(|reads| reads.contains(&column.as_str()));
+                if read && assigned != reader {
+                    edges.push((reader, assigned));
+                }
+            }
+        }
+        let (mut order, cycle) =
+            crate::internal::topological_order(updates.len(), &edges, |index| index);
+        if !cycle.is_empty() && matches!(db_type, DatabaseType::MySQL | DatabaseType::MariaDB) {
+            let columns: Vec<&str> = cycle
+                .iter()
+                .map(|&index| updates[index].0.as_str())
+                .collect();
+            return Err(Error::query(format!(
+                "set_from(): among {}, assignments read columns the others change, and {} assigns one column at a time, so one of them would read a changed value: update them in separate statements",
+                columns.join(", "),
+                db_type
+            )));
+        }
+        order.extend(cycle);
+        Ok(order)
+    }
+
     /// Add the update's assignments to `update`.
     pub(super) fn add_assignments(
         &self,
@@ -255,7 +321,8 @@ impl<M: Model> BatchUpdateBuilder<M> {
         let mut ordered_updates: Vec<(&String, &UpdateValue)> = self.updates.iter().collect();
         ordered_updates.sort_unstable_by_key(|(column, _)| *column);
 
-        for (column, value) in ordered_updates {
+        for index in Self::assignment_order(&ordered_updates, db_type)? {
+            let (column, value) = ordered_updates[index];
             let value = crate::model::prepare_batch_update_value::<M>(column, value.clone())?;
             let assigned = Self::assigned_value(column, &value, db_type)?;
             update.value(M::column_named(column).to_owned(), assigned);

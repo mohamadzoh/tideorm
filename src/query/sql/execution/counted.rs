@@ -142,7 +142,7 @@ impl<M: Model> CountingQuery<M> {
             self.query
                 .invalidate_query(format!("with_count(): {refusal}"));
         }
-        if let Some(correlation) = self.query.related_correlation(
+        if let Some(correlation) = self.query.counted_correlation(
             "with_count",
             foreign_key.column_name(),
             local_key.column_name(),

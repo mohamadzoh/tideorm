@@ -1,7 +1,7 @@
 //! Model writes: binary and JSON primary keys, nested saves, decimal ranges,
 //! upserts, batch inserts, and the NaN floats SQLite would store unreadably;
 //! the write shortcuts and deferred callback work in `shortcuts`,
-//! append-only models in `append_only`, and models written only inside a
+//! append-only models in `append_only`, read-only ones in `read_only`, and models written only inside a
 //! transaction in `transaction_only`.
 
 use crate::fixtures::{
@@ -13,6 +13,12 @@ use tideorm::prelude::*;
 
 #[path = "writes/append_only.rs"]
 mod append_only;
+#[path = "writes/failed_commits.rs"]
+mod failed_commits;
+#[path = "writes/insert_if_absent.rs"]
+mod insert_if_absent;
+#[path = "writes/read_only.rs"]
+mod read_only;
 #[path = "writes/shortcuts.rs"]
 mod shortcuts;
 #[path = "writes/transaction_only.rs"]

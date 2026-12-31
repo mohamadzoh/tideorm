@@ -32,6 +32,7 @@ mod raw;
 mod retry;
 mod state;
 mod transaction;
+mod zones;
 
 /// How [`Database::transaction_with`] begins its transaction.
 pub use crate::orm::{AccessMode, IsolationLevel, SqliteTransactionMode, TransactionOptions};

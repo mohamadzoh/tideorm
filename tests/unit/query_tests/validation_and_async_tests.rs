@@ -544,15 +544,9 @@ async fn test_scalar_aggregates_reject_grouping_before_db_lookup() {
 
 #[test]
 fn test_aggregate_sql_qualifies_columns_and_keeps_joins() {
-    let (sql, _params) = QueryTestUser::query()
-        .inner_join("profiles", "query_test_users.id", "profiles.user_id")
-        .build_aggregate_sql_with_params_for_db(
-            DatabaseType::Postgres,
-            "profiles.score",
-            "agg_result",
-            |column: &str| format!("SUM({})", column),
-        )
-        .expect("aggregate sql");
+    let query =
+        QueryTestUser::query().inner_join("profiles", "query_test_users.id", "profiles.user_id");
+    let sql = aggregate_sql(query, crate::Aggregate::sum("profiles.score")).expect("aggregate sql");
 
     assert!(sql.contains("SUM(\"profiles\".\"score\")"), "{}", sql);
     assert!(sql.contains("INNER JOIN \"profiles\""), "{}", sql);
@@ -560,49 +554,28 @@ fn test_aggregate_sql_qualifies_columns_and_keeps_joins() {
 
 #[test]
 fn test_aggregate_sql_wraps_limited_query_in_derived_table() {
-    let (sql, _params) = QueryTestUser::query()
-        .limit(10)
-        .build_aggregate_sql_with_params_for_db(
-            DatabaseType::Postgres,
-            "id",
-            "agg_result",
-            |column: &str| format!("SUM({})", column),
-        )
-        .expect("aggregate sql");
+    let query = QueryTestUser::query().limit(10);
+    let sql = aggregate_sql(query, crate::Aggregate::sum("id")).expect("aggregate sql");
 
     assert_eq!(
         sql,
-        "SELECT SUM(\"tideorm_aggregate_input_0\") AS \"agg_result\" FROM (SELECT \"id\" AS \"tideorm_aggregate_input_0\" FROM \"query_test_users\" LIMIT 10) AS \"tideorm_aggregate_subquery\""
+        "SELECT COALESCE(SUM(\"tideorm_aggregate_input_0\"), 0) AS \"agg_result\" FROM (SELECT \"id\" AS \"tideorm_aggregate_input_0\" FROM \"query_test_users\" LIMIT 10) AS \"tideorm_aggregate_subquery\""
     );
 }
 
 #[test]
 fn test_a_limited_aggregate_reads_a_joined_column_from_its_table() {
-    let (sql, _params) = QueryTestUser::query()
-        .inner_join("profiles", "query_test_users.id", "profiles.user_id")
-        .limit(10)
-        .build_aggregate_sql_with_params_for_db(
-            DatabaseType::Postgres,
-            "profiles.score",
-            "agg_result",
-            |column: &str| format!("SUM({})", column),
-        )
-        .expect("aggregate sql");
+    let query =
+        QueryTestUser::query().inner_join("profiles", "query_test_users.id", "profiles.user_id");
+    let score = crate::Aggregate::sum("profiles.score");
+    let sql = aggregate_sql(query.clone().limit(10), score.clone()).expect("aggregate sql");
 
     assert!(
         sql.contains("(SELECT \"profiles\".\"score\" AS \"tideorm_aggregate_input_0\" FROM"),
         "{sql}"
     );
 
-    let refused = QueryTestUser::query()
-        .inner_join("profiles", "query_test_users.id", "profiles.user_id")
-        .distinct()
-        .build_aggregate_sql_with_params_for_db(
-            DatabaseType::Postgres,
-            "profiles.score",
-            "agg_result",
-            |column: &str| format!("SUM({})", column),
-        )
+    let refused = aggregate_sql(query.distinct(), score)
         .expect_err("a distinct query does not select profiles.score");
     assert!(
         refused.to_string().contains("'profiles.score'"),
@@ -612,15 +585,9 @@ fn test_a_limited_aggregate_reads_a_joined_column_from_its_table() {
 
 #[test]
 fn test_a_joined_query_qualifies_its_model_columns() {
-    let (sql, _params) = QueryTestUser::query()
-        .inner_join("profiles", "query_test_users.id", "profiles.user_id")
-        .build_aggregate_sql_with_params_for_db(
-            DatabaseType::Postgres,
-            "id",
-            "agg_result",
-            |column: &str| format!("COUNT(DISTINCT {})", column),
-        )
-        .expect("aggregate sql");
+    let query =
+        QueryTestUser::query().inner_join("profiles", "query_test_users.id", "profiles.user_id");
+    let sql = aggregate_sql(query, crate::Aggregate::count_distinct("id")).expect("aggregate sql");
     assert!(
         sql.starts_with("SELECT COUNT(DISTINCT \"query_test_users\".\"id\")"),
         "{sql}"
@@ -664,7 +631,7 @@ fn test_having_takes_typed_aggregate_comparisons_and_raw_sql() {
 
     assert!(
         sql.contains(
-            "HAVING COUNT(*) >= $1 AND MAX(\"query_test_users\".\"id\") < $2 AND COUNT(*) < 50"
+            "HAVING COUNT(*) >= $1 AND MAX(\"query_test_users\".\"id\") < $2 AND (COUNT(*) < 50)"
         ),
         "{sql}"
     );
@@ -699,10 +666,12 @@ fn test_where_raw_with_binds_its_values_per_backend() {
     );
 
     // A template whose placeholders and values do not pair up is refused; a
-    // `?` inside brackets, which the engine reads as quoted, is no placeholder.
+    // `?` inside quoted text is no placeholder, and one inside brackets is.
     for (template, values) in [
         ("id = ? OR id = ?", vec![1.into()]),
-        ("name = ANY(ARRAY[?])", vec!["a".into()]),
+        ("name = '?'", vec!["a".into()]),
+        ("name = ANY(ARRAY[?, ?])", vec!["a".into()]),
+        ("name = $$ ?", vec!["a".into()]),
     ] {
         let mismatched = QueryTestUser::query().where_raw_with(template, values);
         assert!(

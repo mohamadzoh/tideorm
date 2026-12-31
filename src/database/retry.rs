@@ -58,6 +58,22 @@ impl Database {
         // called through `&f` is `Send` when the closure borrows its input.
         F: AsyncFnOnce(&Transaction) -> Result<T> + Clone,
     {
+        self.retry_transaction(options, attempts, worth_retrying, f)
+            .await
+    }
+
+    /// [`transaction_retrying`](Self::transaction_retrying), running `f` again
+    /// after the failures `retry` picks.
+    pub(crate) async fn retry_transaction<F, T>(
+        &self,
+        options: TransactionOptions,
+        attempts: u32,
+        retry: fn(&Error) -> bool,
+        f: F,
+    ) -> Result<T>
+    where
+        F: AsyncFnOnce(&Transaction) -> Result<T> + Clone,
+    {
         if matches!(self.__get_connection()?, ConnectionRef::Transaction(..)) {
             return self
                 .transaction_with(TransactionOptions::default(), f)
@@ -67,7 +83,7 @@ impl Database {
         let mut attempt = 1;
         loop {
             match self.transaction_with(options, f.clone()).await {
-                Err(error) if attempt < attempts && worth_retrying(&error) => {
+                Err(error) if attempt < attempts && retry(&error) => {
                     crate::tide_debug!("Transaction attempt {attempt} failed, retrying: {error}");
                     crate::internal::driver::__rt::sleep(jittered(wait)).await;
                     wait = (wait * 2).min(LONGEST_WAIT);

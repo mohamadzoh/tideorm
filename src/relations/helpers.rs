@@ -8,7 +8,7 @@ use crate::model::Model;
 use crate::query::QueryBuilder;
 
 #[cfg(feature = "entity-manager")]
-use crate::entity_manager::{EntityManager, model_entity_manager_key};
+use crate::entity_manager::{EntityManager, LoadedKey, model_entity_manager_key};
 
 #[cfg(feature = "entity-manager")]
 use super::state::RelationState;
@@ -258,8 +258,8 @@ pub(crate) fn identity_keys<E: Model>(models: Option<&Vec<E>>) -> Result<Vec<Str
 }
 
 /// Hand a relation's loaded models to `entity_manager`, replacing each in place
-/// with the instance its identity map holds, and return the identity keys of
-/// those stored.
+/// with the instance its identity map holds, and return the keys of those
+/// stored.
 ///
 /// `register` keeps an instance the manager already tracks — in-memory edits
 /// and all — rather than letting this copy, possibly a stale eager load,
@@ -269,16 +269,14 @@ pub(crate) fn identity_keys<E: Model>(models: Option<&Vec<E>>) -> Result<Vec<Str
 pub(crate) fn register_loaded<'m, E>(
     entity_manager: &EntityManager,
     models: impl IntoIterator<Item = &'m mut E>,
-) -> Result<Vec<String>>
+) -> Result<Vec<LoadedKey>>
 where
     E: Model,
 {
     let mut keys = Vec::new();
     for model in models {
         *model = entity_manager.register(model.clone());
-        if let Some(key) = model_entity_manager_key(&*model)? {
-            keys.push(key);
-        }
+        keys.extend(LoadedKey::of(&*model)?);
     }
     Ok(keys)
 }

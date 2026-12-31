@@ -5,7 +5,7 @@ Full-text search finds the rows whose text columns hold the words of a search, r
 It requires the `fulltext` feature:
 
 ```toml
-tideorm = { version = "0.20.0", features = ["postgres", "fulltext"] }
+tideorm = { version = "0.21.0", features = ["postgres", "fulltext"] }
 ```
 
 ```rust
@@ -150,7 +150,7 @@ Post::search(["body"], "borrow checker").mode(SearchMode::Proximity(5)).get().aw
 | `Boolean` | every term; a term written `-term` or `-"a phrase"` is left out, and a quoted phrase matches as a phrase. MySQL and MariaDB also read their `~ < > *` operators, and there a term without `+` is optional. On SQLite a search of exclusions only matches nothing, since FTS5's `NOT` needs something to subtract from |
 | `Phrase` | the words, in order, as one phrase |
 | `Prefix` | words beginning with each search word, all of them required |
-| `Proximity(n)` | the words within `n` words of each other, in either order; at most 64 on PostgreSQL |
+| `Proximity(n)` | the words within `n` words of each other, in either order; at most 64 on PostgreSQL, and fewer for a search of more than 65 words |
 
 A search with no word left to search for matches nothing on every backend.
 

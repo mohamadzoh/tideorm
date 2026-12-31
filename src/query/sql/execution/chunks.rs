@@ -22,7 +22,7 @@ pub struct Chunks<M: Model> {
     joins_repeat_keys: bool,
     /// The last key handed out, and whether the next batch starts at it
     /// rather than after it.
-    cursor: Option<(serde_json::Value, bool)>,
+    cursor: Option<(Value, bool)>,
 }
 
 impl<M: Model> Chunks<M> {
@@ -105,9 +105,13 @@ impl<M: Model> Chunks<M> {
     }
 }
 
-/// The primary key of `model`, as the cursor compares it.
-fn key_of<M: Model>(model: &M) -> Result<serde_json::Value> {
-    serde_json::to_value(model.primary_key()).map_err(Error::from)
+/// The primary key of `model` as the database holds it, which a key type's
+/// `Serialize` need not write.
+fn key_of<M: Model>(model: &M) -> Result<Value> {
+    M::primary_key_values(&model.primary_key())
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::internal(format!("{} has no primary key value", M::table_name())))
 }
 
 /// One page of a query's models read after a cursor, as
@@ -125,16 +129,24 @@ pub struct CursorPage<M> {
 
 /// A chunk cursor as text a client hands back: the key and whether the next
 /// page starts at it, as base64url JSON.
-fn encode_cursor((key, inclusive): &(serde_json::Value, bool)) -> String {
+fn encode_cursor((key, inclusive): &(Value, bool)) -> String {
+    let key = crate::internal::value_document(key);
     crate::tokenization::base64_url_encode(
         serde_json::json!([key, inclusive]).to_string().as_bytes(),
     )
 }
 
-fn decode_cursor(cursor: &str) -> Result<(serde_json::Value, bool)> {
+/// The cursor `encode_cursor` wrote for a key of `M`'s column `primary_key`.
+/// A key of another type is refused: compared as it is, MySQL reads text as 0
+/// and would answer with the first page again.
+fn decode_cursor<M: Model>(cursor: &str, primary_key: &str) -> Result<(Value, bool)> {
+    let column_type = crate::internal::column_type_of::<M>(primary_key);
     crate::tokenization::base64_url_decode(cursor)
         .and_then(|bytes| serde_json::from_slice::<(serde_json::Value, bool)>(&bytes).ok())
-        .filter(|(key, _)| key.is_number() || key.is_string())
+        .and_then(|(key, inclusive)| {
+            let key = crate::internal::key_from_json(&key, column_type.as_ref())?;
+            Some((key, inclusive))
+        })
         .ok_or_else(|| Error::validation("cursor", "is not a cursor this query issued"))
 }
 
@@ -217,8 +229,9 @@ impl<M: Model> QueryBuilder<M> {
     /// The query follows [`chunk`](Self::chunk)'s rules, and `limit()` is
     /// refused: a page holds `per_page` rows. A cursor is opaque text for a
     /// client, not a secret: it names the key to continue from, and the
-    /// query's filters still apply. One that does not decode fails with
-    /// [`Error::Validation`] on the field `cursor`.
+    /// query's filters still apply. One that does not decode, or whose key is
+    /// not of the primary key's type, fails with [`Error::Validation`] on the
+    /// field `cursor`.
     ///
     /// Run this example with the `sqlite` feature.
     ///
@@ -252,7 +265,10 @@ impl<M: Model> QueryBuilder<M> {
         }
         let mut pages = self.chunks(per_page)?;
         if let Some(cursor) = cursor {
-            pages.cursor = Some(decode_cursor(cursor)?);
+            pages.cursor = Some(decode_cursor::<M>(
+                cursor,
+                Self::chunk_primary_key_column()?,
+            )?);
         }
         let items = pages.next().await?.unwrap_or_default();
         let next_cursor = match (&pages.query, &pages.cursor) {

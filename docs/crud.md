@@ -218,9 +218,19 @@ The stored row is read back from the database, so it carries generated keys, def
 
 Models loaded or saved through TideORM keep a baseline of their last known stored column values. `changed_fields()` lists the fields that differ from it, and `original_value(field)` returns a field's value in it.
 
-`update()`, and so the `save()` of a stored model, writes only the columns that differ from the baseline the current task read or wrote, compared once the `before_*` hooks have run, so a column another writer changed in the meantime keeps that writer's value. A model with no change sends no `UPDATE` and leaves `updated_at` and cached reads alone, and still returns the row as stored. When the current task has no baseline of the row (it never read or wrote the row itself, a batch write forgot it, or the bounded store evicted it) every column is written. Baselines belong to rows, not to copies: a model built by hand or deserialized for a row the task has already read is compared with that read.
+`update()`, and so the `save()` of a stored model, writes only the columns that differ from the baseline the current task read from, or wrote to, the database the update runs on, compared once the `before_*` hooks have run, so a column another writer changed in the meantime keeps that writer's value. A model with no change sends no `UPDATE` and leaves `updated_at` and cached reads alone, and still returns the row as stored. When the current task has no baseline of the row there (it never read or wrote the row in that database itself, a batch write forgot it, or the bounded store evicted it) every column is written, so copying a row to another database, or reading it from a replica and updating the primary, writes it whole.
 
-Both return an outer `Option` that separates "no baseline is known" (`None`) from "a baseline exists and nothing changed" (`Some(vec![])`). Treat `None` as unknown rather than unchanged; otherwise a model with no baseline silently skips its write.
+Baselines belong to rows, not to copies: a model built by hand or deserialized from JSON is compared with what the task last read of its row, and a field that equals that read is not written, even when another writer has changed the column since. Call `forget_baseline()` before updating such a model, so that `update()` writes every column as the model holds it:
+
+```rust,ignore
+async fn replace(user: User) -> tideorm::Result<User> {
+    // `user` came from the request body, not from a read in this task.
+    user.forget_baseline();
+    user.update().await
+}
+```
+
+`changed_fields()` and `original_value()` return an outer `Option` that separates "no baseline is known" (`None`) from "a baseline exists and nothing changed" (`Some(vec![])`). Treat `None` as unknown rather than unchanged; otherwise a model with no baseline silently skips its write.
 
 ```rust,ignore
 let mut user = User::find(1).await?.unwrap();
@@ -252,12 +262,12 @@ if user.is_field_dirty(User::columns.email)? == Some(true) {
 
 - Only stored fields are tracked, not relation wrappers.
 - The baseline is refreshed by `find()`, query results, `reload()`, `save()` and `update()`. Batch writes such as `update_all()` and query deletes forget the baselines of that model type in the task that runs them.
-- A model built by hand or deserialized from JSON has no baseline, and neither has one whose baseline was evicted from the bounded store.
+- A model built by hand or deserialized from JSON brings no baseline of its own: it is compared with the row's, when there is one. A row whose baseline was evicted from the bounded store has none.
 - `forget_baseline()` drops the current task's baseline of a model's row, so its next `update()` writes every column, as the model holds them.
 
-Models are plain structs with no hidden tracking state, so baselines are kept per async task: each task (a request a server handles, a background job) compares a row with the copy it last read or wrote, and two tasks editing one row side by side never see each other's writes. A task that did not read the row itself, and code outside any task (the body of `#[tokio::main]` or `block_on`), compares with the latest baseline TideORM knows for the key. A baseline taken inside a transaction that then rolls back is withdrawn, and the one before it comes back, unless the row got a newer baseline from outside the transaction in the meantime. Copies of one row within one task share a baseline: if one of them saves first, reload the others before relying on their original values.
+Models are plain structs with no hidden tracking state, so baselines are kept per async task: each task (a spawned job, a connection a server handles) compares a row with the copy it last read or wrote, and two tasks editing one row side by side never see each other's writes. A task that did not read the row itself, and code outside any task (the body of `#[tokio::main]` or `block_on`), compares with the latest baseline TideORM knows for the key. A baseline taken inside a transaction that then rolls back is withdrawn, and the one before it comes back, unless the row got a newer baseline from outside the transaction in the meantime. A web server usually runs one task per connection, not per request: an HTTP/1 keep-alive connection, from a browser or a reverse proxy, serves several requests in one task, and a long-lived worker handles many jobs in one, so a later request can meet a baseline an earlier one left. A handler that reads the row and then updates it is unaffected, as the read refreshes the baseline; one that updates a model it deserialized calls `forget_baseline()` first. Copies of one row within one task share a baseline: if one of them saves first, reload the others before relying on their original values.
 
-Each database keeps its own baselines, since two databases can hold different rows under one key (`query_with(db)`, `find_with(id, db)`). A model does not record which database it came from, so when TideORM has read different rows for a key from two databases, both methods return `None` for that key rather than compare with the wrong row, until the row is read again.
+Each database keeps its own baselines, since two databases can hold different rows under one key (`query_with(db)`, `find_with(id, db)`), and `update()` compares only with the one of the database it writes to. A model does not record which database it came from, so when TideORM has read different rows for a key from two databases, `changed_fields()` and `original_value()` return `None` for that key rather than compare with the wrong row, until the row is read again.
 
 ## Returning Models from an Endpoint
 
@@ -356,18 +366,51 @@ A query that joins, groups, pages or unions cannot become an `UPDATE`, and runni
 | Method | Writes |
 |---|---|
 | `set(col, value)` | the value |
+| `set_null(col)` | NULL. A typed column must be an `Option` field's, so clearing one that cannot be NULL does not compile |
 | `coalesce(col, value)` | the value only where the column is NULL, so a backfill is safe to re-run |
+| `set_from(col, expression)` | a value computed from the row: another column, arithmetic, a `CASE`. See [below](#computing-from-other-columns) |
 | `increment(col, n)`, `decrement(col, n)` | `col + n`, `col - n`, computed by the database. `n` is an integer, a float or a `Decimal`: a decimal column takes a fraction exactly (an `f64` as the decimal it is written as), and an integer column refuses one. Nothing clamps the result |
 | `multiply(col, x)`, `divide(col, x)` | `col * x`, `col / x`. On an integer column the result is exact and rounded half away from zero. Zero divisors, non-finite factors and factors SQLite cannot apply exactly to integers are refused |
 | `array_append(col, value)` | the array with the value added: `array_append` on PostgreSQL, `JSON_ARRAY_APPEND` on MySQL and MariaDB, `json_insert` on SQLite |
 | `array_remove(col, value)` | the array without any element equal to the value. A non-array document or NULL stays as it is |
 | `json_set(col, path, value)` | the JSON document with one path set; `path` is `$` followed by `.key`, `."any key"`, `['any key']` or `[index]` steps, and wildcards are refused |
 | `set_value(col, UpdateValue)` | an assignment chosen at run time, one `UpdateValue` variant per setter above |
-| `set_trusted_raw(col, sql)` | a raw SQL expression, unescaped. Only for text you wrote yourself, never user input; the `forbid_raw_sql` [project rule](project-rules.md) covers it |
+| `set_trusted_raw(col, sql)` | a raw SQL expression, unescaped. Only for text you wrote yourself, never user input; the `forbid_raw_sql` [project rule](project-rules.md) covers it. An expression reading a column the same update sets sees its old value on PostgreSQL and SQLite; MySQL and MariaDB assign one column at a time, in alphabetical order except where a `set_from` needs another, and read the new value of one already assigned, so update such a column in a statement of its own |
 
 Values are bound as the column's type, as filter values are: text can name a UUID or a timestamp, a `None` writes NULL, and a JSON column takes the value as a document (`serde_json::json!(..)` for an object; text stays a JSON string). A typed column takes the values a filter on it takes, so `.set(User::ACTIVE, "yes")` does not compile; a column named by a string takes any value. Boolean, UUID and binary columns need a value of their own type. A NaN or infinite float, or a value the column cannot hold, fails the update before any row changes. Setting one column twice keeps the last value. A typed column must belong to the model being updated.
 
-Other builder methods:
+### Computing From Other Columns
+
+`set_from(col, expression)` writes an [`Expression`](advanced-queries.md#computed-values) of the row's own columns:
+
+```rust,ignore
+// Close the week: keep its total, add today's count and start again.
+Counter::update_all()
+    .set_from(Counter::LAST_WEEK, Counter::THIS_WEEK)
+    .set_from(Counter::THIS_WEEK, Counter::THIS_WEEK + Counter::TODAY)
+    .set(Counter::TODAY, 0)
+    .where_eq(Counter::ID, id)
+    .execute()
+    .await?;
+
+// One value for some rows and another for the rest.
+Purchase::update_all()
+    .set_from(
+        Purchase::DISCOUNT,
+        Expression::when(|p| p.where_gte(Purchase::QUANTITY, 10), 15).otherwise(0),
+    )
+    .where_null(Purchase::PAID_AT)
+    .execute()
+    .await?;
+```
+
+Every expression reads the row as it was before the update, whatever the other setters write. MySQL and MariaDB assign one column at a time, so TideORM writes each `set_from` before the assignment of a column it reads; two that read each other's columns, such as a swap of `a` and `b`, have no such order and are refused there. Update them in separate statements.
+
+The expression must be of the column's kind: any number goes into a decimal or float column, but only a value computed from integers into an integer one (`multiply` and `divide` round their result). A `CASE` without an `otherwise` writes NULL where no arm holds. On SQLite, and for the narrow and unsigned integers PostgreSQL stores in wider columns, a result outside the field's range fails the whole update. An encrypted column can be neither written nor read.
+
+An expression reads the updated row only, since databases do not agree on how an `UPDATE` reads another table. For a value from elsewhere, read the rows and update them one by one in a [transaction](transactions.md), or write the statement as [raw SQL](raw-sql.md).
+
+### Other Builder Methods
 
 - The `where_*`, `or_where_*`, `when` and `when_some` filters of the [query builder](queries.md). All `or_where_*` calls form one OR group, ANDed with the rest.
 - `with_trashed()` reaches soft-deleted rows, which are left out by default; `without_trashed()` goes back to the default.
@@ -394,13 +437,33 @@ let tag = Tag::on_conflict([Tag::columns.slug]).do_nothing().insert(tag).await?;
 | none (the default) | every column except the conflict columns and a managed `created_at` is overwritten |
 | `update_columns([..])` | only these columns are written. Name `updated_at` to refresh it, and `created_at` only to overwrite it. Wins over `update_all_except` |
 | `update_all_except([..])` | every column except these and a managed `created_at` |
-| `do_nothing()` | the stored row is kept and returned, so the call reads "insert unless it exists" |
+| `do_nothing()` | the stored row is kept and returned, so the call reads "insert unless it exists". To learn whether it was new, use [`insert_if_absent`](#insert-unless-it-exists) |
 
 The conflict columns must be covered by a unique constraint or unique index: the database, not TideORM, decides what counts as a conflict. `insert(model)` validates the model first and runs no callbacks. An encrypted column cannot be a conflict column.
 
 | Backend | How it runs |
 |---|---|
 | PostgreSQL, SQLite | `INSERT .. ON CONFLICT (columns) DO UPDATE .. RETURNING`. A conflict on another unique key fails the statement, and whether NULLs conflict is the constraint's decision (`NULLS NOT DISTINCT`). `do_nothing()` sets the conflict columns to themselves so the kept row is returned |
-| MySQL, MariaDB | `ON DUPLICATE KEY UPDATE` fires on any unique key, so TideORM instead locks the row the conflict columns name (`SELECT .. FOR UPDATE`) and updates or inserts it, in one transaction. Primary-key columns in `update_columns` are refused, and so is a conflict target covered only by a prefix index. The unique index is checked once per pool; should it be dropped later, a conflict that matches several rows is an error instead of an update of one of them |
+| MySQL, MariaDB | `ON DUPLICATE KEY UPDATE` fires on any unique key, so TideORM instead looks for the row the conflict columns name and locks and updates it (`SELECT .. FOR UPDATE`), or inserts it, in one transaction. An insert that loses to another upsert of the same key updates the row that won. An upsert that deadlocks with another runs again, unless it is inside a transaction of yours: that one is rolled back whole, so retry it (see [Retrying](transactions.md#retrying)). Primary-key columns in `update_columns` are refused, and so is a conflict target covered only by a prefix index. The unique index is checked once per pool; should it be dropped later, a conflict that matches several rows is an error instead of an update of one of them |
 
 An upsert that writes an auto-increment key the model holds moves PostgreSQL's sequence past it, as `create()` does. A [soft-deleted](soft-deletes.md) row is reached by an upsert, which writes the model's `deleted_at` back.
+
+### Insert unless it exists
+
+`insert_if_absent(model)` inserts the model unless a row with its conflict columns is already there, and tells you which happened:
+
+```rust,ignore
+match Tag::on_conflict([Tag::columns.slug]).insert_if_absent(tag).await? {
+    Some(tag) => println!("created {}", tag.id),
+    None => println!("already there"),
+}
+```
+
+`Some` holds the row as stored. `None` leaves the stored row untouched and does not return it. It takes the checks of `insert`, with these differences:
+
+- No callbacks run, not even when the row is inserted, as for every upsert.
+- `do_nothing()` changes nothing; `update_columns` or `update_all_except` is an error.
+- It updates nothing, so an [`append_only`](models.md) model may use it.
+- A conflict on another unique key is an error on every backend, and a NULL conflict value inserts wherever NULLs do not conflict. On PostgreSQL, two calls inserting one row at the same moment can meet on such a second key first, and the later one then gets that error; called again, it returns `None`.
+
+On PostgreSQL and SQLite it is one `INSERT .. ON CONFLICT (columns) DO NOTHING RETURNING ..`. MySQL and MariaDB find or insert the row under locks, as their upsert does. A soft-deleted row still holds its key, so it gives `None` and stays deleted.

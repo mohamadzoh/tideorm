@@ -295,6 +295,18 @@ async fn filters_on_encrypted_columns_are_refused_except_null_tests() {
             .execute()
             .await,
     );
+    encrypted_error(
+        own()
+            .where_col(Expression::column("secret").gt("id"))
+            .get()
+            .await,
+    );
+    encrypted_error(
+        own()
+            .order_asc(Secret::PRIVATE_VALUE.coalesce("id"))
+            .get()
+            .await,
+    );
     for aliased in [false, true] {
         let (query, column) = joined(&db, aliased);
         encrypted_error(query.where_eq(column, "same plaintext").get().await);

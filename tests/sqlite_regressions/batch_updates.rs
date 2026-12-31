@@ -10,5 +10,8 @@ mod arithmetic;
 #[path = "batch_updates/json.rs"]
 mod json;
 
+#[path = "batch_updates/set_from.rs"]
+mod set_from;
+
 #[path = "batch_updates/steps.rs"]
 mod steps;

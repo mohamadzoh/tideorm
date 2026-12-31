@@ -51,6 +51,8 @@ fn each_raw_fragment_is_named() {
         raw_in(&base().order_by_raw("LOWER(name)", Order::Asc)),
         Some("order_by_raw()")
     );
+    let bound = base().order_by_raw_with("LOWER(name) = ?", ["a".into()], Order::Desc);
+    assert_eq!(raw_in(&bound), Some("order_by_raw()"));
     assert_eq!(
         raw_in(&base().having_raw("COUNT(*) > 1")),
         Some("having_raw()")

@@ -432,7 +432,7 @@ fn test_change_column_keeps_what_a_mysql_modify_would_drop() {
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB";
     let mut builder = AlterTableBuilder::new("users", DatabaseType::MySQL);
-    for column in ["id", "age", "code", "kind", "plain", "missing"] {
+    for column in ["id", "age", "code", "kind", "plain"] {
         builder.change_column(column, ColumnType::BigInteger);
     }
     builder.keep_column_attributes(create_table);
@@ -445,8 +445,75 @@ fn test_change_column_keeps_what_a_mysql_modify_would_drop() {
             "ALTER TABLE `users` MODIFY COLUMN `code` BIGINT DEFAULT NULL",
             "ALTER TABLE `users` MODIFY COLUMN `kind` BIGINT NOT NULL",
             "ALTER TABLE `users` MODIFY COLUMN `plain` BIGINT",
-            "ALTER TABLE `users` MODIFY COLUMN `missing` BIGINT",
         ]
+    );
+
+    // A column the definition lacks is refused, never restated bare.
+    builder.change_column("missing", ColumnType::BigInteger);
+    assert!(builder.build().is_err());
+}
+
+#[test]
+fn test_change_column_finds_a_column_however_show_create_table_quotes_it() {
+    // `ANSI_QUOTES` writes double quotes, `sql_quote_show_create=0` none.
+    let create_table = "CREATE TABLE \"users\" (
+  \"a\"\"b\" int NOT NULL,
+  age int NOT NULL DEFAULT 5,
+  key_id int NOT NULL,
+  PRIMARY KEY (age),
+  KEY key_id (key_id)
+)";
+    let mut builder = AlterTableBuilder::new("users", DatabaseType::MySQL);
+    builder
+        .change_column("a\"b", ColumnType::BigInteger)
+        .change_column("Age", ColumnType::BigInteger);
+    builder.keep_column_attributes(create_table);
+    assert_eq!(
+        builder.build().unwrap(),
+        [
+            "ALTER TABLE `users` MODIFY COLUMN `a\"b` BIGINT NOT NULL",
+            "ALTER TABLE `users` MODIFY COLUMN `Age` BIGINT NOT NULL DEFAULT 5",
+        ]
+    );
+
+    // A `KEY` line is no column named `key`.
+    let mut builder = AlterTableBuilder::new("users", DatabaseType::MySQL);
+    builder.change_column("key", ColumnType::BigInteger);
+    builder.keep_column_attributes(create_table);
+    assert!(builder.build().is_err());
+}
+
+#[test]
+fn test_later_changes_to_a_mysql_column_keep_the_earlier_ones() {
+    let create_table = "CREATE TABLE `users` (
+  `code` varchar(20) DEFAULT NULL,
+  `body` text
+) ENGINE=InnoDB";
+    let mut builder = AlterTableBuilder::new("users", DatabaseType::MySQL);
+    builder.change_column("code", ColumnType::String(StringLen::N(200)));
+    builder.alter_column("code").default("x");
+    builder.rename_column("code", "sku");
+    builder.alter_column("sku").not_null();
+    builder
+        .add_column("rank", ColumnType::Integer)
+        .not_null()
+        .default(1);
+    builder.change_column("rank", ColumnType::BigInteger);
+    builder.alter_column("body").default("y");
+    builder.keep_column_attributes(create_table);
+
+    let statements = builder.build().unwrap();
+    assert_eq!(
+        statements[3],
+        "ALTER TABLE `users` MODIFY COLUMN `sku` VARCHAR(200) NOT NULL DEFAULT 'x'"
+    );
+    assert_eq!(
+        statements[5],
+        "ALTER TABLE `users` MODIFY COLUMN `rank` BIGINT NOT NULL DEFAULT 1"
+    );
+    assert_eq!(
+        statements[6],
+        "ALTER TABLE `users` ALTER COLUMN `body` SET DEFAULT ('y')"
     );
 }
 
@@ -598,6 +665,7 @@ fn test_change_column_type_is_rejected_on_sqlite() {
     ] {
         let mut builder = AlterTableBuilder::new("users", database_type);
         builder.change_column("age", ColumnType::BigInteger);
+        builder.keep_column_attributes("CREATE TABLE `users` (\n  `age` int\n)");
         let statements = builder.build().expect("alter statements");
         assert_eq!(statements.len(), 1);
     }
@@ -1188,7 +1256,7 @@ fn mysql_restates_a_column_whose_nullability_or_default_changes() {
             "ALTER TABLE `users` MODIFY COLUMN `code` varchar(20) COLLATE utf8mb4_bin NOT NULL",
             "ALTER TABLE `users` MODIFY COLUMN `seen` datetime(6) NOT NULL DEFAULT '2000-01-01' \
              ON UPDATE CURRENT_TIMESTAMP(6)",
-            "ALTER TABLE `users` MODIFY COLUMN `age` BIGINT NOT NULL COMMENT 'it''s years'",
+            "ALTER TABLE `users` MODIFY COLUMN `age` BIGINT NULL COMMENT 'it''s years'",
             "ALTER TABLE `users` ALTER COLUMN `code` SET DEFAULT 'x'",
         ]
     );

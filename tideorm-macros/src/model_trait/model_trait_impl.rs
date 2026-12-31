@@ -77,6 +77,7 @@ pub(super) fn generate_model_trait_impl(ctx: &BuildContext) -> TokenStream2 {
                     AfterCreateDispatch, AfterValidationDispatch, BeforeCreateOnlyDispatch,
                     BeforeSaveDispatch, BeforeValidationDispatch,
                 };
+                ::tideorm::model::__ensure_writable::<Self>("insert")?;
                 let mut model = model;
                 (&mut model).run_before_validation()?;
                 ::tideorm::validation::Validate::validate(&model)
@@ -111,6 +112,7 @@ pub(super) fn generate_model_trait_impl(ctx: &BuildContext) -> TokenStream2 {
                     AfterUpdateDispatch, AfterValidationDispatch, BeforeSaveDispatch,
                     BeforeUpdateOnlyDispatch, BeforeValidationDispatch,
                 };
+                ::tideorm::model::__ensure_writable::<Self>("update")?;
                 let mut model = self;
                 (&mut model).run_before_validation()?;
                 ::tideorm::validation::Validate::validate(&model)
@@ -131,6 +133,14 @@ pub(super) fn generate_model_trait_impl(ctx: &BuildContext) -> TokenStream2 {
             ) -> ::tideorm::Result<Self> {
                 #key_uuid_keys
                 ::tideorm::model::__upsert::<Self>(model, builder, &[#(#managed_created_at_columns),*]).await
+            }
+
+            async fn __insert_if_absent(
+                model: Self,
+                builder: ::tideorm::model::OnConflictBuilder<Self>,
+            ) -> ::tideorm::Result<::core::option::Option<Self>> {
+                #key_uuid_keys
+                ::tideorm::model::__insert_if_absent::<Self>(model, builder).await
             }
 
             fn __has_callbacks(&self) -> bool {

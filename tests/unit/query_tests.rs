@@ -49,6 +49,22 @@ impl ScopedQueryTestUser {
     }
 }
 
+/// The statement PostgreSQL runs for `aggregate` over the rows of `query`.
+fn aggregate_sql<M: ModelTrait>(
+    mut query: QueryBuilder<M>,
+    aggregate: crate::Aggregate,
+) -> crate::Result<String> {
+    query.clauses.outputs = vec![(
+        "agg_result".to_string(),
+        super::advanced::GroupValue::Aggregate(aggregate),
+    )];
+    let (sql, _) = query.build_aggregate_sql_with_params_for_db(DatabaseType::Postgres)?;
+    Ok(sql)
+}
+
+#[path = "query_tests/aggregate_sql_tests.rs"]
+mod aggregate_sql_tests;
+
 #[path = "query_tests/db_sql_and_safety_tests.rs"]
 mod db_sql_and_safety_tests;
 

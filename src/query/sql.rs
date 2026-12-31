@@ -36,6 +36,17 @@ impl ComparisonOperator {
         })
     }
 
+    fn as_sql(self) -> &'static str {
+        match self {
+            Self::Eq => "=",
+            Self::NotEq => "<>",
+            Self::Gt => ">",
+            Self::Gte => ">=",
+            Self::Lt => "<",
+            Self::Lte => "<=",
+        }
+    }
+
     /// `left <operator> right`.
     fn apply(self, left: SimpleExpr, right: impl Into<SimpleExpr>) -> SimpleExpr {
         match self {
@@ -96,6 +107,11 @@ enum ConditionSpec<'a> {
         operator: ComparisonOperator,
         other: &'a str,
     },
+    /// Two computed values compared.
+    CompareExpressions {
+        operator: ComparisonOperator,
+        comparison: &'a crate::query::ExpressionComparison,
+    },
     Pattern {
         negated: bool,
         value: &'a Value,
@@ -105,6 +121,7 @@ enum ConditionSpec<'a> {
     Literal {
         leading: bool,
         trailing: bool,
+        ignore_case: bool,
         value: &'a Value,
     },
     List {

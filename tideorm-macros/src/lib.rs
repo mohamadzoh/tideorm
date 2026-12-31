@@ -22,6 +22,7 @@ mod scope_gen;
 mod serde_gen;
 mod serde_names;
 mod tokenization_gen;
+mod type_paths;
 mod validation_gen;
 
 use darling::FromDeriveInput;

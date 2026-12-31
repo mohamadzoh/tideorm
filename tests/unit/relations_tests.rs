@@ -146,12 +146,12 @@ async fn a_morph_to_with_null_columns_has_no_owner() {
 fn keys_a_collation_could_fold_together_are_left_to_the_database() {
     use super::eager::keys::fold_together;
 
-    assert!(fold_together(&[json!("abc"), json!("ABC ")]));
-    assert!(fold_together(&[json!("cafe"), json!("café")]));
-    assert!(fold_together(&[json!("strasse"), json!("straße")]));
-    assert!(!fold_together(&[json!("abc"), json!("abd")]));
-    assert!(!fold_together(&[json!("café")]));
-    assert!(!fold_together(&[json!(1), json!(2)]));
+    assert!(fold_together(&["abc", "ABC "].map(Value::from)));
+    assert!(fold_together(&["cafe", "café"].map(Value::from)));
+    assert!(fold_together(&["strasse", "straße"].map(Value::from)));
+    assert!(!fold_together(&["abc", "abd"].map(Value::from)));
+    assert!(!fold_together(&["café"].map(Value::from)));
+    assert!(!fold_together(&[1, 2].map(Value::from)));
 }
 
 /// A relation reads, deletes and loads its pivot rows through the pivot

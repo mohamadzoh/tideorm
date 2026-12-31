@@ -19,7 +19,7 @@ pub use meta::{ManagedModel, TideEntityManagerMergePersisted, TideEntityManagerS
 
 #[doc(hidden)]
 pub use meta::model_entity_manager_key as __model_entity_manager_key;
-pub(crate) use meta::{model_entity_manager_key, model_identity_key};
+pub(crate) use meta::{LoadedKey, model_entity_manager_key, model_identity_key};
 pub(crate) use save::with_entity_manager_db;
 #[doc(hidden)]
 pub use save::{__SyncOwner, __sync_has_many, __sync_has_many_through, __sync_has_one};

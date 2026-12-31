@@ -78,13 +78,15 @@ The `has_one`/`has_many`/`belongs_to`/`has_many_through` attribute may be left o
 | Attribute | Meaning | Default |
 |---|---|---|
 | `foreign_key` | The column holding the key: on the related table for `HasOne`/`HasMany`/`HasManyThrough`'s pivot, on this model for `BelongsTo` and `SelfRef` | Required, except `SelfRef`/`SelfRefMany`: `parent_id` |
-| `local_key` | The column on this model the foreign key matches | The primary key, whatever its column is called |
-| `owner_key` | The column on the owner a `BelongsTo` foreign key matches | `id` |
+| `local_key` | The column on this model the foreign key matches (every kind but `BelongsTo` and `MorphTo`) | The primary key, whatever its column is called |
+| `owner_key` | The column on the related model that a `BelongsTo`'s `foreign_key`, or a `HasManyThrough`'s `related_key`, matches | `id` |
 | `related_key` | The pivot column holding the related model's key (`HasManyThrough`) | Required |
 | `pivot` | The pivot table (`HasManyThrough`) | The pivot model's table |
 | `morph_name` | The prefix of the `<name>_type` and `<name>_id` columns (polymorphic relations) | Required |
 | `latest`, `oldest` | A column of the related model to order its rows by, newest or oldest first (`HasOne`/`HasMany`) | No order |
 | `filter` | The path of a `fn(QueryBuilder<R>) -> QueryBuilder<R>` that narrows the related rows (`HasOne`/`HasMany`) | Every related row |
+
+A key the relation's kind does not read, such as `owner_key = "email"` on a `HasMany`, is a compile error that names the key to use, unless it names a column the relation joins on anyway.
 
 ### Ordered and Filtered Relations
 
@@ -112,7 +114,7 @@ impl Post {
 let users = User::query().with(User::LATEST_POST).get().await?;
 ```
 
-The filter function gets the relation's query, already narrowed to the owner's rows, and may add any filter; `load_with` adds to it in turn. `latest` and `oldest` exclude each other, and on any other relation kind they and `filter` are a compile error. Rows holding NULL in the order column come last on every backend, and rows with an equal one come in key order, so a `HasOne` reads the same row each time. The declared order comes first: an `order_by` in the filter or in a `load_with` closure only breaks the ties left, and `reorder()` there replaces it. A filter that adds `or_where_*` joins the query's one OR group, which a `load_with` closure's `or_where_*` would join too: write an OR inside a filter with `where_any`. An eager load refuses a filter with a `limit()` or `offset()`, which would cut the rows of every parent at once. Through an entity manager, a shaped relation reads the rows its query picks and is a view of rows the plain relation owns: a save writes nothing through it, neither deleting the rows it no longer holds nor saving its copies, so save an edited row itself or through the plain relation.
+The filter function gets the relation's query, already narrowed to the owner's rows, and may add any filter; `load_with` adds to it in turn. `latest` and `oldest` exclude each other, and on any other relation kind they and `filter` are a compile error. Rows holding NULL in the order column come last on every backend, and rows with an equal one come in key order, so a `HasOne` reads the same row each time. A lazy load of a `HasOne` reads that one row, while an eager load reads every related row of the parents and keeps the first of each, so prefer the lazy one where a parent has many. The declared order comes first: an `order_by` in the filter or in a `load_with` closure only breaks the ties left, and `reorder()` there replaces it. A filter that adds `or_where_*` joins the query's one OR group, which a `load_with` closure's `or_where_*` would join too: write an OR inside a filter with `where_any`. An eager load refuses a filter with a `limit()` or `offset()`, which would cut the rows of every parent at once. Through an entity manager, a shaped relation reads the rows its query picks and is a view of rows the plain relation owns: a save writes nothing through it, neither deleting the rows it no longer holds nor saving its copies, so save an edited row itself or through the plain relation.
 
 The derive emits a constant per relation, named after the field in upper case (`User::POSTS == "posts"`). Use it wherever a relation name is a string, such as `with(User::POSTS)`. Each relation `with()` can load also gets a typed one, `User::relations.posts`; see [Eager Loading](#eager-loading).
 

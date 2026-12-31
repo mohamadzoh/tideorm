@@ -1,4 +1,5 @@
 use super::{OrBranchBuilder, OrGroup, QueryBuilder, WhereCondition};
+use crate::columns::IntoColumnName;
 use crate::model::Model;
 
 impl<M: Model> QueryBuilder<M> {
@@ -59,6 +60,62 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     pub fn begin_or(self) -> OrBranchBuilder<M> {
         OrBranchBuilder::new(self)
+    }
+
+    /// [`where_has`](Self::where_has) as an `or_where_*` filter: it joins the
+    /// query's one OR group.
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64, active: bool }
+    /// User::query().or_where_eq(User::ACTIVE, true).or_where_has(User::ID, User::ID, |q: QueryBuilder<User>| q).validate().unwrap();
+    /// ```
+    pub fn or_where_has<R: Model>(
+        mut self,
+        foreign_key: impl IntoColumnName,
+        local_key: impl IntoColumnName,
+        constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>,
+    ) -> Self {
+        let related = constrain(self.related_query::<R>());
+        match self.has_condition(
+            "or_where_has",
+            false,
+            foreign_key.column_name(),
+            local_key.column_name(),
+            related,
+        ) {
+            Some(condition) => self.push_or_condition(condition),
+            None => self,
+        }
+    }
+
+    /// [`where_doesnt_have`](Self::where_doesnt_have) as an `or_where_*`
+    /// filter: it joins the query's one OR group.
+    ///
+    /// ```
+    /// use tideorm::prelude::*;
+    /// # #[tideorm::model(table = "users")]
+    /// # struct User { #[tideorm(primary_key)] id: i64, active: bool }
+    /// User::query().or_where_doesnt_have(User::ID, User::ID, |q: QueryBuilder<User>| q).validate().unwrap();
+    /// ```
+    pub fn or_where_doesnt_have<R: Model>(
+        mut self,
+        foreign_key: impl IntoColumnName,
+        local_key: impl IntoColumnName,
+        constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>,
+    ) -> Self {
+        let related = constrain(self.related_query::<R>());
+        match self.has_condition(
+            "or_where_doesnt_have",
+            true,
+            foreign_key.column_name(),
+            local_key.column_name(),
+            related,
+        ) {
+            Some(condition) => self.push_or_condition(condition),
+            None => self,
+        }
     }
 
     /// Add `condition` to the one OR group the `or_where_*` calls share,
