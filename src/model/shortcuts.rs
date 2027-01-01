@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use jiff::{Timestamp, tz::Offset};
+
 use crate::DbValue;
 use crate::error::{Error, Result};
 use crate::orm::sql_builder::ValueKey;
@@ -156,13 +158,13 @@ pub(crate) async fn step<M: Model>(
 }
 
 /// The current time shaped as `model`'s managed `updated_at` holds it, which
-/// a write sets: a `DateTime<Utc>` or a `NaiveDateTime`, optional or not.
+/// a write sets: a `Timestamp` or a `DateTime`, optional or not.
 /// `None` when the model has no such field.
 fn updated_at_now<M: Model>(model: &M) -> Option<DbValue> {
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     match model.field_value("updated_at")? {
-        DbValue::ChronoDateTimeUtc(_) => Some(DbValue::from(now)),
-        DbValue::ChronoDateTime(_) => Some(DbValue::from(now.naive_utc())),
+        DbValue::Timestamp(_) => Some(DbValue::from(now)),
+        DbValue::DateTime(_) => Some(DbValue::from(Offset::UTC.to_datetime(now))),
         _ => None,
     }
 }

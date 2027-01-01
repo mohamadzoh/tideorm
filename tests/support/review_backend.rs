@@ -3216,7 +3216,7 @@ async fn review_postgres_raw_rows_read_types_without_a_typed_decoder() {
         "dates": [row["date"], null, "infinity"],
         "stamps": [[row["stamp"], row["midnight"]], [null, "-infinity"]],
         "zoned": [row["zoned_stamp"]],
-        "times": ["10:00:00.500", "24:00:00"],
+        "times": ["10:00:00.5", "24:00:00"],
         "zoned_times": ["10:30:00+02", null],
         "intervals": ["P1D", null],
         "addresses": ["10.0.0.1", "::1/64"],
@@ -3263,7 +3263,7 @@ async fn review_postgres_raw_rows_read_types_without_a_typed_decoder() {
 struct ReviewSpecialMoment {
     #[tideorm(primary_key)]
     id: i64,
-    at: DateTime<Utc>,
+    at: Timestamp,
 }
 
 /// No Rust type holds a date or timestamp holding `infinity`, or `TIME
@@ -3327,8 +3327,8 @@ async fn review_postgres_special_dates_and_times_read_as_postgres_prints_them() 
             .unwrap()
             .unwrap()
             .at
-            .to_rfc3339(),
-        "2024-01-02T03:04:05+00:00"
+            .to_string(),
+        "2024-01-02T03:04:05Z"
     );
     db.exec_raw("DROP TABLE review_special_moments")
         .await
@@ -3353,7 +3353,7 @@ async fn review_unencodable_raw_parameters_fail_their_statement() {
         if backend::DATABASE_TYPE == DatabaseType::Postgres {
             ("$1", || u64::MAX.into())
         } else {
-            ("?", || NaiveDate::from_ymd_opt(-1, 1, 1).unwrap().into())
+            ("?", || jiff::civil::date(-1, 1, 1).into())
         };
     let insert = format!("INSERT INTO {table}(id) VALUES ({marker})");
     let error = db

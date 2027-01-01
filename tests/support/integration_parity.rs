@@ -9,6 +9,7 @@
 use std::sync::{LazyLock, Mutex};
 
 use tideorm::internal::ConnectionTrait;
+use tideorm::jiff::tz::Offset;
 use tideorm::migration::Schema;
 use tideorm::prelude::*;
 use tideorm::{Database, Error};
@@ -96,7 +97,7 @@ pub struct TestSoftDelete {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub name: String,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 #[derive(Model, PartialEq)]
@@ -107,8 +108,8 @@ pub struct TimestampUser {
     pub email: String,
     pub name: String,
     pub login_count: i32,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[tideorm::model(table = "test_products")]
@@ -445,7 +446,7 @@ pub struct JoinedOwner {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub token: Uuid,
-    pub joined_at: DateTime<Utc>,
+    pub joined_at: Timestamp,
 }
 
 #[tideorm::model(table = "joined_pets")]
@@ -477,7 +478,7 @@ async fn filters_on_a_joined_table_bind_its_column_types() {
     })
     .await;
 
-    let joined_at = Utc::now() - chrono::Duration::days(1);
+    let joined_at = Timestamp::now() - jiff::SignedDuration::from_hours(24);
     let mut tokens = Vec::new();
     for name in ["Rex", "Tom"] {
         let owner = JoinedOwner {
@@ -504,7 +505,7 @@ async fn filters_on_a_joined_table_bind_its_column_types() {
         .where_eq("joined_owners.token", tokens[1])
         .where_gt(
             "joined_owners.joined_at",
-            joined_at - chrono::Duration::hours(1),
+            joined_at - jiff::SignedDuration::from_hours(1),
         )
         .pluck::<String>("joined_pets.name")
         .await
@@ -520,21 +521,21 @@ async fn filters_on_a_joined_table_bind_its_column_types() {
     assert_eq!(by_alias, ["Rex"]);
 
     // Another model's typed column reads that model's column in an aggregate.
-    let latest: Option<DateTime<Utc>> = JoinedPet::query()
+    let latest: Option<Timestamp> = JoinedPet::query()
         .inner_join("joined_owners", "joined_pets.owner_id", "joined_owners.id")
         .max(JoinedOwner::columns.joined_at)
         .await
         .expect("max over a joined model's column failed");
     assert_eq!(
-        latest.map(|at| at.timestamp_micros()),
-        Some(joined_at.timestamp_micros())
+        latest.map(|at| at.as_microsecond()),
+        Some(joined_at.as_microsecond())
     );
 
     // A typed HAVING compares as the column: a timestamp is not text.
     let recent = JoinedOwner::query()
         .select_raw("token")
         .group_by("token")
-        .having(Aggregate::max("joined_at").gt(joined_at - chrono::Duration::hours(1)))
+        .having(Aggregate::max("joined_at").gt(joined_at - jiff::SignedDuration::from_hours(1)))
         .get_json()
         .await
         .expect("a typed having on a timestamp failed");
@@ -695,7 +696,7 @@ pub struct HasPost {
     pub id: i64,
     pub user_id: i64,
     pub published: bool,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 /// `where_has` and `where_doesnt_have` read the related model's own query, so
@@ -1972,8 +1973,8 @@ pub struct TypedValueRow {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub uid: Uuid,
-    pub day: NaiveDate,
-    pub at: DateTime<Utc>,
+    pub day: Date,
+    pub at: Timestamp,
     pub amount: Decimal,
     pub note: Option<String>,
     pub data: Vec<u8>,
@@ -1997,17 +1998,13 @@ async fn typed_value_rows() -> Vec<TypedValueRow> {
         .into_iter()
         .enumerate()
     {
-        let at = NaiveDate::from_ymd_opt(year, 7, 20)
-            .unwrap()
-            .and_hms_micro_opt(20, 17, 40, 123_456)
-            .unwrap()
-            .and_utc();
+        let at = jiff::civil::date(year, 7, 20).at(20, 17, 40, 123_456_000);
         rows.push(
             TypedValueRow {
                 id: 0,
                 uid: Uuid::from_u128(0x7d44_4840_9dc0_11d1_b245_5ffd_ce74_fa00 + i as u128),
-                day: at.date_naive(),
-                at,
+                day: at.date(),
+                at: Offset::UTC.to_timestamp(at).unwrap(),
                 amount: Decimal::new(1_000 + i as i64, 2),
                 note: note.map(str::to_string),
                 data: vec![0, 1, 2, 255, i as u8],
@@ -2281,8 +2278,8 @@ pub struct NaiveTimestampRow {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub name: String,
-    pub created_at: NaiveDateTime,
-    pub updated_at: NaiveDateTime,
+    pub created_at: DateTime,
+    pub updated_at: DateTime,
 }
 
 #[tokio::test]
@@ -2297,7 +2294,7 @@ async fn naive_timestamps_are_managed_like_utc_ones() {
         t.timestamps_naive();
     })
     .await;
-    let before = Utc::now().naive_utc() - chrono::TimeDelta::seconds(5);
+    let before = Offset::UTC.to_datetime(Timestamp::now()) - jiff::SignedDuration::from_secs(5);
     let saved = NaiveTimestampRow {
         id: 0,
         name: "a".into(),
@@ -2644,8 +2641,8 @@ pub struct StampedAccount {
     pub id: i64,
     pub email: String,
     pub plan: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[tideorm::model(table = "stamped_settings")]
@@ -2653,8 +2650,8 @@ pub struct StampedSetting {
     #[tideorm(primary_key)]
     pub key: String,
     pub value: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[tokio::test]
@@ -2730,7 +2727,7 @@ async fn managed_timestamps_survive_upserts_and_request_bodies() {
     let first = StampedSetting::insert_or_update(setting("dark"), vec!["key"])
         .await
         .expect("upsert failed");
-    assert_ne!(first.created_at, DateTime::<Utc>::default());
+    assert_ne!(first.created_at, Timestamp::default());
     pause().await;
     let second = StampedSetting::insert_or_update(setting("light"), vec!["key"])
         .await
@@ -3525,7 +3522,7 @@ pub struct BinnedArticleLabel {
     pub id: i64,
     pub article_id: i64,
     pub label_id: i64,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 /// A soft-deleted pivot row unlinks its pair for every read, `attach()`
@@ -3942,7 +3939,7 @@ pub struct GroupedSale {
     pub status: String,
     pub seller_id: i64,
     pub total: Decimal,
-    pub sold_on: NaiveDate,
+    pub sold_on: Date,
 }
 
 #[tideorm::model(table = "grouped_sellers")]
@@ -3989,7 +3986,7 @@ async fn aggregates_per_group_read_typed_rows_per_group() {
         .expect("failed to save a seller");
         sellers.push(seller.id);
     }
-    let day = |year, month, day| NaiveDate::from_ymd_opt(year, month, day).unwrap();
+    let day = |year, month, day| jiff::civil::date(year, month, day);
     for (region, status, seller, cents, sold_on) in [
         ("EU", "open", 0, 125, day(2024, 1, 5)),
         ("EU", "open", 1, 250, day(2024, 3, 1)),
@@ -4016,7 +4013,7 @@ async fn aggregates_per_group_read_typed_rows_per_group() {
             .order_asc(GroupedSale::REGION)
     };
 
-    type RegionRow = (String, Decimal, u64, Option<NaiveDate>, Option<NaiveDate>);
+    type RegionRow = (String, Decimal, u64, Option<Date>, Option<Date>);
     let rows: Vec<RegionRow> = by_region()
         .aggregates_per_group(&[
             Aggregate::sum(GroupedSale::TOTAL),
@@ -4969,7 +4966,7 @@ pub struct CodedTag {
     #[tideorm(primary_key)]
     pub code: String,
     pub name: String,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 /// `save()` over a trashed row of a model keyed by the client updates it: the
@@ -5184,8 +5181,8 @@ async fn an_upsert_with_nothing_to_update_keeps_the_stored_row() {
                 email: email.into(),
                 name: name.into(),
                 login_count: 0,
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: Timestamp::now(),
+                updated_at: Timestamp::now(),
             })
             .await
             .expect("upsert with no update columns failed");
@@ -5497,7 +5494,7 @@ pub struct TreeNode {
     pub id: i64,
     pub parent_id: Option<i64>,
     pub name: String,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 /// A `where_has` of a model on itself reads the related rows under an alias of
@@ -5705,9 +5702,7 @@ async fn unions_empty_documents_and_trashed_rows_keep_their_meaning() {
     TestSoftDelete::create(soft_deletable("live"))
         .await
         .expect("create failed");
-    let stamp = DateTime::parse_from_rfc3339("2001-01-01T00:00:00Z")
-        .expect("valid timestamp")
-        .with_timezone(&Utc);
+    let stamp: Timestamp = "2001-01-01T00:00:00Z".parse().expect("valid timestamp");
     TestSoftDelete::update_all()
         .with_trashed()
         .set("deleted_at", stamp)
@@ -5800,8 +5795,8 @@ async fn a_transaction_a_failed_statement_aborted_does_not_report_a_commit() {
         email: "same@example.com".into(),
         name: name.into(),
         login_count: 0,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
     };
     let (first, duplicate) = (user("first"), user("duplicate"));
     let result: tideorm::Result<()> = db()
@@ -6117,7 +6112,7 @@ pub struct StampedEntry {
     pub id: i64,
     pub name: String,
     #[tideorm(default = "CURRENT_TIMESTAMP")]
-    pub stamped_at: Option<DateTime<Utc>>,
+    pub stamped_at: Option<Timestamp>,
 }
 
 /// Sync adds a column with a current-time default to a table that has rows.
@@ -7017,7 +7012,7 @@ pub struct GuardedRow {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub name: String,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 impl Callbacks for GuardedRow {
@@ -7106,7 +7101,7 @@ async fn save_with_many_updates_stored_children() {
 pub struct TimedEvent {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// Aggregates read as the columns they summarize: a second MAX of a
@@ -7122,8 +7117,8 @@ async fn aggregates_decode_each_value_by_its_column() {
         t.timestamptz("at").not_null();
     })
     .await;
-    let now = Utc::now();
-    for at in [now - chrono::Duration::hours(1), now] {
+    let now = Timestamp::now();
+    for at in [now - jiff::SignedDuration::from_hours(1), now] {
         TimedEvent::create(TimedEvent {
             at,
             ..Default::default()
@@ -7131,7 +7126,7 @@ async fn aggregates_decode_each_value_by_its_column() {
         .await
         .expect("create failed");
     }
-    let (first, last): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = TimedEvent::query()
+    let (first, last): (Option<Timestamp>, Option<Timestamp>) = TimedEvent::query()
         .aggregates(&[Aggregate::min("at"), Aggregate::max("at")])
         .await
         .expect("aggregates failed");
@@ -8083,8 +8078,8 @@ async fn update_writes_only_the_changed_columns() {
         email: "partial@example.com".into(),
         name: "first".into(),
         login_count: 0,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
     })
     .await
     .expect("create failed");
@@ -8106,7 +8101,7 @@ async fn update_writes_only_the_changed_columns() {
     let user = user.update().await.expect("update failed");
     assert_eq!((user.name.as_str(), user.login_count), ("second", 5));
 
-    let long_ago = DateTime::from_timestamp(1_000_000_000, 0).unwrap();
+    let long_ago = Timestamp::from_second(1_000_000_000).unwrap();
     set_by_another_writer("updated_at", long_ago.into()).await;
     let unchanged = user
         .update()
@@ -8281,9 +8276,9 @@ async fn listed_orders_and_related_counts_render_on_every_backend() {
 pub struct DatedEvent {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
-    pub on_day: NaiveDate,
-    pub at_local: NaiveDateTime,
-    pub at_utc: DateTime<Utc>,
+    pub on_day: Date,
+    pub at_local: DateTime,
+    pub at_utc: Timestamp,
 }
 
 /// The date filters bind their bounds as the column's own type: a date, a
@@ -8300,19 +8295,15 @@ async fn date_filters_compare_each_column_as_its_type() {
         t.timestamptz("at_utc").not_null();
     })
     .await;
-    let at = |year, month, day, hour| {
-        NaiveDate::from_ymd_opt(year, month, day)
-            .unwrap()
-            .and_hms_opt(hour, 0, 0)
-            .unwrap()
-    };
+    let at = |year, month, day, hour| jiff::civil::date(year, month, day).at(hour, 0, 0, 0);
     // Whole seconds: MySQL's DATETIME keeps no fraction and rounds one.
-    let now = chrono::Timelike::with_nanosecond(&Utc::now().naive_utc(), 0).unwrap();
-    let event = |at: NaiveDateTime| DatedEvent {
+    let now =
+        Offset::UTC.to_datetime(Timestamp::from_second(Timestamp::now().as_second()).unwrap());
+    let event = |at: DateTime| DatedEvent {
         id: 0,
         on_day: at.date(),
         at_local: at,
-        at_utc: at.and_utc(),
+        at_utc: Offset::UTC.to_timestamp(at).unwrap(),
     };
     // Compared by the ids the rows got: CockroachDB's are not 1, 2, 3, ..
     let inserted = DatedEvent::insert_all(vec![
@@ -8320,8 +8311,8 @@ async fn date_filters_compare_each_column_as_its_type() {
         event(at(2024, 3, 9, 23)),
         event(at(2024, 3, 10, 0)),
         event(at(2023, 12, 31, 23)),
-        event(now + chrono::Duration::days(3)),
-        event(now - chrono::Duration::seconds(5)),
+        event(now + jiff::SignedDuration::from_hours(72)),
+        event(now - jiff::SignedDuration::from_secs(5)),
     ])
     .await
     .expect("failed to insert the events");
@@ -8339,7 +8330,7 @@ async fn date_filters_compare_each_column_as_its_type() {
         ids.sort_unstable();
         ids
     };
-    let day = NaiveDate::from_ymd_opt(2024, 3, 9).unwrap();
+    let day = jiff::civil::date(2024, 3, 9);
     assert_eq!(
         ids(DatedEvent::query().where_date(DatedEvent::ON_DAY, day)).await,
         events(&[1, 2])
@@ -8373,7 +8364,7 @@ async fn date_filters_compare_each_column_as_its_type() {
         events(&[1, 2, 3, 4, 6])
     );
     // The last event is five seconds old, so today unless the day just began.
-    if now.time() > chrono::NaiveTime::from_hms_opt(0, 0, 5).unwrap() {
+    if now.time() > jiff::civil::time(0, 0, 5, 0) {
         assert_eq!(
             ids(DatedEvent::query().where_past(DatedEvent::ON_DAY)).await,
             events(&[1, 2, 3, 4])
@@ -8405,8 +8396,8 @@ async fn first_or_create_survives_a_unique_violation_in_a_transaction() {
         email: String::new(),
         name: "first".into(),
         login_count: 0,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
     };
     let created = TimestampUser::query()
         .where_eq(TimestampUser::EMAIL, "ada@example.com")

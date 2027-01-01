@@ -32,7 +32,7 @@ struct Book {
     author_id: i64,
     title: String,
     published: bool,
-    written_on: NaiveDate,
+    written_on: Date,
     #[tideorm(has_many = "Review", foreign_key = "book_id")]
     reviews: HasMany<Review>,
 }
@@ -275,7 +275,7 @@ struct Draft {
     #[tideorm(primary_key)]
     id: i64,
     writer_id: i64,
-    due_on: Option<NaiveDate>,
+    due_on: Option<Date>,
 }
 
 impl Draft {

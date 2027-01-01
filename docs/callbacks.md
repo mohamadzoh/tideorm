@@ -139,8 +139,8 @@ pub struct Post {
     pub id: i64,
     pub title: String,
     pub content: String,
-    pub created_at: DateTime<Utc>, // set on insert
-    pub updated_at: DateTime<Utc>, // set on insert and update
+    pub created_at: Timestamp, // set on insert
+    pub updated_at: Timestamp, // set on insert and update
 }
 
 async fn publish() -> tideorm::Result<Post> {
@@ -156,7 +156,7 @@ async fn publish() -> tideorm::Result<Post> {
 }
 ```
 
-A field is managed when it is named `created_at` or `updated_at`, or mapped to such a column with `#[tideorm(column = "..")]`, and holds a `DateTime<Utc>` or a `NaiveDateTime`, optional or not. A `NaiveDateTime` gets the current UTC time without its zone, which is what `timestamps_naive()` migration columns hold. The value you set on a managed field is replaced; a field of any other type, such as a `String` named `created_at`, keeps the value you set. Both fields of one write get the same instant, and a model with only `created_at` still has it stamped.
+A field is managed when it is named `created_at` or `updated_at`, or mapped to such a column with `#[tideorm(column = "..")]`, and holds a `Timestamp` or a `DateTime`, optional or not. A `DateTime` gets the current UTC time without its zone, which is what `timestamps_naive()` migration columns hold. The value you set on a managed field is replaced; a field of any other type, such as a `String` named `created_at`, keeps the value you set. Both fields of one write get the same instant, and a model with only `created_at` still has it stamped.
 
 What each write does:
 
@@ -177,7 +177,7 @@ To set `updated_at` in a batch update:
 ```rust,ignore
 Post::update_all()
     .set(Post::TITLE, title)
-    .set(Post::UPDATED_AT, Utc::now())
+    .set(Post::UPDATED_AT, Timestamp::now())
     .where_eq(Post::ID, id)
     .execute()
     .await?;

@@ -6,9 +6,10 @@
 //! (`uuid = text`) and silently matches nothing on SQLite, which stores UUIDs
 //! as 16-byte blobs, and on MySQL's `BINARY(16)`.
 
-use std::str::FromStr;
-
-use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use jiff::civil::{Date, DateTime, Time};
+use jiff::fmt::strtime::BrokenDownTime;
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
@@ -108,10 +109,10 @@ fn array_type_for(element: &ColumnType) -> Option<ArrayType> {
         ColumnType::Blob | ColumnType::Binary(_) | ColumnType::VarBinary(_) => ArrayType::Bytes,
         ColumnType::Uuid => ArrayType::Uuid,
         ColumnType::Decimal(_) | ColumnType::Money(_) => ArrayType::Decimal,
-        ColumnType::Date => ArrayType::ChronoDate,
-        ColumnType::Time => ArrayType::ChronoTime,
-        ColumnType::DateTime | ColumnType::Timestamp => ArrayType::ChronoDateTime,
-        ColumnType::TimestampWithTimeZone => ArrayType::ChronoDateTimeUtc,
+        ColumnType::Date => ArrayType::Date,
+        ColumnType::Time => ArrayType::Time,
+        ColumnType::DateTime | ColumnType::Timestamp => ArrayType::DateTime,
+        ColumnType::TimestampWithTimeZone => ArrayType::Timestamp,
         _ => return None,
     })
 }
@@ -126,10 +127,10 @@ fn typed_value(value: &serde_json::Value, column_type: &ColumnType) -> Option<Va
         }
         (ColumnType::Uuid, Json::String(text)) => uuid::Uuid::parse_str(text).ok().map(Value::from),
         (ColumnType::TimestampWithTimeZone, Json::String(text)) => {
-            parse_utc_datetime(text).map(Value::from)
+            parse_timestamp(text).map(Value::from)
         }
         (ColumnType::DateTime | ColumnType::Timestamp, Json::String(text)) => {
-            parse_naive_datetime(text).map(Value::from)
+            parse_datetime(text).map(Value::from)
         }
         (ColumnType::Date, Json::String(text)) => parse_date(text).map(Value::from),
         (ColumnType::Time, Json::String(text)) => parse_time(text).map(Value::from),
@@ -173,10 +174,10 @@ fn typed_null(column_type: &ColumnType) -> Value {
             |array_type| Value::Array(array_type, None),
         ),
         ColumnType::Uuid => Value::from(None::<uuid::Uuid>),
-        ColumnType::TimestampWithTimeZone => Value::from(None::<DateTime<Utc>>),
-        ColumnType::DateTime | ColumnType::Timestamp => Value::from(None::<NaiveDateTime>),
-        ColumnType::Date => Value::from(None::<NaiveDate>),
-        ColumnType::Time => Value::from(None::<NaiveTime>),
+        ColumnType::TimestampWithTimeZone => Value::from(None::<Timestamp>),
+        ColumnType::DateTime | ColumnType::Timestamp => Value::from(None::<DateTime>),
+        ColumnType::Date => Value::from(None::<Date>),
+        ColumnType::Time => Value::from(None::<Time>),
         ColumnType::Decimal(_) | ColumnType::Money(_) => Value::from(None::<Decimal>),
         ColumnType::Boolean => Value::from(None::<bool>),
         ColumnType::Float | ColumnType::Double => Value::from(None::<f64>),
@@ -221,37 +222,46 @@ pub(crate) fn is_integer(column_type: &ColumnType) -> bool {
     )
 }
 
-/// RFC 3339 (`T` or space separator, any offset), a naive date-time taken as
-/// UTC, or a bare date at midnight UTC.
-fn parse_utc_datetime(text: &str) -> Option<DateTime<Utc>> {
-    DateTime::<FixedOffset>::from_str(text)
-        .map(|moment| moment.with_timezone(&Utc))
-        .ok()
-        .or_else(|| parse_naive_datetime(text).map(|naive| naive.and_utc()))
+/// The moment [`parse_moment`] reads, as a timestamp.
+fn parse_timestamp(text: &str) -> Option<Timestamp> {
+    let (at, offset) = parse_moment(text)?;
+    offset.to_timestamp(at).ok()
 }
 
-/// `YYYY-MM-DD[T ]HH:MM:SS[.fraction]`, an offset-carrying timestamp reduced
-/// to UTC, or a bare date at midnight.
-fn parse_naive_datetime(text: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::from_str(text)
-        .ok()
-        .or_else(|| NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f").ok())
-        .or_else(|| {
-            DateTime::<FixedOffset>::from_str(text)
-                .ok()
-                .map(|moment| moment.naive_utc())
+/// The moment [`parse_moment`] reads, as the date and time it has in UTC.
+fn parse_datetime(text: &str) -> Option<DateTime> {
+    let (at, offset) = parse_moment(text)?;
+    at.checked_sub(SignedDuration::from(offset)).ok()
+}
+
+/// `YYYY-MM-DD[T ]HH:MM:SS[.fraction]` and the offset after it, UTC when there
+/// is none, or a bare date at midnight. Read by format, since a jiff date or
+/// time read with `FromStr` drops an offset, a zone or a time it has no place
+/// for.
+fn parse_moment(text: &str) -> Option<(DateTime, Offset)> {
+    ["%FT%T%.f", "%Ft%T%.f", "%F %T%.f"]
+        .iter()
+        .find_map(|format| {
+            let (at, read) = BrokenDownTime::parse_prefix(format, text).ok()?;
+            let offset = match text.get(read..)?.trim() {
+                "" | "Z" | "z" | "UTC" => Offset::UTC,
+                offset => ["%:z", "%z"]
+                    .iter()
+                    .find_map(|format| BrokenDownTime::parse(format, offset).ok()?.offset())?,
+            };
+            Some((at.to_datetime().ok()?, offset))
         })
-        .or_else(|| parse_date(text).and_then(|date| date.and_hms_opt(0, 0, 0)))
+        .or_else(|| Some((parse_date(text)?.to_datetime(Time::midnight()), Offset::UTC)))
 }
 
-fn parse_date(text: &str) -> Option<NaiveDate> {
-    NaiveDate::from_str(text).ok()
+fn parse_date(text: &str) -> Option<Date> {
+    Date::strptime("%F", text.trim_end()).ok()
 }
 
-fn parse_time(text: &str) -> Option<NaiveTime> {
-    NaiveTime::from_str(text)
-        .ok()
-        .or_else(|| NaiveTime::parse_from_str(text, "%H:%M").ok())
+fn parse_time(text: &str) -> Option<Time> {
+    ["%T%.f", "%R"]
+        .iter()
+        .find_map(|format| Time::strptime(format, text.trim_end()).ok())
 }
 
 fn parse_decimal(text: &str) -> Option<Decimal> {
@@ -354,15 +364,10 @@ fn holds(column_type: &ColumnType, value: &Value) -> bool {
         }
         ColumnType::Boolean => matches!(value, Value::Bool(_)),
         ColumnType::Uuid => matches!(value, Value::Uuid(_)),
-        ColumnType::TimestampWithTimeZone => matches!(
-            value,
-            Value::ChronoDateTimeUtc(_)
-                | Value::ChronoDateTimeLocal(_)
-                | Value::ChronoDateTimeWithTimeZone(_)
-        ),
-        ColumnType::DateTime | ColumnType::Timestamp => matches!(value, Value::ChronoDateTime(_)),
-        ColumnType::Date => matches!(value, Value::ChronoDate(_)),
-        ColumnType::Time => matches!(value, Value::ChronoTime(_)),
+        ColumnType::TimestampWithTimeZone => matches!(value, Value::Timestamp(_)),
+        ColumnType::DateTime | ColumnType::Timestamp => matches!(value, Value::DateTime(_)),
+        ColumnType::Date => matches!(value, Value::Date(_)),
+        ColumnType::Time => matches!(value, Value::Time(_)),
         ColumnType::Json | ColumnType::JsonBinary => matches!(value, Value::Json(_)),
         ColumnType::Blob | ColumnType::Binary(_) | ColumnType::VarBinary(_) => {
             matches!(value, Value::Bytes(_))

@@ -44,7 +44,7 @@ The [Quick Start](#quick-start) is a complete program; [Features](#features) lis
 
 ```toml
 [dependencies]
-tideorm = { version = "0.21.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -194,7 +194,7 @@ For aggregate workflows with an explicit persistence context, enable the `entity
 - **Multi-Database** - PostgreSQL, MySQL, MariaDB and SQLite, plus CockroachDB, YugabyteDB, TiDB and Vitess through the PostgreSQL and MySQL drivers ([Compatible Servers](docs/compatible-servers.md))
 - **Several Databases at Once** - The global connection is only the default: `Database::connect(url)` opens more, and `db.scope(async { .. })` runs every model call inside it on that database, for tenants and replicas
 - **Query Builder** - Fluent filtering, OR groups, joins, unions, CTEs, and window functions
-- **Typed Results** - Aggregates read as the type you ask for (`sum::<Decimal>`, `min::<DateTime<Utc>>`), `pluck`/`value` read one column, `get_as::<T>()` reads rows into your own struct, and `paginate()` returns a page with its total
+- **Typed Results** - Aggregates read as the type you ask for (`sum::<Decimal>`, `min::<Timestamp>`), `pluck`/`value` read one column, `get_as::<T>()` reads rows into your own struct, and `paginate()` returns a page with its total
 - **Project Rules** - Opt-in limits in `tideorm.toml` (`max_columns = 20`, `max_json_columns = 2`, `forbid_raw_sql = true`, ..) that every model (as `cargo check` compiles it) and query is held to, with per-model exceptions
 - **Profiling & Logging** - Built-in query logging plus execution counters and slow-query stats
 - **Data Lifecycle Tools** - Migrations, seeding, validation, callbacks, soft deletes, and transactions
@@ -211,7 +211,7 @@ Use model-level encrypted fields when you want selected persisted columns, such 
 
 ```toml
 [dependencies]
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
 ```
 
 ```rust,ignore
@@ -258,37 +258,36 @@ driver stack.
 ```toml
 [dependencies]
 # PostgreSQL
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 
 # MySQL / MariaDB
-tideorm = { version = "0.21.0", default-features = false, features = ["mysql", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["mysql", "runtime-tokio"] }
 
 # SQLite
-tideorm = { version = "0.21.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 
 # Enable attachments support explicitly
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio", "attachments"] }
 
 # Enable translations support explicitly
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
 
 # Enable full-text search support explicitly
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext"] }
 
 # Enable the entity manager explicitly
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio", "entity-manager"] }
 
 # Enable model encrypted fields explicitly
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio", "encrypted-fields"] }
 ```
 
 ### What else your crate needs
 
 Nothing, for the models themselves: the code `#[tideorm::model]` generates reaches
-`serde`, `serde_json` and `chrono` through TideORM. Add `serde` if your own code
-derives `Serialize`/`Deserialize`, and `chrono` if you spell a column type with an
-explicit `chrono::` path — the `DateTime<Utc>` re-exported from `tideorm::prelude`
-works without it.
+`serde`, `serde_json` and `jiff` through TideORM. Add `serde` if your own code
+derives `Serialize`/`Deserialize`. The date and time types (`Timestamp`, `Date`,
+`Time`, `DateTime`) are in `tideorm::prelude`, and the rest of jiff is `tideorm::jiff`.
 
 ### Feature Flags
 
@@ -320,7 +319,7 @@ Schema sync can also register compiled models by source path with glob-style pat
 
 ## Stability
 
-- **Nothing breaks within a minor version.** Patch releases (0.21.x) only fix bugs. Code that compiles against 0.21.0 compiles against every later 0.21 release.
+- **Nothing breaks within a minor version.** Patch releases (0.22.x) only fix bugs. Code that compiles against 0.22.0 compiles against every later 0.22 release.
 - **Breaking changes wait for the next minor version (0.22),** with an upgrade note for every change.
 - **Fixes are batched into patch releases,** not published one at a time.
 - **The minimum supported Rust version is 1.94.**

@@ -25,7 +25,7 @@ struct CacheKeyTestSoftDeleteUser {
     #[tideorm(primary_key, auto_increment)]
     id: i64,
     name: String,
-    deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    deleted_at: Option<jiff::Timestamp>,
 }
 
 #[test]
@@ -367,7 +367,7 @@ async fn test_connection_identity_is_never_inherited_from_a_dropped_pool() {
 
 /// The soft-delete stamp is bound, before the filter's values, so every
 /// soft delete of a model runs one statement text and a stamp is stored as
-/// any typed write of a `DateTime<Utc>` stores it.
+/// any typed write of a `Timestamp` stores it.
 #[test]
 fn test_soft_delete_binds_its_stamp() {
     let query = CacheKeyTestSoftDeleteUser::query().where_eq("id", 1);
@@ -387,7 +387,7 @@ fn test_soft_delete_binds_its_stamp() {
         assert!(
             matches!(
                 params.first(),
-                Some(crate::internal::Value::ChronoDateTimeUtc(Some(_)))
+                Some(crate::internal::Value::Timestamp(Some(_)))
             ),
             "{db_type:?}: {params:?}"
         );
@@ -434,9 +434,8 @@ fn test_cache_keys_preserve_binding_representations() {
     let b = Value::from(rust_decimal::Decimal::new(100, 2));
     assert_ne!(key(a.clone()), key(b));
     assert_eq!(key(a.clone()), key(a));
-    let a = chrono::DateTime::parse_from_rfc3339("2026-11-01T12:00:00+00:00").unwrap();
-    let b = chrono::DateTime::parse_from_rfc3339("2026-11-01T14:00:00+02:00").unwrap();
-    assert_ne!(key(a.into()), key(b.into()));
+    let day = jiff::civil::date(2026, 11, 1);
+    assert_ne!(key(day.into()), key(day.at(0, 0, 0, 0).into()));
     assert_ne!(key(Value::Int(None)), key(Value::BigInt(None)));
     #[cfg(feature = "postgres")]
     {

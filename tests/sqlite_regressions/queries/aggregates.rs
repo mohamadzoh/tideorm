@@ -147,7 +147,7 @@ struct Token {
     id: i64,
     token: Uuid,
     active: bool,
-    day: NaiveDate,
+    day: Date,
 }
 
 #[tideorm::model(table = "resume_hosts")]

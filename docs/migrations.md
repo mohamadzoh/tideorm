@@ -45,8 +45,7 @@ impl Migration for CreateUsersTable {
 The comments show PostgreSQL's SQL; see [Column Types](#column-types) for the other backends. The model that matches this table:
 
 ```rust
-use chrono::{DateTime, NaiveDate, Utc};
-use rust_decimal::Decimal;
+use tideorm::prelude::*;
 
 #[tideorm::model(table = "users", soft_delete)]
 pub struct User {
@@ -56,13 +55,13 @@ pub struct User {
     pub name: String,
     pub bio: Option<String>,
     pub active: bool,
-    pub birth_date: Option<NaiveDate>,
+    pub birth_date: Option<Date>,
     pub balance: Decimal,
     pub preferences: Option<serde_json::Value>,
-    pub email_verified_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub email_verified_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub deleted_at: Option<Timestamp>,
 }
 ```
 

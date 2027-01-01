@@ -13,12 +13,12 @@ help: the trait `tideorm::orm::sql_builder::ValueType` is not implemented for `S
    = help: the following other types implement trait `tideorm::orm::sql_builder::ValueType`:
              Cow<'_, str>
              JsonValue
-             NaiveDate
-             NaiveDateTime
-             NaiveTime
              Vec<T>
              Vec<std::option::Option<T>>
              Vec<u8>
+             bool
+             char
+             f32
            and $N others
 note: required by a bound in `tideorm::model::__ColumnType`
   --> src/model/mod.rs
@@ -34,9 +34,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
   |
   = help: `tideorm::orm::entity::Value` implements trait `From<T>`:
             From<&JsonValue>
-            From<&NaiveDate>
-            From<&NaiveDateTime>
-            From<&NaiveTime>
             From<&Vec<u8>>
             From<&[u8]>
             From<&bool>
@@ -49,10 +46,11 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&i8>
             From<&std::string::String>
             From<&str>
-            From<&tideorm::DateTime<FixedOffset>>
-            From<&tideorm::DateTime<Local>>
-            From<&tideorm::DateTime<Utc>>
+            From<&tideorm::Date>
+            From<&tideorm::DateTime>
             From<&tideorm::Decimal>
+            From<&tideorm::Time>
+            From<&tideorm::Timestamp>
             From<&tideorm::Uuid>
             From<&u16>
             From<&u32>
@@ -60,9 +58,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&u8>
             From<Cow<'_, str>>
             From<JsonValue>
-            From<NaiveDate>
-            From<NaiveDateTime>
-            From<NaiveTime>
             From<Vec<T>>
             From<Vec<u8>>
             From<bool>
@@ -75,17 +70,18 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<i8>
             From<std::option::Option<T>>
             From<std::string::String>
-            From<tideorm::DateTime<FixedOffset>>
-            From<tideorm::DateTime<Local>>
-            From<tideorm::DateTime<Utc>>
+            From<tideorm::Date>
+            From<tideorm::DateTime>
             From<tideorm::Decimal>
+            From<tideorm::Time>
+            From<tideorm::Timestamp>
             From<tideorm::Uuid>
             From<tideorm::internal::driver::types::uuid::fmt::Braced>
             From<tideorm::internal::driver::types::uuid::fmt::Hyphenated>
             From<tideorm::internal::driver::types::uuid::fmt::Simple>
             From<tideorm::internal::driver::types::uuid::fmt::Urn>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestamp>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampSeconds>
             From<tideorm::orm::sql_builder::Enum>
             From<u16>
             From<u32>
@@ -116,12 +112,12 @@ help: the trait `tideorm::orm::sql_builder::ValueType` is not implemented for `S
    = help: the following other types implement trait `tideorm::orm::sql_builder::ValueType`:
              Cow<'_, str>
              JsonValue
-             NaiveDate
-             NaiveDateTime
-             NaiveTime
              Vec<T>
              Vec<std::option::Option<T>>
              Vec<u8>
+             bool
+             char
+             f32
            and $N others
 
 error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not satisfied
@@ -132,9 +128,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
   |
   = help: `tideorm::orm::entity::Value` implements trait `From<T>`:
             From<&JsonValue>
-            From<&NaiveDate>
-            From<&NaiveDateTime>
-            From<&NaiveTime>
             From<&Vec<u8>>
             From<&[u8]>
             From<&bool>
@@ -147,10 +140,11 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&i8>
             From<&std::string::String>
             From<&str>
-            From<&tideorm::DateTime<FixedOffset>>
-            From<&tideorm::DateTime<Local>>
-            From<&tideorm::DateTime<Utc>>
+            From<&tideorm::Date>
+            From<&tideorm::DateTime>
             From<&tideorm::Decimal>
+            From<&tideorm::Time>
+            From<&tideorm::Timestamp>
             From<&tideorm::Uuid>
             From<&u16>
             From<&u32>
@@ -158,9 +152,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&u8>
             From<Cow<'_, str>>
             From<JsonValue>
-            From<NaiveDate>
-            From<NaiveDateTime>
-            From<NaiveTime>
             From<Vec<T>>
             From<Vec<u8>>
             From<bool>
@@ -173,17 +164,18 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<i8>
             From<std::option::Option<T>>
             From<std::string::String>
-            From<tideorm::DateTime<FixedOffset>>
-            From<tideorm::DateTime<Local>>
-            From<tideorm::DateTime<Utc>>
+            From<tideorm::Date>
+            From<tideorm::DateTime>
             From<tideorm::Decimal>
+            From<tideorm::Time>
+            From<tideorm::Timestamp>
             From<tideorm::Uuid>
             From<tideorm::internal::driver::types::uuid::fmt::Braced>
             From<tideorm::internal::driver::types::uuid::fmt::Hyphenated>
             From<tideorm::internal::driver::types::uuid::fmt::Simple>
             From<tideorm::internal::driver::types::uuid::fmt::Urn>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestamp>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampSeconds>
             From<tideorm::orm::sql_builder::Enum>
             From<u16>
             From<u32>
@@ -206,9 +198,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
   |
   = help: `tideorm::orm::entity::Value` implements trait `From<T>`:
             From<&JsonValue>
-            From<&NaiveDate>
-            From<&NaiveDateTime>
-            From<&NaiveTime>
             From<&Vec<u8>>
             From<&[u8]>
             From<&bool>
@@ -221,10 +210,11 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&i8>
             From<&std::string::String>
             From<&str>
-            From<&tideorm::DateTime<FixedOffset>>
-            From<&tideorm::DateTime<Local>>
-            From<&tideorm::DateTime<Utc>>
+            From<&tideorm::Date>
+            From<&tideorm::DateTime>
             From<&tideorm::Decimal>
+            From<&tideorm::Time>
+            From<&tideorm::Timestamp>
             From<&tideorm::Uuid>
             From<&u16>
             From<&u32>
@@ -232,9 +222,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&u8>
             From<Cow<'_, str>>
             From<JsonValue>
-            From<NaiveDate>
-            From<NaiveDateTime>
-            From<NaiveTime>
             From<Vec<T>>
             From<Vec<u8>>
             From<bool>
@@ -247,17 +234,18 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<i8>
             From<std::option::Option<T>>
             From<std::string::String>
-            From<tideorm::DateTime<FixedOffset>>
-            From<tideorm::DateTime<Local>>
-            From<tideorm::DateTime<Utc>>
+            From<tideorm::Date>
+            From<tideorm::DateTime>
             From<tideorm::Decimal>
+            From<tideorm::Time>
+            From<tideorm::Timestamp>
             From<tideorm::Uuid>
             From<tideorm::internal::driver::types::uuid::fmt::Braced>
             From<tideorm::internal::driver::types::uuid::fmt::Hyphenated>
             From<tideorm::internal::driver::types::uuid::fmt::Simple>
             From<tideorm::internal::driver::types::uuid::fmt::Urn>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestamp>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampSeconds>
             From<tideorm::orm::sql_builder::Enum>
             From<u16>
             From<u32>
@@ -321,9 +309,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
   |
   = help: `tideorm::orm::entity::Value` implements trait `From<T>`:
             From<&JsonValue>
-            From<&NaiveDate>
-            From<&NaiveDateTime>
-            From<&NaiveTime>
             From<&Vec<u8>>
             From<&[u8]>
             From<&bool>
@@ -336,10 +321,11 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&i8>
             From<&std::string::String>
             From<&str>
-            From<&tideorm::DateTime<FixedOffset>>
-            From<&tideorm::DateTime<Local>>
-            From<&tideorm::DateTime<Utc>>
+            From<&tideorm::Date>
+            From<&tideorm::DateTime>
             From<&tideorm::Decimal>
+            From<&tideorm::Time>
+            From<&tideorm::Timestamp>
             From<&tideorm::Uuid>
             From<&u16>
             From<&u32>
@@ -347,9 +333,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&u8>
             From<Cow<'_, str>>
             From<JsonValue>
-            From<NaiveDate>
-            From<NaiveDateTime>
-            From<NaiveTime>
             From<Vec<T>>
             From<Vec<u8>>
             From<bool>
@@ -362,17 +345,18 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<i8>
             From<std::option::Option<T>>
             From<std::string::String>
-            From<tideorm::DateTime<FixedOffset>>
-            From<tideorm::DateTime<Local>>
-            From<tideorm::DateTime<Utc>>
+            From<tideorm::Date>
+            From<tideorm::DateTime>
             From<tideorm::Decimal>
+            From<tideorm::Time>
+            From<tideorm::Timestamp>
             From<tideorm::Uuid>
             From<tideorm::internal::driver::types::uuid::fmt::Braced>
             From<tideorm::internal::driver::types::uuid::fmt::Hyphenated>
             From<tideorm::internal::driver::types::uuid::fmt::Simple>
             From<tideorm::internal::driver::types::uuid::fmt::Urn>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestamp>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampSeconds>
             From<tideorm::orm::sql_builder::Enum>
             From<u16>
             From<u32>
@@ -396,12 +380,12 @@ help: the trait `tideorm::orm::sql_builder::ValueType` is not implemented for `S
   = help: the following other types implement trait `tideorm::orm::sql_builder::ValueType`:
             Cow<'_, str>
             JsonValue
-            NaiveDate
-            NaiveDateTime
-            NaiveTime
             Vec<T>
             Vec<std::option::Option<T>>
             Vec<u8>
+            bool
+            char
+            f32
           and $N others
   = note: this error originates in the derive macro `::tideorm::Model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -472,9 +456,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
   |
   = help: `tideorm::orm::entity::Value` implements trait `From<T>`:
             From<&JsonValue>
-            From<&NaiveDate>
-            From<&NaiveDateTime>
-            From<&NaiveTime>
             From<&Vec<u8>>
             From<&[u8]>
             From<&bool>
@@ -487,10 +468,11 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&i8>
             From<&std::string::String>
             From<&str>
-            From<&tideorm::DateTime<FixedOffset>>
-            From<&tideorm::DateTime<Local>>
-            From<&tideorm::DateTime<Utc>>
+            From<&tideorm::Date>
+            From<&tideorm::DateTime>
             From<&tideorm::Decimal>
+            From<&tideorm::Time>
+            From<&tideorm::Timestamp>
             From<&tideorm::Uuid>
             From<&u16>
             From<&u32>
@@ -498,9 +480,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&u8>
             From<Cow<'_, str>>
             From<JsonValue>
-            From<NaiveDate>
-            From<NaiveDateTime>
-            From<NaiveTime>
             From<Vec<T>>
             From<Vec<u8>>
             From<bool>
@@ -513,17 +492,18 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<i8>
             From<std::option::Option<T>>
             From<std::string::String>
-            From<tideorm::DateTime<FixedOffset>>
-            From<tideorm::DateTime<Local>>
-            From<tideorm::DateTime<Utc>>
+            From<tideorm::Date>
+            From<tideorm::DateTime>
             From<tideorm::Decimal>
+            From<tideorm::Time>
+            From<tideorm::Timestamp>
             From<tideorm::Uuid>
             From<tideorm::internal::driver::types::uuid::fmt::Braced>
             From<tideorm::internal::driver::types::uuid::fmt::Hyphenated>
             From<tideorm::internal::driver::types::uuid::fmt::Simple>
             From<tideorm::internal::driver::types::uuid::fmt::Urn>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestamp>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampSeconds>
             From<tideorm::orm::sql_builder::Enum>
             From<u16>
             From<u32>
@@ -547,9 +527,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
   |
   = help: `tideorm::orm::entity::Value` implements trait `From<T>`:
             From<&JsonValue>
-            From<&NaiveDate>
-            From<&NaiveDateTime>
-            From<&NaiveTime>
             From<&Vec<u8>>
             From<&[u8]>
             From<&bool>
@@ -562,10 +539,11 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&i8>
             From<&std::string::String>
             From<&str>
-            From<&tideorm::DateTime<FixedOffset>>
-            From<&tideorm::DateTime<Local>>
-            From<&tideorm::DateTime<Utc>>
+            From<&tideorm::Date>
+            From<&tideorm::DateTime>
             From<&tideorm::Decimal>
+            From<&tideorm::Time>
+            From<&tideorm::Timestamp>
             From<&tideorm::Uuid>
             From<&u16>
             From<&u32>
@@ -573,9 +551,6 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<&u8>
             From<Cow<'_, str>>
             From<JsonValue>
-            From<NaiveDate>
-            From<NaiveDateTime>
-            From<NaiveTime>
             From<Vec<T>>
             From<Vec<u8>>
             From<bool>
@@ -588,17 +563,18 @@ error[E0277]: the trait bound `tideorm::orm::entity::Value: From<Status>` is not
             From<i8>
             From<std::option::Option<T>>
             From<std::string::String>
-            From<tideorm::DateTime<FixedOffset>>
-            From<tideorm::DateTime<Local>>
-            From<tideorm::DateTime<Utc>>
+            From<tideorm::Date>
+            From<tideorm::DateTime>
             From<tideorm::Decimal>
+            From<tideorm::Time>
+            From<tideorm::Timestamp>
             From<tideorm::Uuid>
             From<tideorm::internal::driver::types::uuid::fmt::Braced>
             From<tideorm::internal::driver::types::uuid::fmt::Hyphenated>
             From<tideorm::internal::driver::types::uuid::fmt::Simple>
             From<tideorm::internal::driver::types::uuid::fmt::Urn>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestamp>
-            From<tideorm::orm::entity::prelude::ChronoUnixTimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampMillis>
+            From<tideorm::orm::entity::prelude::TimestampSeconds>
             From<tideorm::orm::sql_builder::Enum>
             From<u16>
             From<u32>

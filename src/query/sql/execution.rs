@@ -75,7 +75,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().cache(std::time::Duration::from_secs(30)).validate().unwrap();
     /// ```
     pub fn cache(mut self, ttl: std::time::Duration) -> Self {
@@ -96,7 +96,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().cache_with_key("users:active", std::time::Duration::from_secs(30)).validate().unwrap();
     /// ```
     pub fn cache_with_key(mut self, key: &str, ttl: std::time::Duration) -> Self {
@@ -109,7 +109,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().no_cache().validate().unwrap();
     /// ```
     pub fn no_cache(mut self) -> Self {
@@ -165,7 +165,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # {
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
     /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
     /// # Database::execute("INSERT INTO users (id, name, active) VALUES (1, 'Ada', 1)").await?;

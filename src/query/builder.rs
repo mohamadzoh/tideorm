@@ -108,7 +108,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// let query = QueryBuilder::<User>::new();
     /// query.validate().unwrap();
     /// ```
@@ -147,7 +147,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// let update = User::query().where_eq(User::ACTIVE, false).update_all().set("active", true);
     /// ```
     #[must_use]
@@ -282,7 +282,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// let fragment = User::query().where_eq(User::ACTIVE, true).consolidate();
     /// assert_eq!(fragment.condition_count(), 1);
     /// ```
@@ -327,7 +327,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// let fragment = User::query().where_eq(User::ACTIVE, true).consolidate();
     /// User::query().apply(&fragment).validate().unwrap();
     /// ```

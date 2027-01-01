@@ -15,7 +15,7 @@ struct Sale {
     price: i64,
     status: String,
     gift: bool,
-    sold_at: DateTime<Utc>,
+    sold_at: Timestamp,
 }
 
 const SALES: &str = "CREATE TABLE computed_sales(id INTEGER PRIMARY KEY, region TEXT NOT NULL, \
@@ -53,13 +53,13 @@ async fn outputs_read_as_what_they_are_made_of() {
 
     // A text written with an offset is cut by its UTC day.
     let day = Sale::SOLD_AT.bucket(DateUnit::Day);
-    let days: Vec<(NaiveDate, u64)> = sales()
+    let days: Vec<(Date, u64)> = sales()
         .group_by(day.clone())
         .order_asc(day)
         .aggregates_per_group(&[Aggregate::count()])
         .await
         .unwrap();
-    let date = |month, day| NaiveDate::from_ymd_opt(2024, month, day).unwrap();
+    let date = |month, day| jiff::civil::date(2024, month, day);
     assert_eq!(days, [(date(1, 31), 2), (date(2, 1), 1)]);
 }
 

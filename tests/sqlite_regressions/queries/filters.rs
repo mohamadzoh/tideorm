@@ -48,7 +48,7 @@ struct BinnedRow {
     #[tideorm(primary_key)]
     id: i64,
     name: String,
-    deleted_at: Option<DateTime<Utc>>,
+    deleted_at: Option<Timestamp>,
 }
 
 /// The default scope's `deleted_at IS NULL` is no filter of the caller's: a

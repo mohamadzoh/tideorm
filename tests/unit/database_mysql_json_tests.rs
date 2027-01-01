@@ -27,7 +27,7 @@ fn driver_values_map_to_json_without_losing_digits() {
 fn times_are_signed_durations_written_as_a_time_of_day_is() {
     for (sign, hours, micros, expected) in [
         (MySqlTimeSign::Negative, 1, 0, "-01:30:00"),
-        (MySqlTimeSign::Positive, 100, 500_000, "100:30:00.500"),
+        (MySqlTimeSign::Positive, 100, 500_000, "100:30:00.5"),
         (MySqlTimeSign::Positive, 0, 1, "00:30:00.000001"),
     ] {
         let time = MySqlTime::new(sign, hours, 30, 0, micros).unwrap();

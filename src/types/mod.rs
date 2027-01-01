@@ -1,6 +1,6 @@
 //! Field value types.
 //!
-//! Re-exported value types (`DateTime`, `Decimal`, `Uuid`, ...), column type
+//! Re-exported value types (`Timestamp`, `Decimal`, `Uuid`, ...), column type
 //! aliases (`Json`, `Text`, the PostgreSQL array aliases), the one-way
 //! [`Hashed`] password type, [`Sometimes`] for fields a request may leave out,
 //! and the Unix timestamp helpers.
@@ -17,8 +17,8 @@ mod sometimes;
 mod timestamps;
 
 pub use aliases::{
-    BigIntArray, BoolArray, DateTime, Decimal, FloatArray, IntArray, Json, JsonArray, Jsonb,
-    NaiveDate, NaiveDateTime, NaiveTime, Text, TextArray, Utc, Uuid,
+    BigIntArray, BoolArray, Date, DateTime, Decimal, FloatArray, IntArray, Json, JsonArray, Jsonb,
+    Text, TextArray, Time, Timestamp, Uuid,
 };
 pub use hashed::Hashed;
 pub use sometimes::Sometimes;

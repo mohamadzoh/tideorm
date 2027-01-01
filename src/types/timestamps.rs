@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-use super::{DateTime, Utc};
+use super::Timestamp;
 
 /// Unix timestamp as whole seconds since the epoch.
 ///
 /// A value type for converting between `i64` epoch seconds and
-/// `chrono::DateTime`. It has no database column mapping, so a model stores
+/// `Timestamp`. It has no database column mapping, so a model stores
 /// the `i64` (see [`UnixTimestamp::as_seconds`]) and converts at the edges.
 /// Serializes as the bare integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -21,17 +21,17 @@ impl UnixTimestamp {
 
     /// Get the current time as a Unix timestamp
     pub fn now() -> Self {
-        Self(Utc::now().timestamp())
+        Self::from_timestamp(Timestamp::now())
     }
 
-    /// Create from a chrono DateTime
-    pub fn from_datetime(dt: DateTime<Utc>) -> Self {
-        Self(dt.timestamp())
+    /// The whole second `timestamp` is in, rounded toward negative infinity
+    pub fn from_timestamp(timestamp: Timestamp) -> Self {
+        Self(floor(timestamp, 1_000_000_000))
     }
 
-    /// Convert to a chrono DateTime
-    pub fn to_datetime(self) -> Option<DateTime<Utc>> {
-        DateTime::from_timestamp(self.0, 0)
+    /// Convert to a `Timestamp`; `None` past the range of one
+    pub fn to_timestamp(self) -> Option<Timestamp> {
+        Timestamp::from_second(self.0).ok()
     }
 
     /// Get the raw seconds value
@@ -56,17 +56,17 @@ impl UnixTimestampMillis {
 
     /// Get the current time as a Unix timestamp in milliseconds
     pub fn now() -> Self {
-        Self(Utc::now().timestamp_millis())
+        Self::from_timestamp(Timestamp::now())
     }
 
-    /// Create from a chrono DateTime
-    pub fn from_datetime(dt: DateTime<Utc>) -> Self {
-        Self(dt.timestamp_millis())
+    /// The whole millisecond `timestamp` is in, rounded toward negative infinity
+    pub fn from_timestamp(timestamp: Timestamp) -> Self {
+        Self(floor(timestamp, 1_000_000))
     }
 
-    /// Convert to a chrono DateTime
-    pub fn to_datetime(self) -> Option<DateTime<Utc>> {
-        DateTime::from_timestamp_millis(self.0)
+    /// Convert to a `Timestamp`; `None` past the range of one
+    pub fn to_timestamp(self) -> Option<Timestamp> {
+        Timestamp::from_millisecond(self.0).ok()
     }
 
     /// Get the raw milliseconds value
@@ -77,7 +77,7 @@ impl UnixTimestampMillis {
     /// Get as seconds (losing millisecond precision)
     ///
     /// Rounds toward negative infinity so that pre-epoch values stay consistent with
-    /// [`Self::to_datetime`]: `-1500` milliseconds is `-2` seconds, not `-1`.
+    /// [`Self::to_timestamp`]: `-1500` milliseconds is `-2` seconds, not `-1`.
     pub fn as_seconds(&self) -> i64 {
         self.0.div_euclid(1000)
     }
@@ -90,9 +90,16 @@ impl UnixTimestampMillis {
     }
 }
 
+/// The whole units of `nanos` nanoseconds since the epoch: jiff's own counts
+/// round toward it, which before 1970 is the next unit.
+fn floor(timestamp: Timestamp, nanos: i128) -> i64 {
+    // A `Timestamp` spans 20,000 years, which fit in an `i64` of either unit.
+    timestamp.as_nanosecond().div_euclid(nanos) as i64
+}
+
 /// `From` cannot report failure, so seconds that do not fit in milliseconds saturate at
 /// `i64::MIN`/`i64::MAX` instead of overflowing. Such values are ~292 million years from
-/// the epoch and are not representable as a `chrono::DateTime` either.
+/// the epoch and are not representable as a `Timestamp` either.
 impl From<UnixTimestamp> for UnixTimestampMillis {
     fn from(ts: UnixTimestamp) -> Self {
         Self(ts.0.saturating_mul(1000))
@@ -100,7 +107,7 @@ impl From<UnixTimestamp> for UnixTimestampMillis {
 }
 
 /// What both timestamp types share: `now()` as the default, the raw count as
-/// an `i64`, a `DateTime` in, and the date as their display.
+/// an `i64`, a `Timestamp` in, and the date as their display.
 macro_rules! unix_time_impls {
     ($name:ident, $display:literal) => {
         impl Default for $name {
@@ -115,16 +122,16 @@ macro_rules! unix_time_impls {
             }
         }
 
-        impl From<DateTime<Utc>> for $name {
-            fn from(dt: DateTime<Utc>) -> Self {
-                Self::from_datetime(dt)
+        impl From<Timestamp> for $name {
+            fn from(timestamp: Timestamp) -> Self {
+                Self::from_timestamp(timestamp)
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                match self.to_datetime() {
-                    Some(dt) => write!(f, "{}", dt.format($display)),
+                match self.to_timestamp() {
+                    Some(timestamp) => write!(f, "{}", timestamp.strftime($display)),
                     None => write!(f, "{}", self.0),
                 }
             }

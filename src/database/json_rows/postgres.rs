@@ -29,7 +29,7 @@ fn to_json(value: PgDecodedValue) -> Option<Value> {
         V::Date(v) => serde_json::to_value(v).ok()?,
         V::Time(v) => serde_json::to_value(v).ok()?,
         V::Timestamp(v) => serde_json::to_value(v).ok()?,
-        V::TimestampWithTimeZone(v) => serde_json::to_value(v.fixed_offset()).ok()?,
+        V::TimestampWithTimeZone(v) => serde_json::to_value(v).ok()?,
         V::Money(v) => serde_json::to_value(v.to_decimal(2)).ok()?,
         V::Array(v) => {
             if v.dimensions.is_empty() {

@@ -11,7 +11,7 @@ struct Task {
     id: i64,
     title: String,
     status: String,
-    deleted_at: Option<DateTime<Utc>>,
+    deleted_at: Option<Timestamp>,
 }
 
 #[tideorm::model(table = "terminal_tags")]
@@ -329,7 +329,7 @@ struct Visit {
     id: i64,
     page: String,
     #[tideorm(column = "created_at")]
-    seen_at: DateTime<Utc>,
+    seen_at: Timestamp,
 }
 
 /// An insert stamps `created_at` over the filter's value, so the row it
@@ -343,7 +343,7 @@ async fn first_or_create_refuses_a_filter_on_a_stamped_timestamp() {
     .await;
     let refused = Visit::query_with(&db)
         .where_eq("page", "home")
-        .where_eq("seen_at", DateTime::<Utc>::UNIX_EPOCH)
+        .where_eq("seen_at", Timestamp::UNIX_EPOCH)
         .first_or_create(Visit::default())
         .await
         .unwrap_err()
@@ -364,7 +364,7 @@ async fn a_filter_with_an_offset_compares_the_moment() {
     )
     .await;
     // 10:00 UTC, whose own text sorts after both rows.
-    let noon = DateTime::parse_from_rfc3339("2024-05-01T12:00:00+02:00").unwrap();
+    let noon: Timestamp = "2024-05-01T12:00:00+02:00".parse().unwrap();
     let pages: Vec<String> = Visit::query_with(&db)
         .where_gte("seen_at", noon)
         .pluck("page")

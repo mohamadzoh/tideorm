@@ -11,7 +11,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// let info = User::query().where_eq(User::ACTIVE, true).debug();
     /// println!("{info:?}");
     /// ```
@@ -46,7 +46,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().where_eq(User::ACTIVE, true).validate().unwrap();
     /// ```
     pub fn validate(&self) -> Result<()> {
@@ -60,7 +60,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// let sql = User::query().where_eq(User::ACTIVE, true).build_sql_preview();
     /// assert!(sql.contains("SELECT"));
     /// ```

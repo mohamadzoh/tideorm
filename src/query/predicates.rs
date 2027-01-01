@@ -62,7 +62,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().where_in_subquery(User::ID, User::query().select(vec!["id"])).validate().unwrap();
     /// ```
     pub fn where_in_subquery<N: Model>(
@@ -79,7 +79,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().where_not_in_subquery(User::ID, User::query().select(vec!["id"])).validate().unwrap();
     /// ```
     pub fn where_not_in_subquery<N: Model>(
@@ -96,7 +96,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().where_exists(User::query().where_eq(User::ACTIVE, true)).validate().unwrap();
     /// ```
     pub fn where_exists<N: Model>(self, subquery: QueryBuilder<N>) -> Self {
@@ -108,7 +108,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().where_not_exists(User::query().where_eq(User::ACTIVE, true)).validate().unwrap();
     /// ```
     pub fn where_not_exists<N: Model>(self, subquery: QueryBuilder<N>) -> Self {
@@ -192,7 +192,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().has_related("posts", "user_id", "id", "title", "Hello").validate().unwrap();
     /// ```
     pub fn has_related(
@@ -230,7 +230,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().has_no_related("posts", "user_id", "id", "title", "Hello").validate().unwrap();
     /// ```
     pub fn has_no_related(
@@ -295,7 +295,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().where_has(User::ID, User::ID, |q: QueryBuilder<User>| q.where_eq(User::ACTIVE, true)).validate().unwrap();
     /// ```
     pub fn where_has<R: Model>(
@@ -321,7 +321,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().where_doesnt_have(User::ID, User::ID, |q: QueryBuilder<User>| q.where_eq(User::ACTIVE, true)).validate().unwrap();
     /// ```
     pub fn where_doesnt_have<R: Model>(
@@ -448,7 +448,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().has_any_related("posts", "user_id", "id").validate().unwrap();
     /// ```
     pub fn has_any_related(self, related_table: &str, foreign_key: &str, local_key: &str) -> Self {
@@ -473,7 +473,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().has_no_related_at_all("posts", "user_id", "id").validate().unwrap();
     /// ```
     pub fn has_no_related_at_all(
@@ -497,7 +497,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().select_raw("COUNT(*) AS total").validate().unwrap();
     /// ```
     pub fn select_raw(mut self, raw_select: &str) -> Self {
@@ -519,7 +519,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// User::query().select_subquery(User::query().select(vec!["id"]).limit(1), "first_id").validate().unwrap();
     /// ```
     pub fn select_subquery<N: Model>(mut self, subquery: QueryBuilder<N>, alias: &str) -> Self {

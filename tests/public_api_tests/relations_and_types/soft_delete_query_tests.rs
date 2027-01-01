@@ -9,7 +9,7 @@ struct CustomSoftDeleteModel {
     #[tideorm(primary_key, auto_increment)]
     id: i64,
     name: String,
-    archived_on: Option<DateTime<Utc>>,
+    archived_on: Option<Timestamp>,
 }
 
 #[test]

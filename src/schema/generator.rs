@@ -47,7 +47,7 @@ impl SchemaGenerator {
         let _ = writeln!(
             sql,
             "-- Generated at: {}\n",
-            chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
+            jiff::Timestamp::now().strftime("%Y-%m-%d %H:%M:%S UTC")
         );
 
         for table in &self.tables {

@@ -5,7 +5,9 @@ use crate::fixtures::{
     ChunkProjection, Item, ProjectionFlag, chunk_projection_database, items_database,
     memory_database,
 };
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use jiff::Timestamp;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::Offset;
 use serde_json::json;
 use tideorm::prelude::*;
 
@@ -126,10 +128,10 @@ struct Row {
     id: i64,
     label: String,
     token: Option<Uuid>,
-    day: Option<NaiveDate>,
-    time: Option<NaiveTime>,
-    local: Option<NaiveDateTime>,
-    moment: Option<DateTime<Utc>>,
+    day: Option<Date>,
+    time: Option<Time>,
+    local: Option<DateTime>,
+    moment: Option<Timestamp>,
 }
 
 async fn database() -> Database {
@@ -194,10 +196,10 @@ async fn invalid_assignments_and_defaults_leave_every_row_unchanged() {
 async fn valid_strings_typed_values_and_nulls_round_trip() {
     let db = database().await;
     let uuid = Uuid::from_u128(1);
-    let day = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
-    let time = NaiveTime::from_hms_micro_opt(23, 59, 59, 123456).unwrap();
-    let local = day.and_time(time);
-    let moment = local.and_utc();
+    let day = jiff::civil::date(2024, 2, 29);
+    let time = jiff::civil::time(23, 59, 59, 123_456_000);
+    let local = day.to_datetime(time);
+    let moment = Offset::UTC.to_timestamp(local).unwrap();
     // Existing permissive formats remain accepted, including offsets and bare dates.
     for (local_text, moment_text, expected) in [
         (
@@ -215,11 +217,7 @@ async fn valid_strings_typed_values_and_nulls_round_trip() {
             "2024-02-29T23:59:59.123456",
             local,
         ),
-        (
-            "2024-02-29",
-            "2024-02-29",
-            day.and_hms_opt(0, 0, 0).unwrap(),
-        ),
+        ("2024-02-29", "2024-02-29", day.at(0, 0, 0, 0)),
     ] {
         Row::query_with(&db)
             .where_eq("id", 1)
@@ -240,7 +238,7 @@ async fn valid_strings_typed_values_and_nulls_round_trip() {
                 Some(day),
                 Some(time),
                 Some(expected),
-                Some(expected.and_utc())
+                Some(Offset::UTC.to_timestamp(expected).unwrap())
             )
         );
     }
@@ -260,10 +258,10 @@ async fn valid_strings_typed_values_and_nulls_round_trip() {
         .where_eq("id", 2)
         .update_all()
         .set("token", None::<Uuid>)
-        .set("day", None::<NaiveDate>)
-        .set("time", None::<NaiveTime>)
-        .set("local", None::<NaiveDateTime>)
-        .set("moment", None::<DateTime<Utc>>)
+        .set("day", None::<Date>)
+        .set("time", None::<Time>)
+        .set("local", None::<DateTime>)
+        .set("moment", None::<Timestamp>)
         .execute()
         .await
         .unwrap();
@@ -287,7 +285,7 @@ async fn valid_strings_typed_values_and_nulls_round_trip() {
         let expected_time = if row.id == 1 {
             time
         } else {
-            NaiveTime::from_hms_opt(9, 30, 0).unwrap()
+            jiff::civil::time(9, 30, 0, 0)
         };
         assert_eq!(
             (row.token, row.day, row.time, row.local, row.moment),

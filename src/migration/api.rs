@@ -175,7 +175,7 @@ pub struct MigrationStatus {
     pub applied: bool,
     /// When it was applied, as [`AppliedMigration::applied_at`] gives it;
     /// `None` while it is pending.
-    pub applied_at: Option<chrono::NaiveDateTime>,
+    pub applied_at: Option<jiff::civil::DateTime>,
 }
 
 impl fmt::Display for MigrationStatus {
@@ -195,5 +195,5 @@ pub struct AppliedMigration {
     pub name: String,
     /// When it was applied, as the database stamped it: in the session's
     /// time zone on PostgreSQL, MySQL and MariaDB, in UTC on SQLite.
-    pub applied_at: chrono::NaiveDateTime,
+    pub applied_at: jiff::civil::DateTime,
 }

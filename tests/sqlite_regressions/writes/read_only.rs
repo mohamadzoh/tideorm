@@ -50,7 +50,7 @@ impl Callbacks for Total {
 struct Archived {
     #[tideorm(primary_key)]
     id: i64,
-    deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    deleted_at: Option<jiff::Timestamp>,
 }
 
 const SCHEMA: &str = "CREATE TABLE ro_accounts(id INTEGER PRIMARY KEY, name TEXT NOT NULL); \

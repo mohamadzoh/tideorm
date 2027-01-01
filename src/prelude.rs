@@ -130,7 +130,10 @@ pub use serde::{Deserialize, Serialize};
 pub use serde_json::{Value as JsonValue, json};
 
 // Date/time types
-pub use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+pub use jiff::{
+    Timestamp,
+    civil::{Date, DateTime, Time},
+};
 
 // Other common types
 pub use rust_decimal::Decimal;

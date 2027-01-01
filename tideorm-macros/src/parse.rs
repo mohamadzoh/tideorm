@@ -406,7 +406,7 @@ fn canonical_schema_type(ty: &str) -> String {
 }
 
 /// `ty` as compact source text, without the spaces `quote!` puts between
-/// tokens: `Option<chrono::DateTime<chrono::Utc>>`.
+/// tokens: `Option<jiff::Timestamp>`.
 pub(crate) fn type_string(ty: &Type) -> String {
     quote!(#ty)
         .to_string()
@@ -467,18 +467,15 @@ pub(crate) fn is_optional_type(ty: &Type) -> bool {
     option_inner_type(ty).is_some()
 }
 
-/// Whether `ty` spells `chrono::NaiveDateTime` in any qualified form.
-pub(crate) fn is_naive_datetime_type(ty: &Type) -> bool {
-    path_segment(ty).is_some_and(|segment| segment.ident == "NaiveDateTime")
+/// Whether `ty` spells `jiff::civil::DateTime` in any qualified form.
+pub(crate) fn is_civil_datetime_type(ty: &Type) -> bool {
+    path_segment(ty)
+        .is_some_and(|segment| segment.ident == "DateTime" && segment.arguments.is_none())
 }
 
-/// Whether `ty` spells `chrono::DateTime<chrono::Utc>` in any qualified form.
-pub(crate) fn is_utc_datetime_type(ty: &Type) -> bool {
-    path_segment(ty).is_some_and(|segment| {
-        segment.ident == "DateTime"
-            && type_arguments(segment)
-                .any(|argument| terminal_ident(argument).as_deref() == Some("Utc"))
-    })
+/// Whether `ty` spells `jiff::Timestamp` in any qualified form.
+pub(crate) fn is_timestamp_type(ty: &Type) -> bool {
+    path_segment(ty).is_some_and(|segment| segment.ident == "Timestamp")
 }
 
 /// The relation wrapper `ty` names, seen through `Option`, `Box`, `Rc` and

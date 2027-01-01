@@ -121,10 +121,7 @@ async fn raw_json_preserves_postgres_types() {
                 rust_decimal::Decimal::from_str_exact("12.34")
                     .expect("decimal literal should parse")
             ).expect("decimal should serialize to JSON"),
-            "created_at": serde_json::to_value(
-                chrono::DateTime::parse_from_rfc3339("2026-03-21T10:11:12+00:00")
-                    .expect("timestamp literal should parse")
-            ).expect("timestamp should serialize to JSON"),
+            "created_at": "2026-03-21T10:11:12Z",
             "uuid_value": serde_json::to_value(probe_uuid)
                 .expect("uuid should serialize to JSON"),
         })]

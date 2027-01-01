@@ -99,7 +99,7 @@ mod redacted_debug {
         #[tideorm(primary_key)]
         pub id: i64,
         pub password_hash: String,
-        pub deleted_at: Option<DateTime<Utc>>,
+        pub deleted_at: Option<Timestamp>,
     }
 
     #[cfg(feature = "encrypted-fields")]

@@ -11,9 +11,9 @@ struct Sale {
     price: i64,
     quantity: i64,
     status: String,
-    sold_at: chrono::DateTime<chrono::Utc>,
-    shipped_at: Option<chrono::NaiveDateTime>,
-    due_on: Option<chrono::NaiveDate>,
+    sold_at: jiff::Timestamp,
+    shipped_at: Option<jiff::civil::DateTime>,
+    due_on: Option<jiff::civil::Date>,
 }
 
 /// `query` as `aggregates_per_group()` runs it: its groups selected as `g0`,

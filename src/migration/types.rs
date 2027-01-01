@@ -20,7 +20,7 @@ pub use crate::orm::sql_builder::StringLen;
 /// defaults that silently lose data: text and binary are `LONGTEXT`/`LONGBLOB`
 /// (plain `TEXT` stops at 64 KB), times carry six fractional digits, and every
 /// timestamp is `DATETIME(6)` (a `TIMESTAMP` spans only 1970 to 2038; the driver
-/// pins each session to `+00:00`, so a `DateTime<Utc>` reads back as UTC). A
+/// pins each session to `+00:00`, so a `Timestamp` reads back as UTC). A
 /// `Uuid` is `BINARY(16)` there, the bytes its driver sends. SQLite stores
 /// affinities: integers and booleans are `INTEGER`, exact numerics `REAL` (so
 /// they compare as numbers, rounding past about 15 digits), binary `BLOB`, and

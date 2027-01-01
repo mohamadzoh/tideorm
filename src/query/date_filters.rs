@@ -3,7 +3,9 @@
 //! column < end`) so they read the same on every backend and can use an
 //! index on the column.
 
-use chrono::{Datelike, NaiveDate, NaiveDateTime, Utc};
+use jiff::Timestamp;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::Offset;
 
 use super::{ConditionValue, Operator, QueryBuilder};
 use crate::DbValue;
@@ -31,15 +33,12 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "posts")]
-    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: chrono::DateTime<chrono::Utc> }
-    /// let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: tideorm::Timestamp }
+    /// let day = jiff::civil::date(2026, 12, 7);
     /// Post::query().where_date(Post::PUBLISHED_AT, day).validate().unwrap();
     /// ```
-    pub fn where_date(self, column: impl IntoColumnName, date: NaiveDate) -> Self {
-        match date.succ_opt() {
-            Some(next) => self.where_moments("where_date()", &column, date, next),
-            None => self.refuse_dates("where_date()", &date.to_string()),
-        }
+    pub fn where_date(self, column: impl IntoColumnName, date: Date) -> Self {
+        self.where_days("where_date()", &column, date, date)
     }
 
     /// Match rows whose `column` falls in `year`, by UTC for a timestamp
@@ -49,14 +48,19 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "posts")]
-    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: chrono::DateTime<chrono::Utc> }
+    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: tideorm::Timestamp }
     /// Post::query().where_year(Post::PUBLISHED_AT, 2026).validate().unwrap();
     /// ```
-    pub fn where_year(self, column: impl IntoColumnName, year: i32) -> Self {
-        let first = |year| NaiveDate::from_ymd_opt(year, 1, 1);
-        match (first(year), year.checked_add(1).and_then(first)) {
-            (Some(start), Some(end)) => self.where_moments("where_year()", &column, start, end),
-            _ => self.refuse_dates("where_year()", &year.to_string()),
+    pub fn where_year(mut self, column: impl IntoColumnName, year: i32) -> Self {
+        let january = i16::try_from(year)
+            .ok()
+            .and_then(|year| Date::new(year, 1, 1).ok());
+        match january {
+            Some(first) => self.where_days("where_year()", &column, first, first.last_of_year()),
+            None => {
+                self.invalidate_query(format!("where_year() cannot match {year}: {OUT_OF_RANGE}"));
+                self
+            }
         }
     }
 
@@ -66,11 +70,11 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "posts")]
-    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: chrono::DateTime<chrono::Utc> }
+    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: tideorm::Timestamp }
     /// Post::query().where_today(Post::PUBLISHED_AT).validate().unwrap();
     /// ```
     pub fn where_today(self, column: impl IntoColumnName) -> Self {
-        self.where_date(column, Utc::now().date_naive())
+        self.where_date(column, Offset::UTC.to_datetime(Timestamp::now()).date())
     }
 
     /// Match rows whose `column` is before now: a timestamp before the
@@ -85,7 +89,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "posts")]
-    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: chrono::DateTime<chrono::Utc> }
+    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: tideorm::Timestamp }
     /// Post::query().where_past(Post::PUBLISHED_AT).validate().unwrap();
     /// ```
     pub fn where_past(self, column: impl IntoColumnName) -> Self {
@@ -101,36 +105,35 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "posts")]
-    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: chrono::DateTime<chrono::Utc> }
+    /// # struct Post { #[tideorm(primary_key)] id: i64, published_at: tideorm::Timestamp }
     /// Post::query().where_future(Post::PUBLISHED_AT).validate().unwrap();
     /// ```
     pub fn where_future(self, column: impl IntoColumnName) -> Self {
         self.where_now("where_future()", &column, Operator::Gt)
     }
 
-    /// `column >= start AND column < end`, each day's midnight typed as the
-    /// column holds it.
-    fn where_moments(
+    /// The days `first` to `last`: `column >= first AND column < the day after
+    /// last`, each day's midnight typed as the column holds it.
+    fn where_days(
         self,
         method: &str,
         column: &impl IntoColumnName,
-        start: NaiveDate,
-        end: NaiveDate,
+        first: Date,
+        last: Date,
     ) -> Self {
-        // chrono writes a year past 9999 as `+10000`, which SQLite's date text
-        // sorts before every date and MySQL cannot hold: such a range ends at
-        // the last moment of 9999 instead.
-        let (operator, end) = match end.year() > 9999 {
-            true => (Operator::Lte, Moment::LastOf(end.pred_opt().unwrap_or(end))),
-            false => (Operator::Lt, Moment::Day(end)),
+        // No date follows the year 9999: a range up to its end stops at its
+        // last moment instead.
+        let (operator, end) = match last.tomorrow() {
+            Ok(next) => (Operator::Lt, Moment::Day(next)),
+            Err(_) => (Operator::Lte, Moment::LastOf(last)),
         };
-        self.where_compared(method, column, Operator::Gte, Moment::Day(start))
+        self.where_compared(method, column, Operator::Gte, Moment::Day(first))
             .where_compared(method, column, operator, end)
     }
 
     /// `column <operator> now`, now typed as the column holds it.
     fn where_now(self, method: &str, column: &impl IntoColumnName, operator: Operator) -> Self {
-        let now = Moment::Now(Utc::now().naive_utc());
+        let now = Moment::Now(Offset::UTC.to_datetime(Timestamp::now()));
         self.where_compared(method, column, operator, now)
     }
 
@@ -169,7 +172,15 @@ impl<M: Model> QueryBuilder<M> {
         Ok(match column_type {
             Some(ColumnType::Date) => moment.day().into(),
             Some(ColumnType::DateTime | ColumnType::Timestamp) => moment.at().into(),
-            None | Some(ColumnType::TimestampWithTimeZone) => moment.at().and_utc().into(),
+            None | Some(ColumnType::TimestampWithTimeZone) => Offset::UTC
+                .to_timestamp(moment.at())
+                .map_err(|_| {
+                    format!(
+                        "cannot compare {column} with {}: {OUT_OF_RANGE}",
+                        moment.at()
+                    )
+                })?
+                .into(),
             Some(other) => {
                 return Err(format!(
                     "filters a date or timestamp column, and {column} is {other:?}"
@@ -177,36 +188,31 @@ impl<M: Model> QueryBuilder<M> {
             }
         })
     }
-
-    fn refuse_dates(mut self, method: &str, value: &str) -> Self {
-        self.invalidate_query(format!(
-            "{method} cannot match {value}: the range past it is outside the dates chrono represents"
-        ));
-        self
-    }
 }
+
+/// Why a day or year has no range: a `Timestamp` ends a day before the dates do.
+const OUT_OF_RANGE: &str = "it is outside the dates jiff represents, which for a column with a time \
+                            zone end at 9999-12-30 22:00 UTC";
 
 /// A bound of a date filter: a day's midnight, the current moment, or the
 /// last moment of a day.
 #[derive(Clone, Copy)]
 enum Moment {
-    Day(NaiveDate),
-    Now(NaiveDateTime),
-    LastOf(NaiveDate),
+    Day(Date),
+    Now(DateTime),
+    LastOf(Date),
 }
 
 impl Moment {
-    fn at(self) -> NaiveDateTime {
+    fn at(self) -> DateTime {
         match self {
-            Self::Day(day) => day.and_time(chrono::NaiveTime::MIN),
+            Self::Day(day) => day.to_datetime(Time::midnight()),
             Self::Now(now) => now,
-            Self::LastOf(day) => day
-                .and_hms_micro_opt(23, 59, 59, 999_999)
-                .unwrap_or_else(|| day.and_time(chrono::NaiveTime::MIN)),
+            Self::LastOf(day) => day.at(23, 59, 59, 999_999_000),
         }
     }
 
-    fn day(self) -> NaiveDate {
+    fn day(self) -> Date {
         match self {
             Self::Day(day) | Self::LastOf(day) => day,
             Self::Now(now) => now.date(),

@@ -4,11 +4,11 @@ use super::*;
 
 use crate::orm::sql_builder::{BoundPiece, BoundSql};
 
-/// The `deleted_at` a soft delete writes: `Utc::now()`, bound as a typed
+/// The `deleted_at` a soft delete writes: `Timestamp::now()`, bound as a typed
 /// write of the field binds it, and not the database clock, which MySQL and
 /// MariaDB read in the session time zone.
 fn deletion_stamp() -> Value {
-    Value::ChronoDateTimeUtc(Some(chrono::Utc::now()))
+    Value::Timestamp(Some(jiff::Timestamp::now()))
 }
 
 impl<M: Model> QueryBuilder<M> {
@@ -43,7 +43,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # {
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
     /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
     /// # Database::execute("INSERT INTO users (id, name, active) VALUES (1, 'Ada', 1)").await?;
@@ -80,7 +80,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # {
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
     /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
     /// # Database::execute("INSERT INTO users (id, name, active) VALUES (1, 'Ada', 1)").await?;
@@ -172,7 +172,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # {
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
     /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
     /// # Database::execute("INSERT INTO users (id, name, active) VALUES (1, 'Ada', 1)").await?;
@@ -209,7 +209,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # {
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
     /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
     /// # Database::execute("INSERT INTO users (id, name, active) VALUES (1, 'Ada', 1)").await?;
@@ -260,7 +260,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # {
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
     /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
     /// # Database::execute("INSERT INTO users (id, name, active) VALUES (1, 'Ada', 1)").await?;

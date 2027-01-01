@@ -2,7 +2,7 @@ use super::*;
 use std::fmt::Write as _;
 
 use crate::parse::{
-    RelationKind, db_field_candidates, find_db_field, find_derived_db_field, is_utc_datetime_type,
+    RelationKind, db_field_candidates, find_db_field, find_derived_db_field, is_timestamp_type,
     option_inner_type, path_segment, required_field, resolve_db_field, unraw_ident,
 };
 
@@ -356,7 +356,7 @@ pub(super) fn resolve_encrypted_fields<'a>(
 
 /// The soft-delete timestamp field `deleted_at_column` names, else the
 /// `deleted_at` column's, which has to be an
-/// `Option<chrono::DateTime<chrono::Utc>>` in some spelling.
+/// `Option<jiff::Timestamp>` in some spelling.
 pub(super) fn resolve_soft_delete_field(
     struct_ident: &Ident,
     fields: &[ModelField],
@@ -379,10 +379,10 @@ pub(super) fn resolve_soft_delete_field(
         )
     })?;
 
-    if !option_inner_type(&field.ty).is_some_and(is_utc_datetime_type) {
+    if !option_inner_type(&field.ty).is_some_and(is_timestamp_type) {
         return Err(syn::Error::new_spanned(
             &field.ty,
-            "soft_delete field must have type Option<chrono::DateTime<chrono::Utc>>",
+            "soft_delete field must have type Option<jiff::Timestamp>",
         ));
     }
 

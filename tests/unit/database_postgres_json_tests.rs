@@ -26,22 +26,19 @@ fn driver_values_keep_the_existing_json_policy() {
     ] {
         assert_eq!(to_json(value), Some(expected));
     }
-    let at = chrono::DateTime::parse_from_rfc3339("2020-01-01T10:00:00+00:00").unwrap();
+    let at = jiff::civil::date(2020, 1, 1).at(10, 0, 0, 120_000_000);
     assert_eq!(
-        to_json(V::TimestampWithTimeZone(at.to_utc())),
-        Some(json!(at))
-    );
-    assert_eq!(
-        to_json(V::Timestamp(at.naive_utc())),
-        Some(json!(at.naive_utc()))
-    );
-    assert_eq!(to_json(V::Date(at.date_naive())), Some(json!("2020-01-01")));
-    assert_eq!(
-        to_json(V::Time(
-            chrono::NaiveTime::from_hms_milli_opt(0, 0, 1, 500).unwrap()
+        to_json(V::TimestampWithTimeZone(
+            jiff::tz::Offset::UTC.to_timestamp(at).unwrap()
         )),
-        Some(json!("00:00:01.500"))
+        Some(json!("2020-01-01T10:00:00.12Z"))
     );
+    assert_eq!(
+        to_json(V::Timestamp(at)),
+        Some(json!("2020-01-01T10:00:00.12"))
+    );
+    assert_eq!(to_json(V::Date(at.date())), Some(json!("2020-01-01")));
+    assert_eq!(to_json(V::Time(at.time())), Some(json!("10:00:00.12")));
 }
 
 #[test]

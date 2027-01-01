@@ -71,7 +71,7 @@ where_col(condition: ColumnCondition) -> Self
 where_has::<R>(foreign_key, local_key, constrain: impl FnOnce(QueryBuilder<R>) -> QueryBuilder<R>) -> Self
                                                 // constrain may name this query's columns; also where_doesnt_have
                                                 // and the or_where_ forms of both
-where_date(column: impl IntoColumnName, date: NaiveDate) / where_year(column, year: i32) -> Self
+where_date(column: impl IntoColumnName, date: Date) / where_year(column, year: i32) -> Self
 where_today / where_past / where_future(column: impl IntoColumnName) -> Self
 where_raw(sql: &str) -> Self
 where_raw_with(sql: &str, params: Vec<DbValue>) -> Self
@@ -133,7 +133,7 @@ Counter::update_all()
     .where_eq(Counter::ID, 1).execute().await?;
 
 // One row per day, a day starting at midnight in the zone; bucket(unit) is UTC.
-let days: Vec<(chrono::NaiveDate, i64, i64)> = Order::query()
+let days: Vec<(Date, i64, i64)> = Order::query()
     .group_by(Order::CREATED_AT.bucket_in(DateUnit::Day, "+03:00"))
     .having(Aggregate::sum(Order::PAID).gt(0))
     .aggregates_per_group(&[
@@ -217,7 +217,7 @@ Default features: `postgres`, `runtime-tokio`. To use only SQLite:
 
 ```toml
 [dependencies]
-tideorm = { version = "0.21.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

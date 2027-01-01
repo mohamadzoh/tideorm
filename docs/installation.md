@@ -4,11 +4,11 @@ Add `tideorm` to your `Cargo.toml` with one backend feature and the `runtime-tok
 
 ```toml
 [dependencies]
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-That is all a project needs to define models and run queries; serde, chrono and serde_json come through `tideorm` and its prelude. The [Quick Start](quick-start.md) builds a complete program on it.
+That is all a project needs to define models and run queries; serde, jiff and serde_json come through `tideorm` and its prelude. The [Quick Start](quick-start.md) builds a complete program on it.
 
 The dependency may be renamed (`orm = { package = "tideorm", .. }`, then `#[orm::model]`): the macros read the name from the crate's `Cargo.toml`, `[workspace.dependencies]` included. A crate that defines models must depend on `tideorm` itself, under whatever name; a re-export through another crate is not enough.
 
@@ -18,13 +18,13 @@ Each backend is a Cargo feature that builds its driver:
 
 ```toml
 # PostgreSQL
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio"] }
 
 # MySQL or MariaDB
-tideorm = { version = "0.21.0", default-features = false, features = ["mysql", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["mysql", "runtime-tokio"] }
 
 # SQLite
-tideorm = { version = "0.21.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
 ```
 
 The default feature set is `["postgres", "runtime-tokio"]`. Set `default-features = false` and name your features explicitly: a MySQL- or SQLite-only project that leaves the defaults on still compiles the whole PostgreSQL driver.
@@ -58,19 +58,16 @@ Five features unlock optional APIs. They add no dependencies; they only make the
 | `encrypted-fields` | `#[tideorm(encrypted = "..")]` columns, encrypted on write and decrypted on load; see [Encrypted Fields](encrypted-fields.md) |
 
 ```toml
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext", "entity-manager"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio", "fulltext", "entity-manager"] }
 ```
 
 Each page for a feature-gated API names its feature at the top.
 
 ## What Else Your Crate Needs
 
-Nothing, for the models themselves. The code `#[tideorm::model]` generates reaches `serde`, `serde_json` and `chrono` through TideORM, and `tideorm::prelude` re-exports the types models usually hold: `DateTime`, `Utc`, `NaiveDate`, `NaiveDateTime`, `NaiveTime`, `Decimal`, `Uuid` and `JsonValue`.
+Nothing, for the models themselves. The code `#[tideorm::model]` generates reaches `serde`, `serde_json` and `jiff` through TideORM, and `tideorm::prelude` re-exports the types models usually hold: `Timestamp`, `Date`, `Time`, `DateTime`, `Decimal`, `Uuid` and `JsonValue`. The rest of jiff, the date and time crate, is `tideorm::jiff`.
 
-Add a dependency only when your own code needs it:
-
-- `serde`, if your own code derives `Serialize` or `Deserialize`.
-- `chrono`, if you spell a type with an explicit `chrono::` path.
+Add `serde` if your own code derives `Serialize` or `Deserialize`.
 
 ## Supported Rust Versions
 

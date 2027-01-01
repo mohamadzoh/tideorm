@@ -243,9 +243,7 @@ fn required_applies_to_the_common_field_types() {
     assert!(Validator::validate_rule(&Vec::<i32>::new(), &rule, "tags").is_some());
     assert!(Validator::validate_rule(&serde_json::json!({}), &rule, "meta").is_some());
     assert!(Validator::validate_rule(&serde_json::json!({ "a": 1 }), &rule, "meta").is_none());
-    assert!(
-        Validator::validate_rule(&None::<chrono::DateTime<chrono::Utc>>, &rule, "at").is_some()
-    );
+    assert!(Validator::validate_rule(&None::<jiff::Timestamp>, &rule, "at").is_some());
     assert!(Validator::validate_rule(&Some(true), &rule, "flag").is_none());
 
     let price = rust_decimal::Decimal::new(150, 2);

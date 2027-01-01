@@ -203,7 +203,7 @@ impl<T> ValidatableValue for Vec<T> {
 impl ValidatableValue for bool {}
 impl ValidatableValue for char {}
 impl ValidatableValue for uuid::Uuid {}
-impl ValidatableValue for chrono::NaiveDate {}
-impl ValidatableValue for chrono::NaiveDateTime {}
-impl ValidatableValue for chrono::NaiveTime {}
-impl<Tz: chrono::TimeZone> ValidatableValue for chrono::DateTime<Tz> {}
+impl ValidatableValue for jiff::Timestamp {}
+impl ValidatableValue for jiff::civil::Date {}
+impl ValidatableValue for jiff::civil::DateTime {}
+impl ValidatableValue for jiff::civil::Time {}

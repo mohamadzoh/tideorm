@@ -22,7 +22,7 @@ impl<M: Model> QueryBuilder<M> {
     /// column as floats), and a group column, a `MIN` and a `MAX` read as their
     /// column does, a date as a date, a joined model's column (`"users.name"`)
     /// included, and a [date bucket](crate::query::Expression::bucket_in) as a
-    /// `NaiveDate`. An enum column of the model's own read into its enum type
+    /// `Date`. An enum column of the model's own read into its enum type
     /// reads as its variant, even one stored as its `string_value`; read into
     /// a `String` or a `serde_json::Value`, or from a joined model, it is the
     /// value stored. An `AVG`, `MIN` or `MAX` over only NULL values is NULL, and
@@ -62,7 +62,7 @@ impl<M: Model> QueryBuilder<M> {
     /// # {
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "users", soft_delete)]
-    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<chrono::DateTime<chrono::Utc>>, deleted_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct User { #[tideorm(primary_key)] id: i64, name: String, active: bool, created_at: Option<tideorm::Timestamp>, deleted_at: Option<tideorm::Timestamp> }
     /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
     /// # TideConfig::init().database("sqlite::memory:").max_connections(1).models::<(User,)>().sync(true).connect().await?;
     /// # Database::execute("INSERT INTO users (id, name, active) VALUES (1, 'Ada', 1), (2, 'Bo', 0), (3, 'Cy', 1)").await?;

@@ -109,7 +109,7 @@ async fn rename(id: i64, name: String) -> tideorm::Result<User> {
 ```rust,ignore
 User::update_all()
     .set(User::NAME, name)
-    .set(User::UPDATED_AT, Utc::now())
+    .set(User::UPDATED_AT, Timestamp::now())
     .where_eq(User::ID, id)
     .execute()
     .await?;
@@ -338,10 +338,10 @@ A batch that repeats a key, or an auto-increment batch that mixes set and unset 
 ```rust
 use tideorm::prelude::*;
 
-async fn deactivate_stale(cutoff: DateTime<Utc>) -> tideorm::Result<u64> {
+async fn deactivate_stale(cutoff: Timestamp) -> tideorm::Result<u64> {
     User::update_all()
         .set(User::ACTIVE, false)
-        .set(User::UPDATED_AT, Utc::now())
+        .set(User::UPDATED_AT, Timestamp::now())
         .where_lt(User::UPDATED_AT, cutoff)
         .execute()
         .await

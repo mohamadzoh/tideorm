@@ -5,6 +5,55 @@ All notable changes to TideORM will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2027-01-01
+
+Dates and times move from `chrono` to [`jiff`](https://docs.rs/jiff). `chrono` is no longer
+maintained (RUSTSEC-2026-0543), so every project using TideORM failed `cargo deny check advisories`.
+Stored dates and times do not change: each column type stays, and the same values are written.
+
+### Changed
+
+- The types of date and time fields. All of the new ones are in the prelude, and `tideorm::jiff`
+  replaces `tideorm::chrono`:
+
+  | Before | Now |
+  |---|---|
+  | `DateTime<Utc>` | `Timestamp` |
+  | `DateTime<Local>`, `DateTime<FixedOffset>` | `Timestamp` |
+  | `NaiveDateTime` | `DateTime` |
+  | `NaiveDate` | `Date` |
+  | `NaiveTime` | `Time` |
+  | `Utc::now()` | `Timestamp::now()` |
+  | `chrono::Duration`, `TimeDelta` | `tideorm::jiff::SignedDuration` |
+  | `at.format("%Y-%m-%d")` | `at.strftime("%Y-%m-%d")` |
+  | `at.to_rfc3339()` | `at.to_string()`, which ends in `Z` |
+
+  A `DateTime` is now the type **without** a time zone.
+- A `Timestamp` has no calendar, so a number of days is a number of hours:
+  `Timestamp::now() - SignedDuration::from_hours(30 * 24)`. For calendar arithmetic take a zone
+  first: `Timestamp::now().in_tz("Europe/Paris")`.
+- `UnixTimestamp` and `UnixTimestampMillis` have `from_timestamp` and `to_timestamp` in place of
+  `from_datetime` and `to_datetime`.
+- The `Chrono*` variants of `DbValue` are `Date`, `Time`, `DateTime` and `Timestamp`.
+- A `Timestamp` ends at 9999-12-30 22:00 UTC. A row holding `9999-12-31 23:59:59`, which some
+  databases store for "never", fails a typed read with an error naming the column: store NULL or an
+  earlier date, or read the column as a `DateTime`. `where_year(9999)` and
+  `where_date(9999-12-31)` are errors on a `Timestamp` column. A request whose JSON sends such a
+  value for a `Timestamp` field is refused as it is read, which no compile error shows: check what
+  your clients send for "never".
+- Dates after the year 9999, which PostgreSQL can hold, fail a typed read with an error naming the
+  column. `get_json()` still returns them as text.
+- A time's fraction in JSON has no trailing zeros: `10:00:00.12`, not `10:00:00.120`. Raw JSON from
+  PostgreSQL writes a `TIMESTAMPTZ` with `Z` instead of `+00:00`, as models do.
+- A duration kept as JSON, in an encrypted field or inside a JSON column, does not read back:
+  `chrono::TimeDelta` wrote `[1,500000000]` and `SignedDuration` reads
+  `"PT1.5S"`. Rewrite such rows, or read both forms with serde's `deserialize_with`. Dates, times and
+  timestamps kept as JSON read the same in both versions.
+- Date text holding a leap second (`23:59:60`) reads as `23:59:59`, and a fraction of more than nine
+  digits is refused instead of cut.
+- The `Default` of a `Date` or `DateTime` field is 0000-01-01; it was 1970-01-01. A `Timestamp`
+  still starts at 1970-01-01.
+
 ## [0.21.0] - 2026-12-31
 
 ### Added

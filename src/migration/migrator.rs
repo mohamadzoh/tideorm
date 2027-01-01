@@ -312,7 +312,7 @@ impl Migrator {
         let ledger = self.ledger()?;
         ledger.ensure(&db).await?;
 
-        let applied: HashMap<String, chrono::NaiveDateTime> = ledger
+        let applied: HashMap<String, jiff::civil::DateTime> = ledger
             .applied_migrations(&db)
             .await?
             .into_iter()

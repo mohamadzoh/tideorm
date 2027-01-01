@@ -14,8 +14,8 @@ struct Counter {
     score: f64,
     #[tideorm(has_many = "Mark", foreign_key = "counter_id")]
     marks: HasMany<Mark>,
-    updated_at: DateTime<Utc>,
-    deleted_at: Option<DateTime<Utc>>,
+    updated_at: Timestamp,
+    deleted_at: Option<Timestamp>,
 }
 
 #[tideorm::model(table = "shortcut_marks")]
@@ -204,7 +204,7 @@ struct Shelf {
     code: String,
     #[tideorm(has_many = "ShelfBook", foreign_key = "shelf_code", local_key = "code")]
     books: HasMany<ShelfBook>,
-    deleted_at: Option<DateTime<Utc>>,
+    deleted_at: Option<Timestamp>,
 }
 
 #[tideorm::model(table = "shortcut_shelf_books")]

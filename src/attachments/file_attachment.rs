@@ -1,3 +1,4 @@
+use jiff::{Timestamp, tz::Offset};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap};
@@ -145,7 +146,9 @@ impl FileAttachment {
         Self {
             key: key.to_string(),
             filename,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: Timestamp::now()
+                .display_with_offset(Offset::UTC)
+                .to_string(),
             original_filename: None,
             size: None,
             mime_type: None,

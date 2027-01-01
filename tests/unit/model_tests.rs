@@ -77,7 +77,7 @@ struct RawIdentifierModel {
 struct ArchivedPostModel {
     #[tideorm(primary_key, auto_increment)]
     id: i64,
-    archived_on: Option<chrono::DateTime<chrono::Utc>>,
+    archived_on: Option<jiff::Timestamp>,
 }
 
 #[path = "model_tests/basic_model_tests.rs"]
@@ -145,6 +145,6 @@ fn deleted_at_column_resolves_with_the_prelude_in_scope() {
         id: 1,
         archived_on: None,
     };
-    post.set_deleted_at(Some(Utc::now()));
+    post.set_deleted_at(Some(Timestamp::now()));
     assert!(post.is_deleted());
 }

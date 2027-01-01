@@ -438,7 +438,7 @@ fn to_json_keeps_a_hidden_attachment_hidden() {
 struct RemovedAtModel {
     #[tideorm(primary_key)]
     id: i64,
-    removed_at: Option<chrono::DateTime<chrono::Utc>>,
+    removed_at: Option<jiff::Timestamp>,
 }
 
 #[tideorm::model(table = "serialization_test_secrets", hidden = "secret_column")]
@@ -457,7 +457,7 @@ fn hidden_fields_default_to_the_soft_delete_field_and_resolve_column_names() {
     let payload = to_json(
         &RemovedAtModel {
             id: 1,
-            removed_at: Some(chrono::Utc::now()),
+            removed_at: Some(jiff::Timestamp::now()),
         },
         None,
     );

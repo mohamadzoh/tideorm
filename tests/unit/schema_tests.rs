@@ -273,8 +273,8 @@ fn test_rust_types_map_to_the_column_each_backend_reads_back() {
         ),
         (column::<Vec<u8>>(), "BYTEA", "LONGBLOB", "BLOB"),
         (column::<uuid::Uuid>(), "UUID", "BINARY(16)", "TEXT"),
-        (column::<chrono::NaiveDate>(), "DATE", "DATE", "TEXT"),
-        (column::<chrono::NaiveTime>(), "TIME", "TIME(6)", "TEXT"),
+        (column::<jiff::civil::Date>(), "DATE", "DATE", "TEXT"),
+        (column::<jiff::civil::Time>(), "TIME", "TIME(6)", "TEXT"),
         (column::<serde_json::Value>(), "JSONB", "JSON", "TEXT"),
         (column::<crate::types::Jsonb>(), "JSONB", "JSON", "TEXT"),
         (column::<Cents>(), "BIGINT", "BIGINT", "INTEGER"),
@@ -300,19 +300,13 @@ fn test_rust_types_map_to_the_column_each_backend_reads_back() {
         // in DATETIME(6): its TIMESTAMP only spans 1970-2038, and the driver
         // pins the session to UTC.
         (
-            column::<chrono::NaiveDateTime>(),
+            column::<jiff::civil::DateTime>(),
             "TIMESTAMP",
             "DATETIME(6)",
             "TEXT",
         ),
         (
-            column::<chrono::DateTime<chrono::Utc>>(),
-            "TIMESTAMPTZ",
-            "DATETIME(6)",
-            "TEXT",
-        ),
-        (
-            column::<chrono::DateTime<chrono::FixedOffset>>(),
+            column::<jiff::Timestamp>(),
             "TIMESTAMPTZ",
             "DATETIME(6)",
             "TEXT",

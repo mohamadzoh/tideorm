@@ -90,7 +90,7 @@ Never format a value into the SQL text yourself; bind it. Identifiers cannot be 
 struct Totals {
     country: String,
     users: i64,
-    last_signup: Option<chrono::DateTime<chrono::Utc>>,
+    last_signup: Option<Timestamp>,
 }
 
 let totals: Vec<Totals> = Database::raw_as(

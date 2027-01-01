@@ -411,8 +411,8 @@ struct StampedRow {
     #[tideorm(primary_key, auto_increment)]
     id: i64,
     name: String,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 thread_local! {

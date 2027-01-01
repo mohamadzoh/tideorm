@@ -159,7 +159,7 @@ pub struct Author {
     pub id: i64,
     #[validate(min_length = 1)]
     pub name: String,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
     #[tideorm(has_many = "Book", foreign_key = "author_id")]
     pub books: HasMany<Book>,
 }

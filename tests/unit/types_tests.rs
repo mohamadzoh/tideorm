@@ -26,10 +26,21 @@ fn unix_timestamp_millis_floors_negative_values_to_seconds() {
     assert_eq!(
         before_epoch.as_seconds(),
         before_epoch
-            .to_datetime()
+            .to_timestamp()
+            .map(super::UnixTimestamp::from_timestamp)
             .expect("an in-range timestamp converts")
-            .timestamp(),
-        "as_seconds must agree with the total chrono conversion"
+            .as_seconds(),
+        "a moment before 1970 is in the second it follows"
+    );
+    assert_eq!(before_epoch.to_string(), "1969-12-31 23:59:58.500 UTC");
+    assert_eq!(
+        super::UnixTimestampMillis::from(
+            "1969-12-31T23:59:59.9995Z"
+                .parse::<super::Timestamp>()
+                .unwrap()
+        )
+        .as_millis(),
+        -1
     );
     assert_eq!(super::UnixTimestampMillis::new(1_500).as_seconds(), 1);
 }

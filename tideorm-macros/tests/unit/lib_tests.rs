@@ -389,8 +389,8 @@ fn column_definitions_come_from_the_value_type() {
     };
 
     assert_eq!(
-        tokens(parse_quote!(chrono::DateTime<chrono::FixedOffset>), false),
-        "<chrono::DateTime<chrono::FixedOffset>as::tideorm::orm::sql_builder::ValueType>::column_type().def()"
+        tokens(parse_quote!(jiff::civil::DateTime), false),
+        "<jiff::civil::DateTimeas::tideorm::orm::sql_builder::ValueType>::column_type().def()"
     );
     assert_eq!(
         tokens(parse_quote!(Option<u32>), false),
@@ -413,10 +413,10 @@ fn column_definitions_come_from_the_value_type() {
 #[test]
 fn soft_delete_accepts_qualified_timestamp_spellings() {
     for ty in [
-        quote!(Option<DateTime<Utc>>),
-        quote!(std::option::Option<chrono::DateTime<chrono::Utc>>),
-        quote!(Option<::chrono::DateTime<::chrono::Utc>>),
-        quote!(::core::option::Option<tideorm::chrono::DateTime<tideorm::chrono::Utc>>),
+        quote!(Option<Timestamp>),
+        quote!(std::option::Option<jiff::Timestamp>),
+        quote!(Option<::jiff::Timestamp>),
+        quote!(::core::option::Option<tideorm::jiff::Timestamp>),
     ] {
         let ty: Type = syn::parse2(ty).expect("type should parse");
         let ctx = build_context_for(&parse_quote! {
@@ -439,12 +439,10 @@ fn soft_delete_accepts_qualified_timestamp_spellings() {
         struct Post {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
-            deleted_at: Vec<DateTime<Utc>>,
+            deleted_at: Vec<Timestamp>,
         }
     });
-    assert!(
-        error.contains("soft_delete field must have type Option<chrono::DateTime<chrono::Utc>>")
-    );
+    assert!(error.contains("soft_delete field must have type Option<jiff::Timestamp>"));
 }
 
 #[test]
@@ -454,7 +452,7 @@ fn deleted_at_column_is_reported_by_model_meta_only() {
         struct Post {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
-            archived_on: Option<chrono::DateTime<chrono::Utc>>,
+            archived_on: Option<jiff::Timestamp>,
         }
     });
 
@@ -471,7 +469,7 @@ fn deleted_at_column_without_soft_delete_is_rejected() {
         struct Post {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
-            archived_at: Option<chrono::DateTime<chrono::Utc>>,
+            archived_at: Option<jiff::Timestamp>,
         }
     });
     assert!(error.contains("has no effect without #[tideorm(soft_delete)]"));
@@ -484,7 +482,7 @@ fn append_only_cannot_be_soft_deleted() {
         struct Entry {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
-            deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+            deleted_at: Option<jiff::Timestamp>,
         }
     });
     assert!(error.contains("cannot be combined with #[tideorm(soft_delete)]"));
@@ -625,7 +623,7 @@ fn field_level_timestamp_attribute_is_rejected() {
     let input: DeriveInput = parse_quote! {
         struct User {
             #[tideorm(timestamp)]
-            created_at: chrono::NaiveDateTime,
+            created_at: jiff::civil::DateTime,
         }
     };
 
@@ -774,7 +772,7 @@ fn default_impl_uses_the_plain_column_defaults() {
             #[tideorm(default = "300")]
             small: u8,
             #[tideorm(default = "CURRENT_TIMESTAMP")]
-            placed_at: chrono::NaiveDateTime,
+            placed_at: jiff::civil::DateTime,
             #[tideorm(default = "'open'")]
             stage: Stage,
         }
@@ -829,11 +827,11 @@ fn deserialize_impl_defaults_managed_timestamps_and_skipped_fields() {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
             email: String,
-            created_at: chrono::DateTime<chrono::Utc>,
-            updated_at: chrono::NaiveDateTime,
+            created_at: jiff::Timestamp,
+            updated_at: jiff::civil::DateTime,
             #[tideorm(skip)]
             badges: Vec<String>,
-            archived_at: chrono::DateTime<chrono::Utc>,
+            archived_at: jiff::Timestamp,
         }
     })
     .expect("build context should be constructed");
@@ -864,7 +862,7 @@ fn timestamp_population_and_has_timestamps_agree() {
         struct Signup {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
-            created_at: chrono::DateTime<chrono::Utc>,
+            created_at: jiff::Timestamp,
         }
     });
     assert!(insert_setters(&lone).contains(&format!("created_at:{now}")));
@@ -876,9 +874,9 @@ fn timestamp_population_and_has_timestamps_agree() {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
             #[tideorm(column = "created_at")]
-            inserted_on: chrono::DateTime<chrono::Utc>,
+            inserted_on: jiff::Timestamp,
             #[tideorm(column = "updated_at")]
-            modified_on: chrono::DateTime<chrono::Utc>,
+            modified_on: jiff::Timestamp,
         }
     });
     let insert = insert_setters(&aliased);
@@ -921,7 +919,7 @@ fn timestamp_population_and_has_timestamps_agree() {
     assert!(!none.contains("fnhas_timestamps()"));
 }
 
-/// An `Option<DateTime<Utc>>` timestamp has to get `Some(..)` on *both* paths, and
+/// An `Option<Timestamp>` timestamp has to get `Some(..)` on *both* paths, and
 /// an UPDATE leaves `created_at` alone.
 #[test]
 fn insert_and_update_agree_on_optional_timestamp_columns() {
@@ -929,8 +927,8 @@ fn insert_and_update_agree_on_optional_timestamp_columns() {
         struct AuditEntry {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
-            created_at: Option<chrono::DateTime<chrono::Utc>>,
-            updated_at: Option<chrono::DateTime<chrono::Utc>>,
+            created_at: Option<jiff::Timestamp>,
+            updated_at: Option<jiff::Timestamp>,
         }
     });
 
@@ -939,7 +937,7 @@ fn insert_and_update_agree_on_optional_timestamp_columns() {
     let insert = insert_setters(&expanded);
     assert!(insert.contains(&format!("created_at:{now}")));
     assert!(insert.contains(&format!("updated_at:{now}")));
-    assert!(expanded.contains("let__tideorm_now=::tideorm::chrono::Utc::now();"));
+    assert!(expanded.contains("let__tideorm_now=::tideorm::jiff::Timestamp::now();"));
     // The auto-increment key is written when the model holds one.
     assert!(
         insert.contains("id:::tideorm::model::__auto_increment_key(__tideorm_key_is_new,self.id)")
@@ -959,20 +957,20 @@ fn insert_and_update_agree_on_optional_timestamp_columns() {
     assert!(update.contains("id:ActiveValue::Unchanged(self.id)"));
 }
 
-/// `timestamps_naive()` columns are `NaiveDateTime` fields, and they are managed
-/// too: left alone, a default-constructed model stored `1970-01-01 00:00:00`.
+/// `timestamps_naive()` columns are `DateTime` fields, and they are managed
+/// too: left alone, a default-constructed model stores year 0.
 #[test]
 fn naive_timestamp_columns_are_populated() {
     let expanded = expand_model_tokens(&parse_quote! {
         struct Note {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
-            created_at: chrono::NaiveDateTime,
-            updated_at: Option<NaiveDateTime>,
+            created_at: jiff::civil::DateTime,
+            updated_at: Option<DateTime>,
         }
     });
 
-    let now = "__tideorm_now.naive_utc()";
+    let now = "::tideorm::jiff::tz::Offset::UTC.to_datetime(__tideorm_now)";
     let insert = insert_setters(&expanded);
     assert!(insert.contains(&format!("created_at:ActiveValue::Set({now})")));
     assert!(insert.contains(&format!("updated_at:ActiveValue::Set(Some({now}))")));
@@ -1600,12 +1598,12 @@ fn sync_schema_takes_column_types_from_the_value_type() {
         struct Event {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
-            happened_at: Option<chrono::DateTime<chrono::Utc>>,
+            happened_at: Option<jiff::Timestamp>,
         }
     });
 
     assert!(expanded.contains(
-        "::tideorm::sync::ColumnDef::new(\"happened_at\",<Option<chrono::DateTime<chrono::Utc>>as::tideorm::orm::sql_builder::ValueType>::column_type())"
+        "::tideorm::sync::ColumnDef::new(\"happened_at\",<Option<jiff::Timestamp>as::tideorm::orm::sql_builder::ValueType>::column_type())"
     ));
     assert!(expanded.contains(
         "::tideorm::sync::ColumnDef::new(\"id\",<i64as::tideorm::orm::sql_builder::ValueType>::column_type()).primary_key().auto_increment().not_null()"
@@ -2210,9 +2208,9 @@ fn names_that_cannot_pick_the_wrong_field_are_not_refused() {
             #[tideorm(primary_key, auto_increment)]
             id: i64,
             #[tideorm(column = "removed_at")]
-            deleted_at: Option<DateTime<Utc>>,
+            deleted_at: Option<Timestamp>,
             #[tideorm(column = "deleted_at")]
-            archived_at: Option<DateTime<Utc>>,
+            archived_at: Option<Timestamp>,
         }
     })
     .unwrap_or_else(|error| panic!("the default soft-delete column: {error}"));

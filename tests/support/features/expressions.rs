@@ -17,10 +17,10 @@ struct Sale {
     price: Decimal,
     quantity: i64,
     cost: Decimal,
-    sold_at: Option<DateTime<Utc>>,
+    sold_at: Option<Timestamp>,
     /// The same moment as `sold_at`, without its zone.
-    noted_at: Option<NaiveDateTime>,
-    due_on: Option<NaiveDate>,
+    noted_at: Option<DateTime>,
+    due_on: Option<Date>,
 }
 
 #[tideorm::model(table = "feature_expression_shops")]
@@ -28,22 +28,26 @@ struct Shop {
     #[tideorm(primary_key)]
     id: i64,
     fee: i64,
-    opened_at: DateTime<Utc>,
+    opened_at: Timestamp,
 }
 
-type Buckets = Vec<(Option<NaiveDate>, u64)>;
+type Buckets = Vec<(Option<Date>, u64)>;
 
-fn day(year: i32, month: u32, day: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(year, month, day).unwrap()
+fn day(year: i16, month: i8, day: i8) -> Date {
+    jiff::civil::date(year, month, day)
+}
+
+fn utc(at: DateTime) -> Timestamp {
+    jiff::tz::Offset::UTC.to_timestamp(at).unwrap()
 }
 
 fn sale(
     (id, shop_id, status): (i64, i64, &str),
     (price, quantity, cost): (&str, i64, &str),
-    sold_at: Option<(NaiveDate, u32, u32, u32)>,
-    due_on: Option<NaiveDate>,
+    sold_at: Option<(Date, i8, i8, i8)>,
+    due_on: Option<Date>,
 ) -> Sale {
-    let noted_at = sold_at.map(|(day, h, m, s)| day.and_hms_opt(h, m, s).unwrap());
+    let noted_at = sold_at.map(|(day, h, m, s)| day.at(h, m, s, 0));
     Sale {
         id,
         shop_id,
@@ -51,7 +55,7 @@ fn sale(
         price: price.parse().unwrap(),
         quantity,
         cost: cost.parse().unwrap(),
-        sold_at: noted_at.map(|at| at.and_utc()),
+        sold_at: noted_at.map(utc),
         noted_at,
         due_on,
     }
@@ -127,7 +131,7 @@ async fn sales() -> bool {
     ])
     .await
     .unwrap();
-    let opened = |year| day(year, 5, 1).and_hms_opt(9, 0, 0).unwrap().and_utc();
+    let opened = |year| utc(day(year, 5, 1).at(9, 0, 0, 0));
     Shop::insert_all(vec![
         Shop {
             id: 1,
@@ -174,7 +178,7 @@ async fn aggregates_compute_a_value_and_filter_their_rows() {
         Decimal,
         u64,
         Decimal,
-        Option<DateTime<Utc>>,
+        Option<Timestamp>,
         Option<Decimal>,
         i64,
     );
@@ -191,7 +195,7 @@ async fn aggregates_compute_a_value_and_filter_their_rows() {
         ])
         .await
         .unwrap();
-    let at = |day: NaiveDate, h, m| Some(day.and_hms_opt(h, m, 0).unwrap().and_utc());
+    let at = |day: Date, h, m| Some(utc(day.at(h, m, 0, 0)));
     assert_eq!(
         shops,
         [
@@ -388,7 +392,7 @@ async fn buckets_follow_the_calendar_of_their_zone() {
         .eq(Expression::value(february));
     let kept = Sale::query().where_col(in_february).count().await.unwrap();
     assert_eq!(kept, 3);
-    let (first,): (Option<NaiveDate>,) = Sale::query()
+    let (first,): (Option<Date>,) = Sale::query()
         .aggregates(&[Aggregate::min(Sale::SOLD_AT.bucket(DateUnit::Month))])
         .await
         .unwrap();
@@ -396,7 +400,7 @@ async fn buckets_follow_the_calendar_of_their_zone() {
 
     // A joined model's column, the latest bucket first.
     let opened = || Shop::OPENED_AT.bucket(DateUnit::Year);
-    let by_opening: Vec<(NaiveDate, i64)> = Sale::query()
+    let by_opening: Vec<(Date, i64)> = Sale::query()
         .inner_join(
             "feature_expression_shops",
             "feature_expression_sales.shop_id",

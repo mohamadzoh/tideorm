@@ -16,7 +16,7 @@ struct Note {
     #[tideorm(primary_key)]
     id: i64,
     body: String,
-    deleted_at: Option<DateTime<Utc>>,
+    deleted_at: Option<Timestamp>,
 }
 
 #[tideorm::model(table = "asserted_tags")]

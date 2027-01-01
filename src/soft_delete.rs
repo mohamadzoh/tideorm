@@ -12,7 +12,7 @@
 //! named `deleted_at`.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::Result;
 use crate::model::Model;
@@ -50,10 +50,10 @@ pub(crate) fn query_scope_for(
 #[async_trait]
 pub trait SoftDelete: Model {
     /// Get the deleted_at timestamp
-    fn deleted_at(&self) -> Option<DateTime<Utc>>;
+    fn deleted_at(&self) -> Option<Timestamp>;
 
     /// Set the deleted_at timestamp
-    fn set_deleted_at(&mut self, timestamp: Option<DateTime<Utc>>);
+    fn set_deleted_at(&mut self, timestamp: Option<Timestamp>);
 
     /// Check if this record is soft deleted
     fn is_deleted(&self) -> bool {
@@ -66,14 +66,14 @@ pub trait SoftDelete: Model {
     /// callbacks run, so a `before_delete` that refuses stops it, and a record
     /// already deleted keeps its stamp, which a retention purge reads.
     ///
-    /// The stamp is `Utc::now()`, bound, and never the database's
+    /// The stamp is `Timestamp::now()`, bound, and never the database's
     /// `CURRENT_TIMESTAMP`, which MySQL and MariaDB read in the session time
     /// zone.
     async fn soft_delete(mut self) -> Result<Self> {
         // `delete()` removes the row of a model without the flag, so a hand
         // written implementation on one only sets the stamp.
         if !Self::soft_delete_enabled() {
-            self.set_deleted_at(Some(Utc::now()));
+            self.set_deleted_at(Some(Timestamp::now()));
             return self.update().await;
         }
         let primary_key = self.primary_key();

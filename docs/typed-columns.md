@@ -93,7 +93,7 @@ A typed column takes the values a field of its type would hold:
 
 The widenings are the conversions that lose nothing. A column named by a string takes any value and binds it as the column's type, reading a `serde_json::Value` or text as that type (a UUID or timestamp written as text, for instance).
 
-Ordering comparisons (`where_gt` and the rest, `where_between`) take numbers, `Uuid`, the chrono date and time types, `Decimal`, and `&str` on text columns, which compare in the column's collation.
+Ordering comparisons (`where_gt` and the rest, `where_between`) take numbers, `Uuid`, the date and time types, `Decimal`, and `&str` on text columns, which compare in the column's collation.
 
 ## Conditions From a Column
 
@@ -102,7 +102,7 @@ A typed column also builds a condition of its own, applied with `where_col`, `or
 | Trait | Methods | Columns |
 |---|---|---|
 | `ColumnEq` | `eq`, `ne` | any |
-| `ColumnOrd` | `gt`, `gte`, `lt`, `lte`, `between` | numbers, `Uuid`, chrono types, `Decimal`, text |
+| `ColumnOrd` | `gt`, `gte`, `lt`, `lte`, `between` | numbers, `Uuid`, dates and times, `Decimal`, text |
 | `ColumnIn` | `is_in`, `not_in` | any |
 | `ColumnLike` | `like`, `not_like`, `contains`, `starts_with`, `ends_with` | `String`, `Option<String>` |
 | (a method of `Column` itself) | `icontains`: `contains` ignoring case | `String`, `Option<String>` |

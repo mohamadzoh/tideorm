@@ -133,10 +133,10 @@ macro_rules! impl_ordered {
 impl_ordered!(i8, i16, i32, i64, u8, u16, u32, u64, f32, f64);
 impl_ordered!(
     uuid::Uuid,
-    chrono::DateTime<chrono::Utc>,
-    chrono::NaiveDateTime,
-    chrono::NaiveDate,
-    chrono::NaiveTime,
+    jiff::Timestamp,
+    jiff::civil::DateTime,
+    jiff::civil::Date,
+    jiff::civil::Time,
     rust_decimal::Decimal
 );
 

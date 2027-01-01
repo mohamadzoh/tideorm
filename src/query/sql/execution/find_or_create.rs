@@ -216,7 +216,7 @@ impl<M: Model> QueryBuilder<M> {
             && M::column_from_str(column).is_some_and(|column| {
                 matches!(
                     M::get_value_type(column),
-                    ArrayType::ChronoDateTimeUtc | ArrayType::ChronoDateTime
+                    ArrayType::Timestamp | ArrayType::DateTime
                 )
             })
     }

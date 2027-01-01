@@ -183,7 +183,7 @@ impl Database {
             ColumnType::Json | ColumnType::JsonBinary => {
                 Self::try_get_json_owned::<serde_json::Value>(row, index)
             }
-            ColumnType::Date => Self::try_get_json::<chrono::NaiveDate>(row, index),
+            ColumnType::Date => Self::try_get_json::<jiff::civil::Date>(row, index),
             ColumnType::Time => {
                 // MySQL's `TIME` is a signed duration, which its declared type
                 // reads.
@@ -191,14 +191,12 @@ impl Database {
                 if row.try_as_mysql_row().is_some() {
                     return None;
                 }
-                Self::try_get_json::<chrono::NaiveTime>(row, index)
+                Self::try_get_json::<jiff::civil::Time>(row, index)
             }
             ColumnType::DateTime | ColumnType::Timestamp => {
-                Self::try_get_json::<chrono::NaiveDateTime>(row, index)
+                Self::try_get_json::<jiff::civil::DateTime>(row, index)
             }
-            ColumnType::TimestampWithTimeZone => {
-                Self::try_get_json::<chrono::DateTime<chrono::Utc>>(row, index)
-            }
+            ColumnType::TimestampWithTimeZone => Self::try_get_json::<jiff::Timestamp>(row, index),
             ColumnType::Binary(_) | ColumnType::VarBinary(_) | ColumnType::Blob => {
                 Self::try_get_json::<Vec<u8>>(row, index)
             }

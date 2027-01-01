@@ -11,8 +11,8 @@ impl Expression {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "orders")]
-    /// # struct Order { #[tideorm(primary_key)] id: i64, placed_at: chrono::DateTime<chrono::Utc> }
-    /// let january = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    /// # struct Order { #[tideorm(primary_key)] id: i64, placed_at: tideorm::Timestamp }
+    /// let january = jiff::civil::date(2026, 1, 1);
     /// Order::query()
     ///     .where_col(Order::PLACED_AT.bucket(DateUnit::Month).eq(Expression::value(january)))
     ///     .validate()
@@ -23,7 +23,7 @@ impl Expression {
     }
 
     /// The first day of the `unit` this date or timestamp falls in, on the
-    /// calendar of `zone`: a `DATE`, read as a `NaiveDate` on every backend,
+    /// calendar of `zone`: a `DATE`, read as a `Date` on every backend,
     /// and NULL for a NULL. It is what
     /// [`group_by()`](crate::query::QueryBuilder::group_by) groups the rows of
     /// a day, a month or a year by.
@@ -45,7 +45,7 @@ impl Expression {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "orders")]
-    /// # struct Order { #[tideorm(primary_key)] id: i64, placed_at: chrono::DateTime<chrono::Utc> }
+    /// # struct Order { #[tideorm(primary_key)] id: i64, placed_at: tideorm::Timestamp }
     /// let days = Order::query().group_by(Order::PLACED_AT.bucket_in(DateUnit::Day, "+03:00"));
     /// days.validate().unwrap();
     /// ```

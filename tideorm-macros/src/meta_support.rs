@@ -5,7 +5,7 @@ use syn::punctuated::Punctuated;
 use syn::{Attribute, Meta, Path, Token, Type};
 
 use crate::parse::{
-    ModelField, find_db_field, is_naive_datetime_type, is_utc_datetime_type, option_inner_type,
+    ModelField, find_db_field, is_civil_datetime_type, is_timestamp_type, option_inner_type,
 };
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -111,17 +111,17 @@ fn clock_ident() -> syn::Ident {
     quote::format_ident!("__tideorm_now")
 }
 
-/// `let __tideorm_now = Utc::now();`, for a generated write that stamps a
+/// `let __tideorm_now = Timestamp::now();`, for a generated write that stamps a
 /// timestamp.
 pub(crate) fn clock_binding() -> TokenStream2 {
     let clock = clock_ident();
-    quote!(let #clock = ::tideorm::chrono::Utc::now();)
+    quote!(let #clock = ::tideorm::jiff::Timestamp::now();)
 }
 
 /// The write's clock reading shaped to fit `ty`, or `None` when `ty` is not a
-/// chrono timestamp.
+/// jiff timestamp.
 ///
-/// A `NaiveDateTime` gets the current UTC time without its zone, which is what
+/// A civil `DateTime` gets the current UTC time without its zone, which is what
 /// `timestamps_naive()` columns hold. An `Option<..>` column needs `Some(..)`, a
 /// bare one the value itself. Both generated paths take the shape from here so an
 /// optional column cannot end up with `Some(..)` on INSERT and a bare value on
@@ -131,10 +131,10 @@ fn timestamp_now_value(ty: &Type) -> Option<TokenStream2> {
     let inner = option_inner_type(ty);
     let base = inner.unwrap_or(ty);
     let clock = clock_ident();
-    let now = if is_utc_datetime_type(base) {
+    let now = if is_timestamp_type(base) {
         quote!(#clock)
-    } else if is_naive_datetime_type(base) {
-        quote!(#clock.naive_utc())
+    } else if is_civil_datetime_type(base) {
+        quote!(::tideorm::jiff::tz::Offset::UTC.to_datetime(#clock))
     } else {
         return None;
     };
@@ -149,8 +149,8 @@ fn timestamp_now_value(ty: &Type) -> Option<TokenStream2> {
 /// or `None` when the caller's own value must be preserved.
 ///
 /// A field qualifies on its own merits: it is named — or aliased with
-/// `#[tideorm(column = ...)]` — `created_at` or `updated_at`, *and* it holds a chrono
-/// `DateTime<Utc>` or `NaiveDateTime`. Anything else keeps whatever the caller set, so backfills, seeding
+/// `#[tideorm(column = ...)]` — `created_at` or `updated_at`, *and* it holds a jiff
+/// `Timestamp` or civil `DateTime`. Anything else keeps whatever the caller set, so backfills, seeding
 /// and migrations do not lose explicit timestamps, and a `created_at` column of some
 /// other type does not produce a type error inside the generated entity.
 ///

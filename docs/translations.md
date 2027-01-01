@@ -6,7 +6,7 @@ Translations keep per-language values of a model's fields in JSON columns. There
 
 ```toml
 [dependencies]
-tideorm = { version = "0.21.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
+tideorm = { version = "0.22.0", default-features = false, features = ["postgres", "runtime-tokio", "translations"] }
 ```
 
 ## Translated Fields

@@ -135,9 +135,9 @@ pub use prelude::*;
 pub use error::Result;
 
 pub use async_trait;
-pub use chrono;
 #[doc(hidden)]
 pub use inventory;
+pub use jiff;
 // A model's serde impls and JSON helpers name these, so the crate defining the
 // model needs neither as a dependency of its own.
 #[doc(hidden)]

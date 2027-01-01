@@ -35,7 +35,7 @@ fn to_json(value: MySqlDecodedValue) -> Option<Value> {
 
 /// A MySQL `TIME`, which is a signed duration of up to 838 hours rather than
 /// a time of day, as `[-]HH:MM:SS` and any fraction of a second the way a
-/// `NaiveTime` writes one, so a time of day reads as one does.
+/// `Time` writes one, without its trailing zeros.
 fn time_text(time: MySqlTime) -> String {
     use std::fmt::Write;
 
@@ -46,11 +46,10 @@ fn time_text(time: MySqlTime) -> String {
         time.minutes(),
         time.seconds()
     );
-    let _ = match time.microseconds() {
-        0 => Ok(()),
-        micros if micros % 1_000 == 0 => write!(text, ".{:03}", micros / 1_000),
-        micros => write!(text, ".{micros:06}"),
-    };
+    if time.microseconds() != 0 {
+        let _ = write!(text, ".{:06}", time.microseconds());
+        text.truncate(text.trim_end_matches('0').len());
+    }
     text
 }
 

@@ -194,7 +194,7 @@ impl<M: Model> QueryBuilder<M> {
     /// ```
     /// use tideorm::prelude::*;
     /// # #[tideorm::model(table = "tasks")]
-    /// # struct Task { #[tideorm(primary_key)] id: i64, due_at: Option<chrono::DateTime<chrono::Utc>> }
+    /// # struct Task { #[tideorm(primary_key)] id: i64, due_at: Option<tideorm::Timestamp> }
     /// Task::query()
     ///     .order_nulls_last(Task::DUE_AT, Order::Asc)
     ///     .validate()

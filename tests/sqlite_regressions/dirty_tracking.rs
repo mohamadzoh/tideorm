@@ -309,7 +309,7 @@ struct TrashedUser {
     #[tideorm(primary_key, auto_increment)]
     id: i64,
     name: String,
-    deleted_at: Option<DateTime<Utc>>,
+    deleted_at: Option<Timestamp>,
 }
 
 /// `restore()` clears the stamp even when its copy was read before another

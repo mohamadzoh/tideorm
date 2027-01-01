@@ -18,7 +18,7 @@ mod builder_test_model {
         #[tideorm(primary_key, auto_increment)]
         pub id: i64,
         pub body: String,
-        pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+        pub deleted_at: Option<jiff::Timestamp>,
     }
 
     #[tideorm::model(table = "fulltext_rank_collision")]

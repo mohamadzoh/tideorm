@@ -92,7 +92,7 @@ struct Offer {
     places: i32,
     note: Option<String>,
     seats: Option<i64>,
-    closed_at: Option<DateTime<Utc>>,
+    closed_at: Option<Timestamp>,
     details: Option<serde_json::Value>,
 }
 
@@ -123,7 +123,7 @@ async fn a_new_row_holds_the_defaults_and_set_null_clears_any_column() {
     let offer = Offer::create(Offer {
         note: Some("first".into()),
         seats: Some(3),
-        closed_at: Some(Utc::now()),
+        closed_at: Some(Timestamp::now()),
         details: Some(serde_json::json!({"a": 1})),
         ..Default::default()
     })

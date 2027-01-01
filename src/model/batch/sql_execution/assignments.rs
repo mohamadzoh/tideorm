@@ -90,12 +90,7 @@ impl<M: Model> BatchUpdateBuilder<M> {
                 | ColumnType::TimestampWithTimeZone,
             ) if !matches!(
                 bound,
-                Value::ChronoDate(_)
-                    | Value::ChronoTime(_)
-                    | Value::ChronoDateTime(_)
-                    | Value::ChronoDateTimeUtc(_)
-                    | Value::ChronoDateTimeLocal(_)
-                    | Value::ChronoDateTimeWithTimeZone(_)
+                Value::Date(_) | Value::Time(_) | Value::DateTime(_) | Value::Timestamp(_)
             ) =>
             {
                 refuse("must be a valid date, time or timestamp for its column type")

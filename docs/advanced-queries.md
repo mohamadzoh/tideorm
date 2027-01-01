@@ -168,7 +168,7 @@ There is no division, since integers divide to an integer on some databases and 
 ```rust,ignore
 let revenue: Decimal = Order::query().where_eq("paid", true).sum("total").await?;
 let average: Option<f64> = Product::query().avg(Product::columns.price).await?;
-let first_signup: Option<DateTime<Utc>> = User::query().min("created_at").await?;
+let first_signup: Option<Timestamp> = User::query().min("created_at").await?;
 let oldest = User::query().max::<i32>("age").await?;
 let countries = User::query().count_distinct(User::columns.country).await?;
 ```
@@ -261,12 +261,12 @@ Order::query().group_by("rep").having_raw_with("SUM(total) > ?", [params.min_rev
 
 ### Date Buckets
 
-`group_by` also takes an expression, most often a date bucket: the first day of the day, month or year a column falls in, read as a `NaiveDate` on every backend.
+`group_by` also takes an expression, most often a date bucket: the first day of the day, month or year a column falls in, read as a `Date` on every backend.
 
 ```rust,ignore
 // Orders per day, by the calendar of a place three hours ahead of UTC.
 let day = Order::CREATED_AT.bucket_in(DateUnit::Day, "+03:00");
-let days: Vec<(NaiveDate, u64)> = Order::query()
+let days: Vec<(Date, u64)> = Order::query()
     .group_by(day.clone())
     .order_asc(day)
     .aggregates_per_group(&[Aggregate::count()])
@@ -568,7 +568,7 @@ let removed = Post::query().where_eq(Post::columns.status, "spam").delete().awai
 let emptied = Post::query().only_trashed().force_delete().await?; // empties the trash
 ```
 
-Each returns the number of rows affected. `query().update_all()` keeps the query's filters, its soft-delete scope (trashed rows stay out unless the query includes them) and the database named by `query_with`; the setters, `set`, `coalesce`, `increment`, `json_set`, `array_append` and the rest, are covered on [Reading and Writing](crud.md), and the JSON and array ones on [JSON and Arrays](json-and-arrays.md#updating-json-and-arrays). Trash handling is covered on [Soft Deletes and Scopes](soft-deletes.md): `soft_delete()` stamps `deleted_at` with the application's clock (`Utc::now()`), not the database's, leaves an already trashed row's stamp alone and refuses `only_trashed()`; `delete()` refuses `only_trashed()` too.
+Each returns the number of rows affected. `query().update_all()` keeps the query's filters, its soft-delete scope (trashed rows stay out unless the query includes them) and the database named by `query_with`; the setters, `set`, `coalesce`, `increment`, `json_set`, `array_append` and the rest, are covered on [Reading and Writing](crud.md), and the JSON and array ones on [JSON and Arrays](json-and-arrays.md#updating-json-and-arrays). Trash handling is covered on [Soft Deletes and Scopes](soft-deletes.md): `soft_delete()` stamps `deleted_at` with the application's clock (`Timestamp::now()`), not the database's, leaves an already trashed row's stamp alone and refuses `only_trashed()`; `delete()` refuses `only_trashed()` too.
 
 ### Safety Guards
 

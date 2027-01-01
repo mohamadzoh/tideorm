@@ -125,10 +125,10 @@ A field's Rust type decides its column type. Schema sync and migrations create t
 | `Decimal` | `DECIMAL` | `DECIMAL(65,30)` | `REAL` | See [Decimals on SQLite](#decimals-on-sqlite) |
 | `serde_json::Value` | `JSONB` | `JSON` | `TEXT` | MariaDB stores `JSON` as `LONGTEXT` |
 | `Vec<u8>` | `BYTEA` | `LONGBLOB` | `BLOB` | Binary data |
-| `NaiveDate` | `DATE` | `DATE` | `TEXT` | Date only |
-| `NaiveTime` | `TIME` | `TIME(6)` | `TEXT` | Time only |
-| `NaiveDateTime` | `TIMESTAMP` | `DATETIME(6)` | `TEXT` | No time zone |
-| `DateTime<Utc>` | `TIMESTAMPTZ` | `DATETIME(6)` | `TEXT` | With time zone; `DateTime<Local>` and `DateTime<FixedOffset>` map the same way |
+| `Date` | `DATE` | `DATE` | `TEXT` | Date only |
+| `Time` | `TIME` | `TIME(6)` | `TEXT` | Time only |
+| `DateTime` | `TIMESTAMP` | `DATETIME(6)` | `TEXT` | No time zone |
+| `Timestamp` | `TIMESTAMPTZ` | `DATETIME(6)` | `TEXT` | A moment, stored in UTC |
 | `Option<T>` | nullable | nullable | nullable | Wraps any type above to make the column nullable |
 
 PostgreSQL's `INT4` is its `INTEGER`, written out so CockroachDB, which reads a bare `INT` as 64-bit, creates the same column.
@@ -175,11 +175,13 @@ A field of a type with no column mapping fails to compile, with an error at the 
 - A newtype over a mapped type derives `tideorm::orm::DeriveValueType` and takes its inner type's column (`struct Cents(i64)` is a `BIGINT`).
 - A field that is not a column at all is marked `#[tideorm(skip)]`.
 
-`UnixTimestamp` and `UnixTimestampMillis` in the prelude convert between epoch seconds or milliseconds and `DateTime<Utc>`, and have no column type of their own: store the `i64` (`as_seconds()`) and convert at the edges.
+`UnixTimestamp` and `UnixTimestampMillis` in the prelude convert between epoch seconds or milliseconds and `Timestamp`, and have no column type of their own: store the `i64` (`as_seconds()`) and convert at the edges.
 
 ### Dates and Times
 
-Use `DateTime<Utc>` for moments in time, such as when a row was created or a session expires; on PostgreSQL it is a `TIMESTAMPTZ`. Use `NaiveDateTime` for a wall-clock time with no zone, `NaiveDate` for a date and `NaiveTime` for a time of day.
+The date and time types come from the [jiff](https://docs.rs/jiff) crate. They are in `tideorm::prelude`, and the rest of the crate is `tideorm::jiff`.
+
+Use `Timestamp` for moments in time, such as when a row was created or a session expires; on PostgreSQL it is a `TIMESTAMPTZ`. Use `DateTime` for a wall-clock time with no zone, `Date` for a date and `Time` for a time of day.
 
 ```rust
 use tideorm::prelude::*;
@@ -189,10 +191,10 @@ pub struct Session {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub user_id: i64,
-    pub expires_at: DateTime<Utc>,   // TIMESTAMPTZ
-    pub last_seen: NaiveDateTime,    // TIMESTAMP
-    pub birthday: Option<NaiveDate>, // DATE
-    pub opens_at: NaiveTime,         // TIME
+    pub expires_at: Timestamp,   // TIMESTAMPTZ
+    pub last_seen: DateTime,     // TIMESTAMP
+    pub birthday: Option<Date>,  // DATE
+    pub opens_at: Time,          // TIME
 }
 ```
 
@@ -212,11 +214,24 @@ schema.create_table("sessions", |t| {
 
 `timestamps()` creates `TIMESTAMPTZ` columns that default to now; `timestamps_naive()` creates `TIMESTAMP` ones. See [Migrations](migrations.md).
 
-PostgreSQL's `infinity` and `-infinity` dates and `TIME '24:00:00'` have no Rust value, so a typed read of such a row fails with an error naming the column; `get_json()` returns them as text.
+A `Timestamp` has no time zone and no calendar, so a span of days is a number of hours, and a local time takes a zone:
+
+```rust
+use tideorm::jiff::SignedDuration;
+use tideorm::prelude::*;
+
+let expires_at = Timestamp::now() + SignedDuration::from_hours(30 * 24);
+let in_paris = expires_at.in_tz("Europe/Paris")?; // 2027-01-31T10:00:00+01:00[Europe/Paris]
+let day: Date = in_paris.date();
+```
+
+A `Timestamp` ends at 9999-12-30 22:00 UTC, so it cannot hold `9999-12-31 23:59:59`, which some databases store for "never". A typed read of such a row fails with an error naming the column. Store NULL or an earlier date for "never", or read the column as a `DateTime`, which reaches the end of 9999 (on PostgreSQL the column must then be a `TIMESTAMP`). JSON holding such a value, a request's included, does not deserialize into a `Timestamp` field either.
+
+PostgreSQL's `infinity` and `-infinity` dates, its dates after the year 9999 and `TIME '24:00:00'` have no Rust value, so a typed read of such a row fails with an error naming the column; `get_json()` returns them as text.
 
 ### MySQL and MariaDB Storage
 
-- Every timestamp is a `DATETIME(6)`: MySQL's `TIMESTAMP` only spans 1970 to 2038, and a column without fractional digits drops microseconds. Each connection runs in UTC, so a `DateTime<Utc>` is stored as its UTC wall time.
+- Every timestamp is a `DATETIME(6)`: MySQL's `TIMESTAMP` only spans 1970 to 2038, and a column without fractional digits drops microseconds. Each connection runs in UTC, so a `Timestamp` is stored as its UTC wall time.
 - Text and binary columns are `LONGTEXT` and `LONGBLOB`, because `TEXT` and `BLOB` stop at 64 KB, and tables are created `DEFAULT CHARSET=utf8mb4` whatever the database's default, so any Rust `String` fits.
 - Each connection takes `NO_BACKSLASH_ESCAPES` out of its session's SQL mode, since SQL written for MySQL escapes with backslashes.
 

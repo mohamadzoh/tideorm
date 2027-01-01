@@ -4,7 +4,7 @@ A soft-delete model keeps deleted rows in the table and marks them with a timest
 
 ## Soft Deletes
 
-Add `soft_delete` to the model and a `deleted_at: Option<DateTime<Utc>>` field:
+Add `soft_delete` to the model and a `deleted_at: Option<Timestamp>` field:
 
 ```rust
 use tideorm::prelude::*;
@@ -14,7 +14,7 @@ pub struct Post {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub title: String,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 async fn trash(id: i64) -> tideorm::Result<()> {
@@ -36,11 +36,11 @@ pub struct Post {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub title: String,
-    pub archived_on: Option<DateTime<Utc>>,
+    pub archived_on: Option<Timestamp>,
 }
 ```
 
-The field must be an `Option<DateTime<Utc>>`; any other type is a compile error, and so is `deleted_at_column` without `soft_delete`. Unless the model sets `hidden`, the soft-delete field is left out of `to_json()`. `ModelMeta::soft_delete_enabled()` and `deleted_at_column()` report the setup.
+The field must be an `Option<Timestamp>`; any other type is a compile error, and so is `deleted_at_column` without `soft_delete`. Unless the model sets `hidden`, the soft-delete field is left out of `to_json()`. `ModelMeta::soft_delete_enabled()` and `deleted_at_column()` report the setup.
 
 ### Reading Trashed Rows
 
@@ -67,7 +67,7 @@ Writes of a model by its key are not scoped: `update()`, `save()` and upserts re
 
 ### Deleting, Restoring and Purging
 
-On a soft-delete model, the ordinary deletes mark rows instead of removing them: `delete()`, `destroy(id)`, `query().delete()` and `delete_all()` set `deleted_at` to the current time. The stamp is `Utc::now()` from your application, bound as a value, not the database clock (MySQL and MariaDB read theirs in the session time zone). A row that is already trashed keeps its stamp.
+On a soft-delete model, the ordinary deletes mark rows instead of removing them: `delete()`, `destroy(id)`, `query().delete()` and `delete_all()` set `deleted_at` to the current time. The stamp is `Timestamp::now()` from your application, bound as a value, not the database clock (MySQL and MariaDB read theirs in the session time zone). A row that is already trashed keeps its stamp.
 
 The `SoftDelete` trait, in the prelude, adds methods to the model:
 
@@ -105,7 +105,7 @@ The same operations exist on a query, for many rows at once. They run no callbac
 Post::query().only_trashed().where_eq(Post::ID, id).restore().await?;
 
 // Purge everything trashed more than 30 days ago
-let cutoff = Utc::now() - tideorm::chrono::Duration::days(30);
+let cutoff = Timestamp::now() - tideorm::jiff::SignedDuration::from_hours(30 * 24);
 Post::query().only_trashed().where_lt(Post::DELETED_AT, cutoff).force_delete().await?;
 ```
 

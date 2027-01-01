@@ -163,10 +163,7 @@ async fn raw_json_decodes_each_column_by_its_declaration() {
                 Decimal::from_str_exact("12.34")
                     .expect("decimal literal should parse")
             ).expect("decimal should serialize to JSON"),
-            "created_at": serde_json::to_value(
-                NaiveDateTime::parse_from_str("2026-03-21 10:11:12", "%Y-%m-%d %H:%M:%S")
-                    .expect("datetime literal should parse")
-            ).expect("datetime should serialize to JSON"),
+            "created_at": "2026-03-21T10:11:12",
             // Text with a binary collation is still text; binary data is bytes.
             "code": "AbC-01",
             "raw": [0, 1, 255],
@@ -175,7 +172,7 @@ async fn raw_json_decodes_each_column_by_its_declaration() {
 }
 
 /// A `TIME` is a signed duration of up to 838 hours rather than a time of
-/// day, and reads as one; a time of day reads as a `NaiveTime` writes it.
+/// day, and reads as one; a time of day reads as a `Time` writes it.
 #[tokio::test]
 async fn raw_time_values_keep_their_sign_and_hours() {
     if !backend::connect().await {
@@ -197,8 +194,7 @@ async fn raw_time_values_keep_their_sign_and_hours() {
             "longest": "838:59:59",
             "shortest": "-838:59:59",
             "micros": "-00:00:01.000001",
-            "half": serde_json::to_value(NaiveTime::from_hms_milli_opt(10, 20, 30, 500))
-                .unwrap(),
+            "half": "10:20:30.5",
             "noon": "12:00:00",
             "missing": null,
         })]
@@ -210,7 +206,7 @@ async fn raw_time_values_keep_their_sign_and_hours() {
     struct TimeSpan {
         #[tideorm(primary_key)]
         id: i64,
-        spent: Option<NaiveTime>,
+        spent: Option<Time>,
     }
     Database::execute("DROP TABLE IF EXISTS `test_time_spans`")
         .await
@@ -226,7 +222,7 @@ async fn raw_time_values_keep_their_sign_and_hours() {
         .pluck::<String>("spent")
         .await
         .expect("failed to read the spans");
-    assert_eq!(spans, ["-01:30:00", "100:00:00.250", "08:15:00"]);
+    assert_eq!(spans, ["-01:30:00", "100:00:00.25", "08:15:00"]);
     Database::execute("DROP TABLE `test_time_spans`")
         .await
         .expect("failed to drop test_time_spans");

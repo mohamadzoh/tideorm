@@ -29,9 +29,7 @@ fn stored_values_map_to_json() {
     ] {
         assert_eq!(to_json(value, false), Some(expected));
     }
-    let at = chrono::NaiveDate::from_ymd_opt(2024, 2, 29)
-        .and_then(|date| date.and_hms_opt(10, 30, 0))
-        .unwrap();
+    let at = jiff::civil::date(2024, 2, 29).at(10, 30, 0, 0);
     assert_eq!(
         to_json(V::DateTime(at), false),
         Some(json!("2024-02-29T10:30:00"))

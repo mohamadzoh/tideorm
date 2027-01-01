@@ -428,7 +428,7 @@ struct Volume {
     #[tideorm(primary_key)]
     id: i64,
     shelf_code: String,
-    deleted_at: Option<DateTime<Utc>>,
+    deleted_at: Option<Timestamp>,
 }
 
 impl Volume {

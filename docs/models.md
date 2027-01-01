@@ -12,8 +12,8 @@ pub struct User {
     pub email: String,
     pub name: String,
     pub active: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 ```
 
@@ -31,7 +31,7 @@ pub struct Post {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub title: String,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 ```
 
@@ -44,7 +44,7 @@ pub struct Post {
     #[tideorm(primary_key, auto_increment)]
     pub id: i64,
     pub title: String,
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 ```
 
@@ -269,7 +269,7 @@ Mistakes in a model's declaration are compile errors at the model, field or attr
 
 - a generic struct, or a struct with no primary key;
 - an `Option` primary key, `auto_increment` on a non-integer, non-key or composite key, or `tokenize` without exactly one key;
-- `deleted_at_column` without `soft_delete`, or a soft-delete field whose type is not `Option<DateTime<Utc>>`;
+- `deleted_at_column` without `soft_delete`, or a soft-delete field whose type is not `Option<Timestamp>`;
 - `append_only` together with `soft_delete`;
 - `read_only` together with `append_only` or `transaction_only`;
 - a `hidden`, index or `searchable` name the model does not declare, or one that is ambiguous;

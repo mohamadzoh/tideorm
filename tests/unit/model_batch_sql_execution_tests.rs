@@ -13,7 +13,7 @@ struct BatchSqlSoftDeleteUser {
     #[tideorm(primary_key, auto_increment)]
     id: i64,
     name: String,
-    deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    deleted_at: Option<jiff::Timestamp>,
 }
 
 #[tideorm::model(table = "batch_sql_invoices", schema = "billing")]

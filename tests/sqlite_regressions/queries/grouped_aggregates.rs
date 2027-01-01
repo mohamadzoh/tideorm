@@ -33,9 +33,9 @@ struct Sale {
     status: String,
     seller_id: i64,
     amount: Decimal,
-    sold_on: NaiveDate,
+    sold_on: Date,
     mood: Mood,
-    deleted_at: Option<DateTime<Utc>>,
+    deleted_at: Option<Timestamp>,
 }
 
 #[tideorm::model(table = "grouped_sellers")]
@@ -44,7 +44,7 @@ struct Seller {
     id: i64,
     status: String,
     verified: bool,
-    since: NaiveDate,
+    since: Date,
 }
 
 /// Six live sales in three regions and a trashed one, which no group counts.
@@ -69,8 +69,8 @@ async fn sales_database() -> Database {
     .await
 }
 
-fn day(year: i32, month: u32, day: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(year, month, day).unwrap()
+fn day(year: i16, month: i8, day: i8) -> Date {
+    jiff::civil::date(year, month, day)
 }
 
 #[tokio::test]
@@ -82,7 +82,7 @@ async fn groups_read_as_tuples_structs_and_json_with_exact_sums_and_typed_extrem
             .order_asc(Sale::REGION)
     };
 
-    type RegionRow = (String, Decimal, u64, Option<NaiveDate>, Option<NaiveDate>);
+    type RegionRow = (String, Decimal, u64, Option<Date>, Option<Date>);
     let rows: Vec<RegionRow> = by_region()
         .aggregates_per_group(&[
             Aggregate::sum(Sale::AMOUNT),
@@ -158,14 +158,16 @@ async fn groups_read_as_tuples_structs_and_json_with_exact_sums_and_typed_extrem
 
     // The rows whose group column is NULL form one group, which reads as
     // None; with_trashed() lets the trashed row form a group of its own.
-    let by_deletion: Vec<(Option<DateTime<Utc>>, u64)> = Sale::query_with(&db)
+    let by_deletion: Vec<(Option<Timestamp>, u64)> = Sale::query_with(&db)
         .with_trashed()
         .group_by(Sale::DELETED_AT)
         .order_asc(Sale::DELETED_AT)
         .aggregates_per_group(&[Aggregate::count()])
         .await
         .unwrap();
-    let trashed_at = day(2024, 12, 1).and_hms_opt(0, 0, 0).unwrap().and_utc();
+    let trashed_at = jiff::tz::Offset::UTC
+        .to_timestamp(day(2024, 12, 1).at(0, 0, 0, 0))
+        .unwrap();
     assert_eq!(by_deletion, [(None, 6), (Some(trashed_at), 1)]);
 
     // The generated projection replaces select() and distinct().
@@ -223,7 +225,7 @@ async fn groups_of_two_columns_an_enum_and_a_joined_model() {
     // Two group columns named `status`, from two tables, each keep their
     // output; a joined model's columns read as that model declares them, so
     // SQLite's 0 and 1 read as booleans.
-    type SellerRow = (String, String, bool, u64, Option<NaiveDate>);
+    type SellerRow = (String, String, bool, u64, Option<Date>);
     let by_seller: Vec<SellerRow> = sales()
         .inner_join(
             "grouped_sellers",
@@ -354,7 +356,7 @@ async fn grouped_reads_name_what_they_cannot_answer() {
     // A NULL group column reads only as an Option, and the error says so.
     let null_group = Sale::query_with(&db)
         .group_by(Sale::DELETED_AT)
-        .aggregates_per_group::<(DateTime<Utc>, u64)>(&[Aggregate::count()])
+        .aggregates_per_group::<(Timestamp, u64)>(&[Aggregate::count()])
         .await
         .unwrap_err()
         .to_string();

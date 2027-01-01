@@ -2,6 +2,7 @@
 //! counts read beside each row, and filters by calendar day, year and now.
 
 use crate::fixtures::memory_database;
+use tideorm::jiff::tz::Offset;
 use tideorm::prelude::*;
 
 #[tideorm::model(table = "ordering_authors")]
@@ -18,7 +19,7 @@ struct Book {
     id: i64,
     author_id: i64,
     published: bool,
-    deleted_at: Option<DateTime<Utc>>,
+    deleted_at: Option<Timestamp>,
 }
 
 /// Ada has three live books (two published) and a trashed one, Grace one
@@ -272,16 +273,13 @@ async fn a_related_count_refuses_distinct_values_of_a_select() {
 struct Event {
     #[tideorm(primary_key)]
     id: i64,
-    on_day: NaiveDate,
-    at_local: NaiveDateTime,
-    at_utc: DateTime<Utc>,
+    on_day: Date,
+    at_local: DateTime,
+    at_utc: Timestamp,
 }
 
-fn moment(year: i32, month: u32, day: u32, hour: u32) -> NaiveDateTime {
-    NaiveDate::from_ymd_opt(year, month, day)
-        .unwrap()
-        .and_hms_opt(hour, 0, 0)
-        .unwrap()
+fn moment(year: i16, month: i8, day: i8, hour: i8) -> DateTime {
+    jiff::civil::date(year, month, day).at(hour, 0, 0, 0)
 }
 
 /// Rows written through the model, so each column holds the text its type
@@ -292,21 +290,21 @@ async fn events() -> Database {
              at_local DATETIME NOT NULL, at_utc TIMESTAMP NOT NULL)",
     )
     .await;
-    let now = Utc::now();
-    let event = |id, at: NaiveDateTime| Event {
+    let now = Offset::UTC.to_datetime(Timestamp::now());
+    let event = |id, at: DateTime| Event {
         id,
         on_day: at.date(),
         at_local: at,
-        at_utc: at.and_utc(),
+        at_utc: Offset::UTC.to_timestamp(at).unwrap(),
     };
     let rows = vec![
         event(1, moment(2024, 3, 9, 0)),
         event(2, moment(2024, 3, 9, 23)),
         event(3, moment(2024, 3, 10, 0)),
         event(4, moment(2023, 12, 31, 23)),
-        event(5, (now - chrono::Duration::days(2)).naive_utc()),
-        event(6, (now + chrono::Duration::days(3)).naive_utc()),
-        event(7, now.naive_utc()),
+        event(5, now - jiff::SignedDuration::from_hours(48)),
+        event(6, now + jiff::SignedDuration::from_hours(72)),
+        event(7, now),
     ];
     db.scope(Event::insert_all(rows)).await.unwrap();
     db
@@ -325,7 +323,7 @@ async fn days_and_years_are_half_open_ranges_of_the_column_s_type() {
             .map(|event| event.id)
             .collect()
     };
-    let day = NaiveDate::from_ymd_opt(2024, 3, 9).unwrap();
+    let day = jiff::civil::date(2024, 3, 9);
     for (what, query) in [
         (
             "DATE",
@@ -365,7 +363,7 @@ async fn days_and_years_are_half_open_ranges_of_the_column_s_type() {
 
     // Event 7 was written today, unless midnight passed since.
     let written_on = db.scope(Event::find(7)).await.unwrap().unwrap().on_day;
-    if written_on == Utc::now().date_naive() {
+    if written_on == Offset::UTC.to_datetime(Timestamp::now()).date() {
         assert_eq!(
             ids(Event::query_with(&db).where_today(Event::AT_UTC)).await,
             [7]
@@ -395,7 +393,7 @@ async fn days_and_years_are_half_open_ranges_of_the_column_s_type() {
     );
 
     let out_of_range = Event::query_with(&db)
-        .where_date(Event::ON_DAY, NaiveDate::MAX)
+        .where_date(Event::AT_UTC, Date::MAX)
         .get()
         .await;
     assert!(out_of_range.is_err());
@@ -420,18 +418,26 @@ async fn the_last_year_matches_and_a_column_holding_no_date_is_refused() {
         id: 1,
         on_day: last.date(),
         at_local: last,
-        at_utc: last.and_utc(),
+        at_utc: Timestamp::MAX,
     };
     db.scope(Event::insert_all(vec![event])).await.unwrap();
-    // The range past 9999 ends at its last moment: written as `+10000`, its
-    // end would sort before every date SQLite stores.
+    // No date follows the year 9999, so its range ends at its last moment.
     for query in [
         Event::query_with(&db).where_year(Event::ON_DAY, 9999),
         Event::query_with(&db).where_year(Event::AT_LOCAL, 9999),
+        Event::query_with(&db).where_date(Event::ON_DAY, last.date()),
+        Event::query_with(&db).where_date(Event::AT_LOCAL, last.date()),
+    ] {
+        assert_eq!(query.count().await.unwrap(), 1);
+    }
+    // A `Timestamp` ends before the year does, and a shorter range would leave
+    // out the rows another program stored past it.
+    for query in [
         Event::query_with(&db).where_year(Event::AT_UTC, 9999),
         Event::query_with(&db).where_date(Event::AT_UTC, last.date()),
     ] {
-        assert_eq!(query.count().await.unwrap(), 1);
+        let error = query.count().await.unwrap_err().to_string();
+        assert!(error.contains("end at 9999-12-30 22:00 UTC"), "{error}");
     }
 
     let error = Event::query_with(&db)

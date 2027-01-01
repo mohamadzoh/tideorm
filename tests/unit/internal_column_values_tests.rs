@@ -7,8 +7,8 @@ struct ColumnValueRow {
     id: i64,
     uid: uuid::Uuid,
     #[tideorm(column = "happened_at")]
-    moment: DateTime<Utc>,
-    day: NaiveDate,
+    moment: Timestamp,
+    day: Date,
     price: Decimal,
     title: String,
 }
@@ -43,14 +43,15 @@ fn strings_bind_as_the_type_of_their_column() {
         Value::from(id)
     );
 
-    let moment = DateTime::parse_from_rfc3339("2024-02-29T23:59:59.123456Z")
-        .unwrap()
-        .with_timezone(&Utc);
+    let local = jiff::civil::date(2024, 2, 29).at(23, 59, 59, 123_456_000);
+    let moment = Offset::UTC.to_timestamp(local).unwrap();
     for text in [
         "2024-02-29T23:59:59.123456Z",
         "2024-02-29 23:59:59.123456+00:00",
         "2024-03-01T01:59:59.123456+02:00",
         "2024-02-29T23:59:59.123456",
+        "2024-02-29 23:59:59.123456 UTC",
+        "2024-02-29T23:59:59.123456Z\n",
     ] {
         assert_eq!(
             json_to_column_value(&json!(text), Some(&ColumnType::TimestampWithTimeZone)),
@@ -59,33 +60,33 @@ fn strings_bind_as_the_type_of_their_column() {
         );
     }
 
-    let naive = moment.naive_utc();
-    for text in ["2024-02-29T23:59:59.123456", "2024-02-29 23:59:59.123456"] {
+    for text in [
+        "2024-02-29T23:59:59.123456",
+        "2024-02-29 23:59:59.123456",
+        "2024-03-01 01:59:59.123456+0200",
+    ] {
         assert_eq!(
             json_to_column_value(&json!(text), Some(&ColumnType::DateTime)),
-            Value::from(naive),
+            Value::from(local),
             "{text}"
         );
     }
-    let midnight = NaiveDate::from_ymd_opt(2024, 2, 29)
-        .unwrap()
-        .and_hms_opt(0, 0, 0)
-        .unwrap();
+    let midnight = local.start_of_day();
     assert_eq!(
         json_to_column_value(&json!("2024-02-29"), Some(&ColumnType::DateTime)),
         Value::from(midnight)
     );
     assert_eq!(
-        json_to_column_value(&json!("2024-02-29"), Some(&ColumnType::Date)),
-        Value::from(NaiveDate::from_ymd_opt(2024, 2, 29).unwrap())
+        json_to_column_value(&json!("2024-02-29 "), Some(&ColumnType::Date)),
+        Value::from(jiff::civil::date(2024, 2, 29))
     );
     assert_eq!(
         json_to_column_value(&json!("23:59:59.5"), Some(&ColumnType::Time)),
-        Value::from(NaiveTime::from_hms_milli_opt(23, 59, 59, 500).unwrap())
+        Value::from(jiff::civil::time(23, 59, 59, 500_000_000))
     );
     assert_eq!(
-        json_to_column_value(&json!("09:30"), Some(&ColumnType::Time)),
-        Value::from(NaiveTime::from_hms_opt(9, 30, 0).unwrap())
+        json_to_column_value(&json!("09:30 "), Some(&ColumnType::Time)),
+        Value::from(jiff::civil::time(9, 30, 0, 0))
     );
 }
 
@@ -128,6 +129,19 @@ fn nulls_are_typed_and_unparseable_values_fall_back_to_generic_binding() {
     for (value, column_type) in [
         (json!("not-a-uuid"), ColumnType::Uuid),
         (json!("yesterday"), ColumnType::TimestampWithTimeZone),
+        // Text with a part the column has no place for is not cut to fit.
+        (json!("2024-02-29T10:00:00"), ColumnType::Date),
+        (json!("2024-02-29T10:00:00"), ColumnType::Time),
+        (json!("10:00:00+02:00"), ColumnType::Time),
+        (
+            json!("2024-02-29T10:00:00[Europe/Paris]"),
+            ColumnType::DateTime,
+        ),
+        // Past the last `Timestamp`.
+        (
+            json!("9999-12-31T23:59:59Z"),
+            ColumnType::TimestampWithTimeZone,
+        ),
         (json!("abc"), ColumnType::BigInteger),
         (json!(true), ColumnType::Uuid),
     ] {
@@ -232,7 +246,7 @@ fn native_array_filters_bind_the_same_type_as_assignments() {
 fn array_items_bind_as_the_element_type_at_its_width() {
     let array = |element| ColumnType::Array(std::sync::Arc::new(element));
     let id = uuid::Uuid::new_v4();
-    let day = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+    let day = jiff::civil::date(2024, 2, 29);
     for (element, value, expected) in [
         (
             ColumnType::SmallInteger,
@@ -263,7 +277,7 @@ fn array_items_bind_as_the_element_type_at_its_width() {
         (
             ColumnType::TimestampWithTimeZone,
             json!(["2024-02-29 00:00:00+00:00"]),
-            Value::from(vec![day.and_hms_opt(0, 0, 0).unwrap().and_utc()]),
+            Value::from(vec![Offset::UTC.to_timestamp(day.at(0, 0, 0, 0)).unwrap()]),
         ),
     ] {
         assert_eq!(
